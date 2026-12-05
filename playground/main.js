@@ -1,11 +1,11 @@
-import { createDock, getGroups, Grid, LayoutModel } from '@chinampa/core';
+import { createDock, findGroup, getGroups } from '@chinampa/core';
 import '@chinampa/core/styles.css';
 
-/** @typedef {import('@chinampa/core').GridGroupView} GridGroupView */
 /** @typedef {import('@chinampa/core').GroupNode} GroupNode */
+/** @typedef {import('@chinampa/core').HeaderFactory} HeaderFactory */
 /** @typedef {import('@chinampa/core').LayoutInput} LayoutInput */
 /** @typedef {import('@chinampa/core').LayoutPosition} LayoutPosition */
-/** @typedef {import('@chinampa/core').PanelState} PanelState */
+/** @typedef {import('@chinampa/core').PanelFactory} PanelFactory */
 
 const STORAGE_KEY = 'chinampa:playground:layout';
 
@@ -28,31 +28,38 @@ const initialLayout = () => ({
     orientation: 'horizontal',
     sizes: [240, 560, 320],
     children: [
-      { type: 'group', id: 'lista', panels: [{ id: 'p-lista', title: 'Lista' }] },
+      { type: 'group', id: 'lista', panels: [{ id: 'p-lista', title: 'Lista', component: 'texto' }] },
       {
         type: 'branch',
         id: 'centro',
         orientation: 'vertical',
         sizes: [400, 200],
         children: [
-          { type: 'group', id: 'mapa', panels: [{ id: 'p-mapa', title: 'Mapa' }] },
+          { type: 'group', id: 'mapa', panels: [{ id: 'p-mapa', title: 'Mapa', component: 'texto' }] },
           {
             type: 'group',
             id: 'detalle',
             panels: [
-              { id: 'p-detalle', title: 'Detalle' },
-              { id: 'p-eventos', title: 'Eventos' },
+              { id: 'p-detalle', title: 'Detalle', component: 'texto' },
+              { id: 'p-eventos', title: 'Eventos', component: 'texto' },
             ],
           },
         ],
       },
-      { type: 'group', id: 'camaras', panels: [{ id: 'p-camara', title: 'Cámara', component: 'iframe' }] },
+      {
+        type: 'group',
+        id: 'camaras',
+        // Este grupo cambia las pestañas por la cabecera propia de más abajo.
+        header: 'camara',
+        panels: [{ id: 'p-camara', title: 'Cámara', component: 'camara' }],
+      },
     ],
   },
 });
 
 /**
- * Mosaico de cuatro cámaras, sin tamaños: se reparten a partes iguales.
+ * Mosaico de cuatro cámaras sin cabecera ni tamaños: se reparten a partes
+ * iguales.
  *
  * @returns {LayoutInput}
  */
@@ -61,7 +68,8 @@ const mosaicLayout = () => {
   const camera = (number) => ({
     type: /** @type {const} */ ('group'),
     id: `cam-${number}`,
-    panels: [{ id: `p-cam-${number}`, title: `Cámara ${number}`, component: 'iframe' }],
+    header: 'none',
+    panels: [{ id: `p-cam-${number}`, title: `Cámara ${number}`, component: 'camara' }],
   });
   /** @param {number[]} numbers */
   const row = (numbers) => ({
@@ -72,125 +80,108 @@ const mosaicLayout = () => {
   return { version: 1, root: { type: 'branch', orientation: 'vertical', children: [row([1, 2]), row([3, 4])] } };
 };
 
-const model = new LayoutModel({ layout: initialLayout() });
-
 /**
- * Contenido de un panel. El de tipo `iframe` enseña cuándo se cargó, para ver
- * a simple vista que mover su grupo no lo recarga.
+ * Panel de texto: su título y el tamaño que le da el dock.
  *
- * @param {PanelState} panel
+ * @type {PanelFactory}
  */
-function createContent(panel) {
-  if (panel.component === 'iframe') {
-    const iframe = document.createElement('iframe');
-    iframe.className = 'demo-content';
-    iframe.title = panel.title ?? panel.id;
-    iframe.srcdoc = `<!doctype html>
-      <body style="display:grid;place-items:center;height:100vh;margin:0;font:13px system-ui;text-align:center;color:#e6edf3;background:#0d1117">
-        <div>Cargado a las <b id="loaded"></b><br />Lleva <b id="alive">0</b> s sin recargarse</div>
-        <script>
-          const start = Date.now();
-          document.getElementById('loaded').textContent = new Date().toLocaleTimeString();
-          setInterval(() => {
-            document.getElementById('alive').textContent = Math.round((Date.now() - start) / 1000);
-          }, 1000);
-        </script>
-      </body>`;
-    return iframe;
-  }
-
+const texto = ({ panel }) => {
   const element = document.createElement('div');
   element.className = 'demo-content';
-  element.textContent = panel.title ?? panel.id;
-  return element;
-}
-
-/**
- * Vista de demostración de un grupo: una tira con sus pestañas y el panel a
- * la vista. La vista de verdad llega con el paso 6.
- *
- * @param {GroupNode} group
- * @returns {GridGroupView}
- */
-function createGroupView(group) {
-  const element = document.createElement('div');
-  element.className = 'demo-group';
-  element.dataset.testid = `group-${group.id}`;
-
-  const tabs = element.appendChild(document.createElement('div'));
-  tabs.className = 'demo-tabs';
-  const size = document.createElement('span');
+  const title = element.appendChild(document.createElement('strong'));
+  title.textContent = panel.title ?? panel.id;
+  const size = element.appendChild(document.createElement('span'));
   size.className = 'demo-size';
-  const body = element.appendChild(document.createElement('div'));
-  body.className = 'demo-body';
-
-  /** Id de panel → su contenido. @type {Map<string, HTMLElement>} */
-  const contents = new Map();
-
-  /** @param {GroupNode} current */
-  const update = (current) => {
-    tabs.replaceChildren(
-      ...current.panels.map((panel) => {
-        const tab = document.createElement('button');
-        tab.type = 'button';
-        tab.className = 'demo-tab';
-        tab.textContent = panel.title ?? panel.id;
-        tab.setAttribute('aria-selected', String(panel.id === current.activePanelId));
-        tab.addEventListener('click', () => model.dispatch({ type: 'setActivePanel', panelId: panel.id }));
-        return tab;
-      }),
-      size,
-    );
-
-    // Cada contenido se crea una vez y solo se oculta: así un iframe no se
-    // recarga al cambiar de pestaña.
-    for (const panel of current.panels) {
-      let content = contents.get(panel.id);
-      if (!content) {
-        content = body.appendChild(createContent(panel));
-        contents.set(panel.id, content);
-      }
-      content.hidden = panel.id !== current.activePanelId;
-    }
-    for (const [id, content] of contents) {
-      if (current.panels.some((panel) => panel.id === id)) continue;
-      contents.delete(id);
-      content.remove();
-    }
-  };
-  update(group);
 
   return {
     element,
-    minimumWidth: 120,
-    minimumHeight: 80,
-    update,
+    update: (current) => {
+      title.textContent = current.title ?? current.id;
+    },
     layout: (width, height) => {
       size.textContent = `${width} × ${height}`;
     },
   };
-}
+};
 
-const dock = createDock(app);
-const grid = new Grid(dock.element, { model, createGroupView });
+/**
+ * Panel de cámara: un iframe que enseña cuándo se cargó, para ver a simple
+ * vista que moverlo, o cambiar de pestaña, no lo recarga.
+ *
+ * @type {PanelFactory}
+ */
+const camara = ({ panel }) => {
+  const element = document.createElement('iframe');
+  element.title = panel.title ?? panel.id;
+  element.srcdoc = `<!doctype html>
+    <body style="display:grid;place-items:center;height:100vh;margin:0;font:13px system-ui;text-align:center;color:#e6edf3;background:#0d1117">
+      <div>Cargado a las <b id="loaded"></b><br />Lleva <b id="alive">0</b> s sin recargarse</div>
+      <script>
+        const start = Date.now();
+        document.getElementById('loaded').textContent = new Date().toLocaleTimeString();
+        setInterval(() => {
+          document.getElementById('alive').textContent = Math.round((Date.now() - start) / 1000);
+        }, 1000);
+      </script>
+    </body>`;
+  return { element };
+};
 
-new ResizeObserver(() => {
-  grid.layout(dock.element.clientWidth, dock.element.clientHeight);
-}).observe(dock.element);
+/**
+ * Cabecera propia: una barra con el nombre del panel a la vista y un botón
+ * que lo cierra. Un grupo la elige con `header: 'camara'`.
+ *
+ * @type {HeaderFactory}
+ */
+const cameraHeader = ({ group, dock }) => {
+  const element = document.createElement('div');
+  element.className = 'demo-camera-header';
+  const title = element.appendChild(document.createElement('span'));
+  title.className = 'demo-camera-title';
+  const close = element.appendChild(document.createElement('button'));
+  close.type = 'button';
+  close.title = dock.labels.close;
+  close.textContent = '×';
+
+  let current = group;
+  /** @param {GroupNode} next */
+  const update = (next) => {
+    current = next;
+    const active = next.panels.find((panel) => panel.id === next.activePanelId);
+    const rest = next.panels.length - 1;
+    title.textContent = `${active?.title ?? next.activePanelId}${rest > 0 ? ` (+${rest})` : ''}`;
+  };
+  update(group);
+
+  close.addEventListener('click', () => dock.model.dispatch({ type: 'removePanel', panelId: current.activePanelId }));
+  return { element, update };
+};
+
+const dock = createDock(app, {
+  layout: initialLayout(),
+  components: { texto, camara },
+  headers: { camara: cameraHeader },
+});
+const { model } = dock;
 
 let created = 0;
-const newPanel = () => ({ title: `Panel ${++created}` });
+const newPanel = () => ({ title: `Panel ${++created}`, component: 'texto' });
+
+/** Grupo que tiene el foco. */
+const activeGroup = () => {
+  const { activeGroupId } = model.state;
+  return activeGroupId === null ? undefined : findGroup(model.state, activeGroupId);
+};
 
 /** @param {LayoutPosition} position */
 const addPanelAt = (position) => {
-  const groupId = model.state.activeGroupId ?? undefined;
-  model.dispatch({ type: 'addPanel', panel: newPanel(), target: { groupId, position } });
+  model.dispatch({ type: 'addPanel', panel: newPanel(), target: { groupId: activeGroup()?.id, position } });
 };
 
 /** @param {LayoutPosition} position Borde del layout al que va el grupo activo. */
 const moveActiveGroupTo = (position) => {
-  const groupId = model.state.activeGroupId;
-  if (groupId) model.dispatch({ type: 'moveGroup', groupId, target: { position } });
+  const group = activeGroup();
+  if (group) model.dispatch({ type: 'moveGroup', groupId: group.id, target: { position } });
 };
 
 /** @type {Record<string, () => void>} */
@@ -199,8 +190,16 @@ const actions = {
   'add-right': () => addPanelAt('right'),
   'add-bottom': () => addPanelAt('bottom'),
   'close-group': () => {
-    const groupId = model.state.activeGroupId;
-    if (groupId) model.dispatch({ type: 'removeGroup', groupId });
+    const group = activeGroup();
+    if (group) model.dispatch({ type: 'removeGroup', groupId: group.id });
+  },
+  'move-panel': () => {
+    const group = activeGroup();
+    const groups = getGroups(model.state);
+    if (!group || groups.length < 2) return;
+
+    const next = groups[(groups.indexOf(group) + 1) % groups.length];
+    model.dispatch({ type: 'movePanel', panelId: group.activePanelId, target: { groupId: next.id } });
   },
   'move-right': () => moveActiveGroupTo('right'),
   'move-bottom': () => moveActiveGroupTo('bottom'),
@@ -221,17 +220,37 @@ for (const button of document.querySelectorAll('[data-action]')) {
   button.addEventListener('click', () => actions[button.dataset.action ?? '']?.());
 }
 
-const lock = document.querySelector('[data-testid="lock"]');
-if (lock instanceof HTMLInputElement) {
-  lock.addEventListener('change', () => {
-    grid.locked = lock.checked;
+const header = document.querySelector('[data-testid="header"]');
+if (header instanceof HTMLSelectElement) {
+  header.addEventListener('change', () => {
+    const group = activeGroup();
+    // Sin valor, el grupo vuelve a la cabecera por defecto del dock.
+    if (group) model.dispatch({ type: 'updateGroup', groupId: group.id, changes: { header: header.value || undefined } });
   });
 }
 
+const lock = document.querySelector('[data-testid="lock"]');
+if (lock instanceof HTMLInputElement) {
+  lock.addEventListener('change', () => {
+    dock.locked = lock.checked;
+  });
+}
+
+const spaced = document.querySelector('[data-testid="spaced"]');
+if (spaced instanceof HTMLInputElement) {
+  // Solo cambia variables CSS: el dock se entera por su cuenta y recoloca el
+  // contenido de los paneles.
+  spaced.addEventListener('change', () => app.classList.toggle('demo-spaced', spaced.checked));
+}
+
 function refreshToolbar() {
-  const { activeGroupId } = model.state;
-  for (const button of document.querySelectorAll('[data-needs-group]')) {
-    if (button instanceof HTMLButtonElement) button.disabled = !activeGroupId;
+  const group = activeGroup();
+  for (const control of document.querySelectorAll('[data-needs-group]')) {
+    if (control instanceof HTMLButtonElement) control.disabled = !group;
+  }
+  if (header instanceof HTMLSelectElement) {
+    header.disabled = !group;
+    header.value = group?.header ?? '';
   }
   const restore = document.querySelector('[data-action="restore"]');
   if (restore instanceof HTMLButtonElement) restore.disabled = localStorage.getItem(STORAGE_KEY) === null;
@@ -239,11 +258,11 @@ function refreshToolbar() {
   const status = document.querySelector('[data-testid="status"]');
   if (status) {
     const count = getGroups(model.state).length;
-    status.textContent = `${count} ${count === 1 ? 'grupo' : 'grupos'} · activo: ${activeGroupId ?? 'ninguno'}`;
+    status.textContent = `${count} ${count === 1 ? 'grupo' : 'grupos'} · activo: ${group?.id ?? 'ninguno'}`;
   }
 }
 model.onDidChange(refreshToolbar);
 refreshToolbar();
 
 // Para explorar desde la consola y para los tests e2e.
-Object.assign(window, { chinampa: { model, grid } });
+Object.assign(window, { chinampa: { dock, model } });
