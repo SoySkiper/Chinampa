@@ -2,6 +2,7 @@ export { BusError, MessageBus } from './bus/message-bus.js';
 export { createDock } from './dock/dock.js';
 export { DisposableStore, toDisposable } from './lifecycle/disposable.js';
 export { Emitter } from './lifecycle/emitter.js';
+export { Splitview } from './splitview/splitview.js';
 
 /** @typedef {import('./bus/message-bus.js').BusErrorCode} BusErrorCode */
 /** @typedef {import('./bus/message-bus.js').EventMap} EventMap */
@@ -17,3 +18,7 @@ export { Emitter } from './lifecycle/emitter.js';
  * @template T
  * @typedef {import('./lifecycle/emitter.js').Subscribe<T>} Subscribe
  */
+/** @typedef {import('./splitview/splitview.js').AddViewOptions} AddViewOptions */
+/** @typedef {import('./splitview/splitview.js').Orientation} Orientation */
+/** @typedef {import('./splitview/splitview.js').SplitviewOptions} SplitviewOptions */
+/** @typedef {import('./splitview/splitview.js').SplitviewView} SplitviewView */
