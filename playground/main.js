@@ -108,12 +108,25 @@ const texto = ({ panel }) => {
  * Panel de cámara: un iframe que enseña cuándo se cargó, para ver a simple
  * vista que moverlo, o cambiar de pestaña, no lo recarga.
  *
+ * Encima lleva un asa propia: el contenido de un panel también puede
+ * arrastrarlo. En el mosaico, que no tiene cabeceras, es la forma de mover
+ * una cámara.
+ *
  * @type {PanelFactory}
  */
-const camara = ({ panel }) => {
-  const element = document.createElement('iframe');
-  element.title = panel.title ?? panel.id;
-  element.srcdoc = `<!doctype html>
+const camara = ({ panel, dock }) => {
+  const element = document.createElement('div');
+  element.className = 'demo-camera';
+
+  const grip = document.createElement('div');
+  grip.className = 'demo-grip';
+  grip.title = 'Arrastrar';
+  grip.textContent = '⠿';
+  grip.addEventListener('pointerdown', (event) => dock.startDrag(event, { panelId: panel.id }));
+
+  const frame = document.createElement('iframe');
+  frame.title = panel.title ?? panel.id;
+  frame.srcdoc = `<!doctype html>
     <body style="display:grid;place-items:center;height:100vh;margin:0;font:13px system-ui;text-align:center;color:#e6edf3;background:#0d1117">
       <div>Cargado a las <b id="loaded"></b><br />Lleva <b id="alive">0</b> s sin recargarse</div>
       <script>
@@ -124,6 +137,8 @@ const camara = ({ panel }) => {
         }, 1000);
       </script>
     </body>`;
+
+  element.append(frame, grip);
   return { element };
 };
 
@@ -226,6 +241,23 @@ if (header instanceof HTMLSelectElement) {
     const group = activeGroup();
     // Sin valor, el grupo vuelve a la cabecera por defecto del dock.
     if (group) model.dispatch({ type: 'updateGroup', groupId: group.id, changes: { header: header.value || undefined } });
+  });
+}
+
+// Un panel nuevo se arrastra desde fuera del dock y se añade al soltarlo.
+let cameras = 0;
+for (const chip of document.querySelectorAll('[data-new]')) {
+  if (!(chip instanceof HTMLElement)) continue;
+  chip.addEventListener('pointerdown', (event) => {
+    const panel = chip.dataset.new === 'camara' ? { title: `Cámara nueva ${++cameras}`, component: 'camara' } : newPanel();
+    dock.startDrag(event, { panel });
+  });
+}
+
+const dnd = document.querySelector('[data-testid="dnd"]');
+if (dnd instanceof HTMLInputElement) {
+  dnd.addEventListener('change', () => {
+    dock.dragAndDrop = dnd.checked;
   });
 }
 

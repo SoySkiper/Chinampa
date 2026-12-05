@@ -32,6 +32,7 @@ export { Splitview } from './splitview/splitview.js';
 /** @typedef {import('./dock/panel-layer.js').PanelContext} PanelContext */
 /** @typedef {import('./dock/panel-layer.js').PanelFactory} PanelFactory */
 /** @typedef {import('./dock/panel-layer.js').PanelRenderer} PanelRenderer */
+/** @typedef {import('./dnd/drag-controller.js').DragSource} DragSource */
 /** @typedef {import('./grid/geometry.js').GridLayout} GridLayout */
 /** @typedef {import('./grid/geometry.js').Rect} Rect */
 /** @typedef {import('./grid/grid.js').GridGroupView} GridGroupView */
