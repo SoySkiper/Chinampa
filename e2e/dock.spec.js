@@ -9,14 +9,14 @@ import {
   dragSash,
   expectPanelsAligned,
   focusGroup,
+  openPlayground,
   panel,
   savedLayout,
   tab,
 } from './helpers.js';
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/');
-  await expect(cell(page, 'lista')).toBeVisible();
+  await openPlayground(page);
 });
 
 test.describe('contenido de los paneles', () => {

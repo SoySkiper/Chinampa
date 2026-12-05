@@ -9,6 +9,7 @@ import {
   dragTo,
   dropOverlay,
   expectPanelsAligned,
+  openPlayground,
   panel,
   pointIn,
   savedLayout,
@@ -19,8 +20,7 @@ import {
 /** @typedef {import('@playwright/test').Page} Page */
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/');
-  await expect(cell(page, 'lista')).toBeVisible();
+  await openPlayground(page);
 });
 
 /**
