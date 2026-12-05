@@ -1,5 +1,16 @@
 import { expect, test } from '@playwright/test';
-import { body, boxOf, cameraFrame, cell, cellBox, cells, dragSash, focusGroup, savedLayout } from './helpers.js';
+import {
+  body,
+  boxOf,
+  cameraFrame,
+  cell,
+  cellBox,
+  cells,
+  dragSash,
+  focusGroup,
+  openPlayground,
+  savedLayout,
+} from './helpers.js';
 
 /** @typedef {import('@playwright/test').Page} Page */
 
@@ -7,8 +18,7 @@ import { body, boxOf, cameraFrame, cell, cellBox, cells, dragSash, focusGroup, s
 const firstColumnSash = (page) => page.locator('.dock-sash-horizontal').first();
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/');
-  await expect(cell(page, 'lista')).toBeVisible();
+  await openPlayground(page);
 });
 
 test('los grupos ocupan todo el dock, sin huecos', async ({ page }) => {
