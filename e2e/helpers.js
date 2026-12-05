@@ -71,6 +71,45 @@ export async function dragSash(page, sash, dx, dy) {
 }
 
 /**
+ * Punto de un rectángulo, dado como fracción de su ancho y de su alto. Sin
+ * fracciones, su centro.
+ *
+ * @param {{ x: number, y: number, width: number, height: number }} box
+ * @param {number} [fx]
+ * @param {number} [fy]
+ */
+export const pointIn = (box, fx = 0.5, fy = 0.5) => ({ x: box.x + box.width * fx, y: box.y + box.height * fy });
+
+/**
+ * Arrastra con el ratón desde el centro de `handle` hasta un punto de la
+ * página y, salvo que se pida lo contrario, suelta.
+ *
+ * @param {Page} page
+ * @param {Locator} handle
+ * @param {{ x: number, y: number }} to
+ * @param {{ drop?: boolean }} [options] Con `drop: false`, el botón sigue pulsado.
+ */
+export async function dragTo(page, handle, to, { drop = true } = {}) {
+  const from = pointIn(await boxOf(handle));
+
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  if (drop) await page.mouse.up();
+}
+
+/** Sitio que el dock enseña mientras se arrastra. @param {Page} page */
+export const dropOverlay = (page) => page.locator('.dock-drop-overlay');
+
+/**
+ * Títulos de las pestañas de un grupo, en orden.
+ *
+ * @param {Page} page
+ * @param {string} id Id del grupo.
+ */
+export const tabTitles = (page, id) => cell(page, id).locator('.dock-tab-title');
+
+/**
  * El layout tal y como lo guarda el modelo.
  *
  * @param {Page} page
