@@ -18,6 +18,7 @@ import { GroupView } from './group-view.js';
 import { PanelLayer } from './panel-layer.js';
 
 /** @typedef {import('../dnd/drag-controller.js').DragSource} DragSource */
+/** @typedef {import('../dnd/drag-controller.js').DropCandidate} DropCandidate */
 /** @typedef {import('../grid/grid.js').GridGroupView} GridGroupView */
 /** @typedef {import('../grid/grid.js').GridRender} GridRender */
 /** @typedef {import('../model/commands.js').GroupChanges} GroupChanges */
@@ -62,6 +63,11 @@ import { PanelLayer } from './panel-layer.js';
  *   arrastrar.
  * @property {boolean} [dragAndDrop] Con `false`, los paneles y los grupos no
  *   se pueden arrastrar. Por defecto, `true`.
+ * @property {(candidate: DropCandidate) => boolean} [canDrop] Decide dónde se
+ *   puede soltar lo que se arrastra. Recibe lo que se arrastra y el comando
+ *   que se despacharía; si no devuelve `true`, ese destino ni se enseña ni
+ *   admite soltar. Se consulta cuando cambia el destino, no con cada
+ *   movimiento del puntero. Sin ella se puede soltar en cualquier sitio.
  * @property {number} [minimumGroupWidth] Ancho mínimo de un grupo, en
  *   píxeles. Por defecto, 100.
  * @property {number} [minimumGroupHeight] Alto mínimo de un grupo. Por
@@ -195,6 +201,7 @@ export function createDock(container, options = {}) {
     minimumGroupWidth = 100,
     minimumGroupHeight = 80,
     onError = rethrowLater,
+    canDrop,
   } = options;
   const disposables = new DisposableStore();
   // Antes de tocar el DOM: si el layout no es válido, lanza y no queda nada
@@ -242,6 +249,8 @@ export function createDock(container, options = {}) {
       getRender: () => lastRender,
       layoutOf: (state) => grid?.layoutOf(state) ?? null,
       getGroupView: (groupId) => views.get(groupId),
+      // Si falla, no se puede soltar: es lo que menos sorprende.
+      canDrop: canDrop && ((candidate) => safely(() => canDrop(candidate), onError) === true),
     }),
   );
   drag.enabled = options.dragAndDrop ?? true;

@@ -111,8 +111,9 @@ const at = (x, y) => ({ clientX: x + ORIGIN.x, clientY: y + ORIGIN.y });
  * @param {Record<string, Partial<DragGroupView>>} [options.views] Vista de
  *   cada grupo. Los que faltan tienen cabecera, de 30 px y sin pestañas.
  * @param {Document} [options.ownerDocument]
+ * @param {import('./drag-controller.js').DragHost['canDrop']} [options.canDrop]
  */
-function setup({ layout = twoGroups(), views = {}, ownerDocument = document } = {}) {
+function setup({ layout = twoGroups(), views = {}, ownerDocument = document, canDrop } = {}) {
   const model = layout ? new LayoutModel({ layout }) : new LayoutModel();
   const element = ownerDocument.createElement('div');
   ownerDocument.body.appendChild(element);
@@ -136,6 +137,7 @@ function setup({ layout = twoGroups(), views = {}, ownerDocument = document } = 
       tabs: [],
       ...views[groupId],
     }),
+    canDrop,
   });
   controllers.push(controller);
   // Como el dock: cada cambio del modelo se pinta y el arrastre se entera.
@@ -660,6 +662,96 @@ describe('DragController', () => {
       dragTo({ panelId: 'c' }, 60, 15);
 
       expect(sketch(model.state)).toBe('>(c* a b)');
+    });
+  });
+
+  describe('`canDrop`', () => {
+    it('recibe lo que se arrastra y el comando que se despacharía', () => {
+      const canDrop = vi.fn(() => true);
+      const { model, press, move, release } = setup({ canDrop });
+      const source = { panelId: 'b' };
+      press(source, 40, 10);
+
+      move(550, 300);
+
+      expect(canDrop).toHaveBeenCalledTimes(1);
+      expect(canDrop).toHaveBeenCalledWith({
+        source,
+        command: { type: 'movePanel', panelId: 'b', target: { groupId: 'der', position: 'center' } },
+      });
+
+      release(550, 300);
+      expect(sketch(model.state)).toBe('H[(a*) >(c b*)]');
+    });
+
+    it('con `false`, ese destino ni se enseña ni admite soltar', () => {
+      const { model, press, move, release, shown } = setup({
+        canDrop: ({ command }) => command.type !== 'movePanel' || command.target?.position !== 'center',
+      });
+      const before = model.state;
+      press({ panelId: 'b' }, 40, 10);
+
+      move(550, 300);
+      expect(shown()).toBeNull();
+
+      move(780, 300);
+      expect(shown()).toEqual([550, 0, 250, 600]);
+
+      move(550, 300);
+      expect(shown()).toBeNull();
+
+      release(550, 300);
+      expect(model.state).toBe(before);
+    });
+
+    it('se consulta cuando cambia el destino, no con cada movimiento', () => {
+      const canDrop = vi.fn(() => false);
+      const { press, move } = setup({ canDrop });
+      press({ panelId: 'b' }, 40, 10);
+
+      move(550, 300);
+      move(555, 305);
+      move(560, 310);
+      expect(canDrop).toHaveBeenCalledTimes(1);
+
+      move(780, 300);
+      expect(canDrop).toHaveBeenCalledTimes(2);
+    });
+
+    it('se vuelve a consultar si el dock se pinta a mitad del arrastre', () => {
+      const canDrop = vi.fn(() => false);
+      const { model, press, move } = setup({ canDrop });
+      press({ panelId: 'b' }, 40, 10);
+      move(550, 300);
+
+      model.dispatch({ type: 'setSizes', branchId: 'root', sizes: [400, 400] });
+
+      expect(canDrop).toHaveBeenCalledTimes(2);
+    });
+
+    it('no se consulta para un destino que el layout no admite', () => {
+      const canDrop = vi.fn(() => true);
+      const { press, move } = setup({ canDrop });
+      press({ panel: { id: 'a' } }, 40, 10);
+
+      move(550, 300);
+
+      expect(canDrop).not.toHaveBeenCalled();
+    });
+
+    it('permite un mosaico fijo: intercambiar sí, partir no', () => {
+      const headless = { hasHeader: false, insets: { top: 0, right: 0, bottom: 0, left: 0 } };
+      const { model, dragTo } = setup({
+        views: { izq: headless, der: headless },
+        canDrop: ({ command }) => command.type === 'swapPanels' || command.type === 'swapGroups',
+      });
+      const before = model.state;
+
+      dragTo({ panelId: 'c' }, 40, 300);
+      expect(model.state).toBe(before);
+
+      dragTo({ panelId: 'c' }, 150, 300);
+      expect(sketch(model.state)).toBe('H[>(c* b) (a*)]');
     });
   });
 

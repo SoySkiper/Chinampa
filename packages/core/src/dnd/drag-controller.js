@@ -31,6 +31,14 @@ import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
  */
 
 /**
+ * Lo que pasaría si lo que se arrastra se soltara donde está el puntero.
+ *
+ * @typedef {Object} DropCandidate
+ * @property {DragSource} source Lo que se arrastra.
+ * @property {LayoutCommand} command Comando que se despacharía al soltar.
+ */
+
+/**
  * Lo que el arrastre necesita del dock.
  *
  * @typedef {Object} DragHost
@@ -40,14 +48,15 @@ import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
  * @property {(state: LayoutState) => GridLayout | null} layoutOf Geometría que
  *   tendría ese estado con el tamaño actual del dock.
  * @property {(groupId: string) => DragGroupView | undefined} getGroupView
+ * @property {(candidate: DropCandidate) => boolean} [canDrop] Con `false`,
+ *   ese destino no admite soltar. Se consulta cuando cambia el destino, no
+ *   con cada movimiento del puntero.
  */
 
 /**
  * Dónde caería lo que se arrastra si se soltara ahora.
  *
  * @typedef {Object} Drop
- * @property {string} key Identifica el destino.
- * @property {GridRender} render Pintado con el que se calculó.
  * @property {LayoutCommand} command Comando que se despacha al soltar.
  * @property {Rect} rect Sitio que se enseña, en coordenadas del dock.
  * @property {boolean} insert Si es `true`, `rect` es la marca entre dos
@@ -65,6 +74,9 @@ import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
  * @property {boolean} active Es `false` mientras el puntero no se ha movido lo
  *   bastante: hasta entonces es una pulsación, no un arrastre.
  * @property {Drop | null} drop
+ * @property {{ key: string, render: GridRender, drop: Drop | null } | null} memo
+ *   Último destino calculado: mientras el puntero sigue sobre él y el dock
+ *   no se vuelve a pintar, vale el mismo resultado, sea un sitio o ninguno.
  */
 
 /** Píxeles que tiene que moverse el puntero para que la pulsación pase a ser un arrastre. */
@@ -181,6 +193,7 @@ export class DragController {
       y: event.clientY,
       active: false,
       drop: null,
+      memo: null,
     };
 
     const { element } = this.#host;
@@ -396,11 +409,26 @@ export class DragController {
       return null;
     }
 
-    const key = `${target.groupId ?? ''}:${target.position ?? ''}:${target.index ?? ''}`;
-    const previous = session.drop;
-    if (previous && previous.key === key && previous.render === render) return previous;
+    // La marca cuenta: dos huecos entre pestañas pueden dar el mismo índice.
+    const key = `${target.groupId ?? ''}:${target.position ?? ''}:${target.index ?? ''}:${mark?.x ?? ''}`;
+    const { memo } = session;
+    if (memo && memo.key === key && memo.render === render) return memo.drop;
 
-    const command = swap ?? commandFor(source, target);
+    const drop = this.#dropFor(source, state, swap ?? commandFor(source, target), mark);
+    session.memo = { key, render, drop };
+    return drop;
+  }
+
+  /**
+   * Lo que supone soltar con ese comando, si se puede.
+   *
+   * @param {DragSource} source
+   * @param {LayoutState} state
+   * @param {LayoutCommand} command
+   * @param {Rect | null} mark Marca entre dos pestañas, si la hay.
+   * @returns {Drop | null}
+   */
+  #dropFor(source, state, command, mark) {
     /** @type {LayoutState} */
     let next;
     try {
@@ -409,11 +437,12 @@ export class DragController {
       // Por ejemplo, un panel nuevo con un id que ya está en el layout.
       return null;
     }
+    if (this.#host.canDrop && !this.#host.canDrop({ source, command })) return null;
 
     // El grupo en el que cae lo que se arrastra es el que recibe el foco.
     const landing = next.activeGroupId === null ? undefined : this.#host.layoutOf(next)?.groups.get(next.activeGroupId);
     const rect = mark ?? landing;
-    return rect ? { key, render, command, rect, insert: mark !== null } : null;
+    return rect ? { command, rect, insert: mark !== null } : null;
   }
 
   /** Recoge el arrastre: suelta el puntero y quita del DOM lo que se enseñaba. */
