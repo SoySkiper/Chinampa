@@ -77,6 +77,8 @@ export function createRandom(seed) {
 /** @type {LayoutPosition[]} */
 const POSITIONS = ['center', 'left', 'right', 'top', 'bottom'];
 
+const LIMIT_KEYS = /** @type {const} */ (['minimumWidth', 'maximumWidth', 'minimumHeight', 'maximumHeight']);
+
 /**
  * Un comando válido al azar para `state`, junto con los ids de los paneles
  * que tiene que haber después de aplicarlo.
@@ -151,10 +153,11 @@ export function randomCommand(state, random, run) {
     };
   }
   if (kind === 9) {
-    return {
-      command: { type: 'updateGroup', groupId: pick(groups).id, changes: { header: pick([undefined, 'none', 'tabs']) } },
-      panelIds,
-    };
+    const changes =
+      random(1) === 0
+        ? { header: pick([undefined, 'none', 'tabs']) }
+        : { minimumWidth: pick([undefined, 50, 120]), maximumWidth: pick([undefined, 120, 300]) };
+    return { command: { type: 'updateGroup', groupId: pick(groups).id, changes }, panelIds };
   }
   if (kind === 10) {
     return { command: { type: 'swapPanels', panelId: pick(panels).id, withPanelId: pick(panels).id }, panelIds };
@@ -207,6 +210,14 @@ export function problems(state) {
       check(
         !('header' in node) || (typeof node.header === 'string' && node.header !== ''),
         `${node.id}: la cabecera no es un texto no vacío`,
+      );
+      for (const key of LIMIT_KEYS) {
+        check(!(key in node) || isSize(node[key]), `${node.id}: \`${key}\` no es un tamaño válido`);
+      }
+      check(
+        (node.minimumWidth ?? 0) <= (node.maximumWidth ?? Infinity) &&
+          (node.minimumHeight ?? 0) <= (node.maximumHeight ?? Infinity),
+        `${node.id}: un tamaño mínimo supera a su máximo`,
       );
       for (const panel of node.panels) {
         check(Object.isFrozen(panel), `${panel.id}: el panel no es inmutable`);

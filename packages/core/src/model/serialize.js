@@ -49,6 +49,11 @@ export const LAYOUT_VERSION = 1;
  * @property {string} [activePanelId] Por defecto, el primer panel.
  * @property {string} [header] Cabecera del grupo: `tabs`, `none` o el nombre
  *   de una cabecera propia. Por defecto, la del dock.
+ * @property {number} [minimumWidth] Límites de tamaño del grupo, en píxeles.
+ *   Por defecto, los del dock.
+ * @property {number} [maximumWidth]
+ * @property {number} [minimumHeight]
+ * @property {number} [maximumHeight]
  */
 
 /**

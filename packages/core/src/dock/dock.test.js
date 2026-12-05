@@ -817,6 +817,68 @@ describe('createDock', () => {
     });
   });
 
+  describe('límites de tamaño de un grupo', () => {
+    /**
+     * El layout de dos grupos, con opciones en el de la izquierda.
+     *
+     * @param {import('../model/layout.js').GroupOptions} options
+     */
+    const withLimits = (options) => {
+      const layout = twoGroups();
+      Object.assign(/** @type {any} */ (layout.root).children[0], options);
+      return layout;
+    };
+
+    it('mandan sobre los mínimos del dock', () => {
+      const { dock } = setup({ layout: withLimits({ minimumWidth: 250 }) });
+
+      dock.model.dispatch({ type: 'setSizes', branchId: 'root', sizes: [1, 999] });
+
+      expect(box(cell(dock, 'izq'))[2]).toBe(250);
+    });
+
+    it('un máximo por debajo del mínimo del dock también manda', () => {
+      const { dock } = setup({ layout: withLimits({ maximumWidth: 60 }) });
+
+      expect(box(cell(dock, 'izq'))).toEqual([0, 0, 60, 600]);
+      expect(box(cell(dock, 'der'))).toEqual([60, 0, 740, 600]);
+    });
+
+    it('con el mínimo igual al máximo, el grupo no cambia de ancho ni se puede arrastrar su sash', () => {
+      const { dock } = setup({ layout: withLimits({ minimumWidth: 200, maximumWidth: 200 }) });
+
+      expect(box(cell(dock, 'izq'))[2]).toBe(200);
+      expect(find(dock, '.dock-sash').classList.contains('dock-sash-disabled')).toBe(true);
+
+      dock.layout(1200, 600);
+
+      expect(box(cell(dock, 'izq'))[2]).toBe(200);
+      expect(box(cell(dock, 'der'))).toEqual([200, 0, 1000, 600]);
+    });
+
+    it('también limitan el alto', () => {
+      const layout = twoGroups();
+      Object.assign(/** @type {any} */ (layout.root), { orientation: 'vertical' });
+      Object.assign(/** @type {any} */ (layout.root).children[1], { maximumHeight: 150.4 });
+      const { dock } = setup({ layout });
+
+      expect(box(cell(dock, 'izq'))).toEqual([0, 0, 800, 450]);
+      expect(box(cell(dock, 'der'))).toEqual([0, 450, 800, 150]);
+    });
+
+    it('`updateGroup` los cambia sin recargar nada', () => {
+      const { dock, texto } = setup();
+
+      dock.model.dispatch({ type: 'updateGroup', groupId: 'izq', changes: { minimumWidth: 400 } });
+      expect(box(cell(dock, 'izq'))[2]).toBe(400);
+      expect(box(panel(dock, 'camara'))[2]).toBe(400);
+
+      dock.model.dispatch({ type: 'updateGroup', groupId: 'izq', changes: { minimumWidth: undefined } });
+      expect(box(cell(dock, 'izq'))[2]).toBe(300);
+      expect(texto).toHaveBeenCalledTimes(2);
+    });
+  });
+
   describe('tamaño', () => {
     it('`layout` redondea hacia abajo para no salirse del contenedor', () => {
       const { dock } = setup({ size: null });

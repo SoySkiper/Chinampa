@@ -207,11 +207,29 @@ export function createDock(container, options = {}) {
     bodies.set(view.body, view);
     observer?.observe(view.body);
 
+    // El grid lee los límites en cada cálculo: salen del grupo tal como está
+    // en ese momento y, si no los trae, de los del dock. Un máximo propio por
+    // debajo del mínimo del dock manda sobre él. El grid trabaja con píxeles
+    // enteros.
+    let current = group;
     return {
       element: view.element,
-      minimumWidth: minimumGroupWidth,
-      minimumHeight: minimumGroupHeight,
-      update: (current) => view.update(current),
+      get minimumWidth() {
+        return Math.round(Math.min(current.minimumWidth ?? minimumGroupWidth, current.maximumWidth ?? Infinity));
+      },
+      get maximumWidth() {
+        return Math.round(current.maximumWidth ?? Infinity);
+      },
+      get minimumHeight() {
+        return Math.round(Math.min(current.minimumHeight ?? minimumGroupHeight, current.maximumHeight ?? Infinity));
+      },
+      get maximumHeight() {
+        return Math.round(current.maximumHeight ?? Infinity);
+      },
+      update: (next) => {
+        current = next;
+        view.update(next);
+      },
       dispose: () => {
         views.delete(group.id);
         bodies.delete(view.body);
