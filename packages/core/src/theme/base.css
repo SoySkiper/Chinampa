@@ -1,0 +1,16 @@
+/*
+ * Tema base. Las variables `--dock-*` son la API de personalización visual:
+ * se sobreescriben en `.dock-root` o en cualquier ancestro.
+ */
+.dock-root {
+  --dock-bg: #ffffff;
+  --dock-fg: #1f2328;
+
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  color: var(--dock-fg);
+  background: var(--dock-bg);
+}
