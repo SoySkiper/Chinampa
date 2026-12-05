@@ -1,0 +1,645 @@
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { LayoutModel } from '../model/layout-model.js';
+import { findGroup, findPanel } from '../model/layout.js';
+import { rootBranch } from '../model/testing.js';
+import { computeLayout } from './geometry.js';
+import { Grid } from './grid.js';
+
+/** @typedef {import('../model/layout.js').GroupNode} GroupNode */
+/** @typedef {import('../model/layout.js').Orientation} Orientation */
+/** @typedef {import('../model/serialize.js').BranchInput} BranchInput */
+/** @typedef {import('../model/serialize.js').GroupInput} GroupInput */
+/** @typedef {import('../model/serialize.js').LayoutInput} LayoutInput */
+/** @typedef {import('./geometry.js').GroupLimits} GroupLimits */
+/** @typedef {ReturnType<typeof createView>} TestView */
+
+beforeAll(() => {
+  // jsdom no implementa la captura de puntero.
+  HTMLElement.prototype.setPointerCapture = vi.fn();
+  HTMLElement.prototype.releasePointerCapture = vi.fn();
+  HTMLElement.prototype.hasPointerCapture = vi.fn(() => false);
+});
+
+afterEach(() => {
+  document.body.replaceChildren();
+});
+
+/**
+ * @param {string} id
+ * @returns {GroupInput}
+ */
+const group = (id) => ({ type: 'group', id, panels: [{ id: `panel-${id}` }] });
+
+/**
+ * @param {string} id
+ * @param {Orientation} orientation
+ * @param {(GroupInput | BranchInput)[]} children
+ * @param {number[]} [sizes]
+ * @returns {BranchInput}
+ */
+const branch = (id, orientation, children, sizes) => ({ type: 'branch', id, orientation, children, sizes });
+
+/**
+ * `H[a V[b c]]`. En 800 × 600, `a` mide 240 de ancho y `b` 400 de alto.
+ *
+ * @returns {LayoutInput}
+ */
+const threePanes = () => ({
+  version: 1,
+  root: branch(
+    'root',
+    'horizontal',
+    [group('a'), branch('col', 'vertical', [group('b'), group('c')], [400, 200])],
+    [240, 560],
+  ),
+});
+
+/**
+ * @param {Document} ownerDocument
+ * @param {GroupLimits} [limits]
+ */
+function createView(ownerDocument, limits = {}) {
+  return {
+    element: ownerDocument.createElement('div'),
+    ...limits,
+    update: vi.fn(),
+    layout: vi.fn(),
+    dispose: vi.fn(),
+  };
+}
+
+/**
+ * @param {Object} [options]
+ * @param {LayoutInput | null} [options.layout] `null` para un modelo vacío.
+ * @param {Record<string, GroupLimits>} [options.limits] Límites por id de grupo.
+ * @param {boolean} [options.locked]
+ * @param {[number, number] | null} [options.size] `null` para no llamar a `layout`.
+ */
+function setup({ layout = threePanes(), limits = {}, locked, size = [800, 600] } = {}) {
+  const model = layout ? new LayoutModel({ layout }) : new LayoutModel();
+  /** @type {Map<string, TestView>} */
+  const views = new Map();
+  const createGroupView = vi.fn((/** @type {GroupNode} */ node) => {
+    const created = createView(document, limits[node.id]);
+    views.set(node.id, created);
+    return created;
+  });
+
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const grid = new Grid(container, { model, createGroupView, locked });
+  if (size) grid.layout(size[0], size[1]);
+
+  /** @param {string} id */
+  const view = (id) => {
+    const found = views.get(id);
+    if (!found) throw new Error(`No se ha creado la vista del grupo "${id}"`);
+    return found;
+  };
+  return { model, grid, container, createGroupView, view };
+}
+
+/**
+ * @param {Grid} grid
+ * @param {string} id
+ */
+function cell(grid, id) {
+  const element = grid.element.querySelector(`.dock-grid-cell[data-group-id="${id}"]`);
+  if (!(element instanceof HTMLElement)) throw new Error(`No hay celda para el grupo "${id}"`);
+  return element;
+}
+
+/** @param {Grid} grid */
+const cellIds = (grid) =>
+  [...grid.element.querySelectorAll('.dock-grid-cell')].map((element) => element.getAttribute('data-group-id'));
+
+/**
+ * `[left, top, width, height]` en píxeles.
+ *
+ * @param {HTMLElement} element
+ */
+const box = (element) =>
+  ['left', 'top', 'width', 'height'].map((property) => parseFloat(element.style.getPropertyValue(property)));
+
+/**
+ * El único sash de esa orientación.
+ *
+ * @param {Grid} grid
+ * @param {Orientation} orientation
+ */
+function sashOf(grid, orientation) {
+  const found = grid.element.querySelectorAll(`.dock-sash-${orientation}`);
+  const [element] = found;
+  if (found.length !== 1 || !(element instanceof HTMLElement)) {
+    throw new Error(`Se esperaba un sash ${orientation} y hay ${found.length}`);
+  }
+  return element;
+}
+
+/**
+ * @param {HTMLElement} target
+ * @param {string} type
+ * @param {PointerEventInit} [init]
+ */
+function pointer(target, type, init = {}) {
+  target.dispatchEvent(new PointerEvent(type, { pointerId: 1, button: 0, bubbles: true, cancelable: true, ...init }));
+}
+
+/**
+ * Pulsa el sash en `from` y lo lleva a `to`, en los dos ejes a la vez.
+ *
+ * @param {HTMLElement} sash
+ * @param {number} from
+ * @param {number} to
+ * @param {{ release?: boolean }} [options]
+ */
+function drag(sash, from, to, { release = true } = {}) {
+  pointer(sash, 'pointerdown', { clientX: from, clientY: from });
+  pointer(sash, 'pointermove', { clientX: to, clientY: to });
+  if (release) pointer(sash, 'pointerup', { clientX: to, clientY: to });
+}
+
+describe('estructura', () => {
+  it('crea su elemento dentro del contenedor', () => {
+    const { grid, container } = setup();
+
+    expect(grid.element.className).toBe('dock-grid');
+    expect(grid.element.parentElement).toBe(container);
+  });
+
+  it('crea una celda por grupo, con la vista dentro', () => {
+    const { grid, view, createGroupView } = setup();
+
+    expect(cellIds(grid)).toEqual(['a', 'b', 'c']);
+    expect(view('b').element.parentElement).toBe(cell(grid, 'b'));
+    expect(createGroupView).toHaveBeenCalledTimes(3);
+    expect(createGroupView.mock.calls[0][0].id).toBe('a');
+  });
+
+  it('usa el documento del contenedor, no el global', () => {
+    const other = document.implementation.createHTMLDocument('popout');
+    const container = other.body.appendChild(other.createElement('div'));
+    const model = new LayoutModel({ layout: threePanes() });
+
+    const grid = new Grid(container, { model, createGroupView: () => createView(other) });
+    grid.layout(800, 600);
+
+    const created = [grid.element, ...grid.element.querySelectorAll('.dock-grid-cell, .dock-sash')];
+    expect(created).toHaveLength(6);
+    expect(created.every((element) => element.ownerDocument === other)).toBe(true);
+  });
+
+  it('hasta el primer layout no coloca nada ni crea sashes', () => {
+    const { grid, view } = setup({ size: null });
+
+    expect(cell(grid, 'a').style.width).toBe('');
+    expect(grid.element.querySelectorAll('.dock-sash')).toHaveLength(0);
+    expect(view('a').layout).not.toHaveBeenCalled();
+  });
+
+  it('con un modelo vacío no pinta nada, y pinta el layout cuando llega', () => {
+    const { grid, model } = setup({ layout: null });
+    expect(grid.element.childElementCount).toBe(0);
+
+    model.fromJSON(threePanes());
+
+    expect(cellIds(grid)).toEqual(['a', 'b', 'c']);
+    expect(box(cell(grid, 'c'))).toEqual([240, 400, 560, 200]);
+  });
+});
+
+describe('colocación', () => {
+  it('da a cada grupo el hueco que le toca', () => {
+    const { grid } = setup();
+
+    expect(box(cell(grid, 'a'))).toEqual([0, 0, 240, 600]);
+    expect(box(cell(grid, 'b'))).toEqual([240, 0, 560, 400]);
+    expect(box(cell(grid, 'c'))).toEqual([240, 400, 560, 200]);
+  });
+
+  it('avisa a cada vista del tamaño de su hueco', () => {
+    const { view } = setup();
+
+    expect(view('a').layout.mock.calls).toEqual([[240, 600]]);
+    expect(view('c').layout.mock.calls).toEqual([[560, 200]]);
+  });
+
+  it('solo avisa a las vistas cuyo tamaño cambia', () => {
+    const { grid, model, view } = setup();
+
+    grid.layout(800, 600);
+    model.dispatch({ type: 'setSizes', branchId: 'col', sizes: [300, 300] });
+
+    expect(view('a').layout).toHaveBeenCalledTimes(1);
+    expect(view('b').layout.mock.calls).toEqual([
+      [560, 400],
+      [560, 300],
+    ]);
+  });
+
+  it('al cambiar de tamaño mantiene las proporciones y no toca el modelo', () => {
+    const { grid, model } = setup();
+    const before = model.state;
+
+    grid.layout(400, 300);
+
+    expect(box(cell(grid, 'a'))).toEqual([0, 0, 120, 300]);
+    expect(box(cell(grid, 'b'))).toEqual([120, 0, 280, 200]);
+    expect(box(cell(grid, 'c'))).toEqual([120, 200, 280, 100]);
+    expect(model.state).toBe(before);
+  });
+
+  it('respeta los límites de las vistas', () => {
+    const { grid } = setup({ limits: { a: { minimumWidth: 300 }, c: { maximumHeight: 50 } } });
+
+    expect(box(cell(grid, 'a'))).toEqual([0, 0, 300, 600]);
+    expect(box(cell(grid, 'b'))).toEqual([300, 0, 500, 550]);
+    expect(box(cell(grid, 'c'))).toEqual([300, 550, 500, 50]);
+  });
+
+  it('lee los límites en cada cálculo, por si han cambiado', () => {
+    let minimumWidth = 0;
+    const model = new LayoutModel({ layout: { version: 1, root: branch('root', 'horizontal', [group('a'), group('b')]) } });
+    const grid = new Grid(document.body, {
+      model,
+      createGroupView: (node) =>
+        node.id === 'a'
+          ? {
+              element: document.createElement('div'),
+              get minimumWidth() {
+                return minimumWidth;
+              },
+            }
+          : createView(document),
+    });
+    grid.layout(800, 600);
+    expect(box(cell(grid, 'a'))[2]).toBe(400);
+
+    minimumWidth = 500;
+    grid.layout(800, 600);
+
+    expect(box(cell(grid, 'a'))[2]).toBe(500);
+  });
+});
+
+describe('cambios del modelo', () => {
+  it('crea la vista de un grupo nuevo y deja las demás como estaban', () => {
+    const { grid, model, view, createGroupView } = setup();
+    const a = cell(grid, 'a');
+
+    model.dispatch({ type: 'addPanel', panel: { id: 'x' }, target: { groupId: 'a', position: 'right' } });
+
+    const added = /** @type {GroupNode} */ (findPanel(model.state, 'x')?.group);
+    expect(createGroupView).toHaveBeenCalledTimes(4);
+    expect(createGroupView).toHaveBeenLastCalledWith(added);
+    expect(cell(grid, 'a')).toBe(a);
+    expect(box(a)).toEqual([0, 0, 120, 600]);
+    expect(box(cell(grid, added.id))).toEqual([120, 0, 120, 600]);
+    expect(view(added.id).layout.mock.calls).toEqual([[120, 600]]);
+  });
+
+  it('retira la celda de un grupo que desaparece y destruye su vista', () => {
+    const { grid, model, view } = setup();
+
+    model.dispatch({ type: 'removeGroup', groupId: 'c' });
+
+    expect(cellIds(grid)).toEqual(['a', 'b']);
+    expect(view('c').dispose).toHaveBeenCalledTimes(1);
+    expect(view('c').element.isConnected).toBe(false);
+    expect(box(cell(grid, 'b'))).toEqual([240, 0, 560, 600]);
+    expect(grid.element.querySelectorAll('.dock-sash')).toHaveLength(1);
+  });
+
+  it('avisa a la vista cuando cambia su grupo, y solo a ella', () => {
+    const { model, view } = setup();
+
+    model.dispatch({ type: 'addPanel', panel: { id: 'x' }, target: { groupId: 'b' } });
+
+    expect(view('b').update.mock.calls).toEqual([[findGroup(model.state, 'b')]]);
+    expect(view('a').update).not.toHaveBeenCalled();
+    expect(view('c').update).not.toHaveBeenCalled();
+  });
+
+  it('mover un grupo recoloca su celda sin sacarla del DOM', () => {
+    const { grid, model, view, createGroupView } = setup();
+    const a = cell(grid, 'a');
+    const observer = new MutationObserver(() => {});
+    observer.observe(grid.element, { childList: true });
+
+    model.dispatch({ type: 'moveGroup', groupId: 'a', target: { groupId: 'c', position: 'bottom' } });
+
+    const moved = observer
+      .takeRecords()
+      .flatMap((record) => [...record.addedNodes, ...record.removedNodes])
+      .filter((node) => node instanceof HTMLElement && node.classList.contains('dock-grid-cell'));
+    observer.disconnect();
+    expect(moved).toEqual([]);
+    expect(cell(grid, 'a')).toBe(a);
+    expect(view('a').element.parentElement).toBe(a);
+    expect(createGroupView).toHaveBeenCalledTimes(3);
+    expect(view('a').dispose).not.toHaveBeenCalled();
+
+    // `a` ha pasado de ser la columna izquierda a estar debajo de `c`.
+    const [left, top, width, height] = box(a);
+    const c = box(cell(grid, 'c'));
+    expect([left, width, top + height]).toEqual([0, 800, 600]);
+    expect(c[1] + c[3]).toBe(top);
+  });
+
+  it('al cargar un layout conserva las celdas de los grupos que mantienen su id', () => {
+    const { grid, model, view } = setup();
+    const a = cell(grid, 'a');
+
+    model.fromJSON({ version: 1, root: branch('root', 'vertical', [group('c'), group('a')]) });
+
+    expect(cellIds(grid)).toEqual(['a', 'c']);
+    expect(cell(grid, 'a')).toBe(a);
+    expect(box(a)).toEqual([0, 300, 800, 300]);
+    expect(view('a').update).toHaveBeenCalledTimes(1);
+    expect(view('b').dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('pinta también el cambio que una vista despacha a mitad de un render', () => {
+    const model = new LayoutModel({ layout: threePanes() });
+    let pending = true;
+    const grid = new Grid(document.body, {
+      model,
+      createGroupView: () => ({
+        element: document.createElement('div'),
+        layout: () => {
+          if (!pending) return;
+          pending = false;
+          model.dispatch({ type: 'addPanel', panel: { id: 'x' }, target: { groupId: 'a', position: 'right' } });
+        },
+      }),
+    });
+
+    grid.layout(800, 600);
+
+    const root = /** @type {NonNullable<typeof model.state.root>} */ (model.state.root);
+    const expected = computeLayout(root, 800, 600, () => ({}));
+    expect(expected.groups.size).toBe(4);
+    for (const [id, rect] of expected.groups) {
+      expect(box(cell(grid, id)), id).toEqual([rect.x, rect.y, rect.width, rect.height]);
+    }
+    expect(grid.element.querySelectorAll('.dock-sash')).toHaveLength(3);
+  });
+});
+
+describe('sashes', () => {
+  it('pone un sash en cada frontera, con su orientación', () => {
+    const { grid } = setup();
+
+    const horizontal = sashOf(grid, 'horizontal');
+    const vertical = sashOf(grid, 'vertical');
+
+    expect(grid.element.querySelectorAll('.dock-sash')).toHaveLength(2);
+    expect([horizontal.style.left, horizontal.style.top, horizontal.style.height]).toEqual(['240px', '0px', '600px']);
+    expect(horizontal.style.width).toBe('');
+    expect([vertical.style.left, vertical.style.top, vertical.style.width]).toEqual(['240px', '400px', '560px']);
+    expect(vertical.style.height).toBe('');
+  });
+
+  it('arrastrar un sash cambia los pesos del modelo por los píxeles exactos', () => {
+    const { grid, model } = setup();
+
+    drag(sashOf(grid, 'horizontal'), 240, 300);
+
+    expect(rootBranch(model.state).sizes).toEqual([300, 500]);
+    expect(box(cell(grid, 'a'))).toEqual([0, 0, 300, 600]);
+    expect(box(cell(grid, 'b'))).toEqual([300, 0, 500, 400]);
+    expect(sashOf(grid, 'horizontal').style.left).toBe('300px');
+  });
+
+  it('el sash de una rama anidada reparte solo esa rama', () => {
+    const { grid, model } = setup();
+
+    drag(sashOf(grid, 'vertical'), 400, 350);
+
+    expect(findBranchSizes(model, 'col')).toEqual([350, 250]);
+    expect(rootBranch(model.state).sizes).toEqual([240, 560]);
+    expect(box(cell(grid, 'b'))).toEqual([240, 0, 560, 350]);
+    expect(box(cell(grid, 'c'))).toEqual([240, 350, 560, 250]);
+  });
+
+  it('el sash sigue siendo el mismo elemento durante el arrastre', () => {
+    const { grid } = setup();
+    const sash = sashOf(grid, 'horizontal');
+
+    drag(sash, 240, 300, { release: false });
+
+    expect(sashOf(grid, 'horizontal')).toBe(sash);
+    expect(sash.classList.contains('dock-sash-active')).toBe(true);
+  });
+
+  it('volver al punto de partida restaura el reparto exacto', () => {
+    const { grid, model } = setup();
+    const sash = sashOf(grid, 'horizontal');
+
+    drag(sash, 240, 517, { release: false });
+    pointer(sash, 'pointermove', { clientX: 240 });
+
+    expect(rootBranch(model.state).sizes).toEqual([240, 560]);
+  });
+
+  it('no pasa del mínimo de un grupo', () => {
+    const { grid, model } = setup({ limits: { a: { minimumWidth: 200 } } });
+
+    drag(sashOf(grid, 'horizontal'), 240, 0);
+
+    expect(rootBranch(model.state).sizes).toEqual([200, 600]);
+  });
+
+  it('no pasa del mínimo de un grupo anidado al otro lado', () => {
+    const { grid, model } = setup({ limits: { c: { minimumWidth: 500 } } });
+
+    drag(sashOf(grid, 'horizontal'), 240, 700);
+
+    expect(rootBranch(model.state).sizes).toEqual([300, 500]);
+  });
+
+  it('un arrastre que no mueve nada no cambia el modelo', () => {
+    const { grid, model } = setup({
+      layout: { version: 1, root: branch('root', 'horizontal', [group('a'), group('b')], [1, 3]) },
+    });
+
+    drag(sashOf(grid, 'horizontal'), 200, 200);
+
+    expect(rootBranch(model.state).sizes).toEqual([1, 3]);
+  });
+
+  it('un sash sin recorrido queda deshabilitado', () => {
+    const { grid } = setup({ limits: { a: { minimumWidth: 240, maximumWidth: 240 } } });
+
+    expect(sashOf(grid, 'horizontal').classList.contains('dock-sash-disabled')).toBe(true);
+    expect(sashOf(grid, 'vertical').classList.contains('dock-sash-disabled')).toBe(false);
+  });
+
+  it('un cambio en los hijos de la rama cancela el arrastre', () => {
+    const { grid, model } = setup();
+    const sash = sashOf(grid, 'horizontal');
+    drag(sash, 240, 300, { release: false });
+
+    // La rama raíz pasa a tener tres hijos; el sash entre `a` y la columna sigue ahí.
+    model.dispatch({ type: 'addPanel', panel: { id: 'x' }, target: { position: 'right' } });
+    const sizes = rootBranch(model.state).sizes;
+    pointer(sash, 'pointermove', { clientX: 400 });
+
+    expect(sash.isConnected).toBe(true);
+    expect(sash.classList.contains('dock-sash-active')).toBe(false);
+    expect(rootBranch(model.state).sizes).toBe(sizes);
+  });
+
+  it('retira el sash de una frontera que desaparece, aunque se esté arrastrando', () => {
+    const { grid, model } = setup();
+    const sash = sashOf(grid, 'vertical');
+    drag(sash, 400, 350, { release: false });
+
+    model.dispatch({ type: 'removeGroup', groupId: 'c' });
+    const before = model.state;
+    pointer(sash, 'pointermove', { clientY: 100 });
+
+    expect(sash.isConnected).toBe(false);
+    expect(model.state).toBe(before);
+  });
+
+  it('un cambio de tamaño del grid cancela el arrastre', () => {
+    const { grid, model } = setup();
+    const sash = sashOf(grid, 'horizontal');
+    pointer(sash, 'pointerdown', { clientX: 240 });
+    const before = model.state;
+
+    grid.layout(400, 300);
+    pointer(sash, 'pointermove', { clientX: 300 });
+
+    expect(sash.classList.contains('dock-sash-active')).toBe(false);
+    expect(model.state).toBe(before);
+  });
+
+  it('si un layout cargado cambia la orientación de la rama, cambia el sash', () => {
+    const { grid, model } = setup({
+      layout: { version: 1, root: branch('root', 'horizontal', [group('a'), group('b')]) },
+    });
+
+    model.fromJSON({ version: 1, root: branch('root', 'vertical', [group('a'), group('b')]) });
+
+    expect(grid.element.querySelectorAll('.dock-sash')).toHaveLength(1);
+    const sash = sashOf(grid, 'vertical');
+    expect([sash.style.left, sash.style.top, sash.style.width]).toEqual(['0px', '300px', '800px']);
+  });
+});
+
+describe('bloqueo', () => {
+  it('con locked no se puede arrastrar ningún sash', () => {
+    const { grid, model } = setup({ locked: true });
+    const before = model.state;
+
+    drag(sashOf(grid, 'horizontal'), 240, 300);
+
+    expect(grid.locked).toBe(true);
+    expect(grid.element.classList.contains('dock-grid-locked')).toBe(true);
+    expect(sashOf(grid, 'horizontal').classList.contains('dock-sash-disabled')).toBe(true);
+    expect(sashOf(grid, 'vertical').classList.contains('dock-sash-disabled')).toBe(true);
+    expect(model.state).toBe(before);
+  });
+
+  it('se puede desbloquear', () => {
+    const { grid, model } = setup({ locked: true });
+
+    grid.locked = false;
+    drag(sashOf(grid, 'horizontal'), 240, 300);
+
+    expect(grid.element.classList.contains('dock-grid-locked')).toBe(false);
+    expect(sashOf(grid, 'horizontal').classList.contains('dock-sash-disabled')).toBe(false);
+    expect(rootBranch(model.state).sizes).toEqual([300, 500]);
+  });
+
+  it('bloquear a mitad de un arrastre lo termina', () => {
+    const { grid, model } = setup();
+    const sash = sashOf(grid, 'horizontal');
+    drag(sash, 240, 300, { release: false });
+
+    grid.locked = true;
+    pointer(sash, 'pointermove', { clientX: 500 });
+
+    expect(sash.classList.contains('dock-sash-active')).toBe(false);
+    expect(rootBranch(model.state).sizes).toEqual([300, 500]);
+  });
+});
+
+describe('foco', () => {
+  it('marca la celda del grupo que tiene el foco', () => {
+    const { grid, model } = setup();
+    expect(cell(grid, 'a').classList.contains('dock-grid-cell-active')).toBe(true);
+
+    model.dispatch({ type: 'setActiveGroup', groupId: 'c' });
+
+    expect(cell(grid, 'a').classList.contains('dock-grid-cell-active')).toBe(false);
+    expect(cell(grid, 'c').classList.contains('dock-grid-cell-active')).toBe(true);
+  });
+
+  it('cambiar el foco no avisa a las vistas', () => {
+    const { model, view } = setup();
+
+    model.dispatch({ type: 'setActiveGroup', groupId: 'c' });
+
+    expect(view('a').update).not.toHaveBeenCalled();
+    expect(view('c').update).not.toHaveBeenCalled();
+    expect(view('c').layout).toHaveBeenCalledTimes(1);
+  });
+
+  it('pulsar dentro de un grupo le da el foco, aunque su contenido detenga el evento', () => {
+    const { grid, model, view } = setup();
+    const content = view('c').element.appendChild(document.createElement('button'));
+    content.addEventListener('pointerdown', (event) => event.stopPropagation());
+
+    pointer(content, 'pointerdown');
+
+    expect(model.state.activeGroupId).toBe('c');
+    expect(cell(grid, 'c').classList.contains('dock-grid-cell-active')).toBe(true);
+  });
+
+  it('llevar el foco del teclado a un grupo también', () => {
+    const { model, view } = setup();
+    const content = view('b').element.appendChild(document.createElement('button'));
+
+    content.focus();
+
+    expect(model.state.activeGroupId).toBe('b');
+  });
+});
+
+describe('dispose', () => {
+  it('quita el grid del DOM y destruye las vistas', () => {
+    const { grid, view, container } = setup();
+
+    grid.dispose();
+    grid.dispose();
+
+    expect(container.childElementCount).toBe(0);
+    for (const id of ['a', 'b', 'c']) expect(view(id).dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('deja de reflejar el modelo', () => {
+    const { grid, model, view, createGroupView } = setup();
+    grid.dispose();
+
+    model.dispatch({ type: 'addPanel', panel: { id: 'x' }, target: { groupId: 'a', position: 'right' } });
+    grid.layout(400, 300);
+
+    expect(createGroupView).toHaveBeenCalledTimes(3);
+    expect(view('a').layout).toHaveBeenCalledTimes(1);
+    expect(view('a').update).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * @param {LayoutModel} model
+ * @param {string} id
+ */
+function findBranchSizes(model, id) {
+  const { root } = model.state;
+  const found = root?.type === 'branch' ? root.children.find((child) => child.id === id) : undefined;
+  if (found?.type !== 'branch') throw new Error(`No hay ninguna rama "${id}" bajo la raíz`);
+  return found.sizes;
+}

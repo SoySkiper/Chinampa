@@ -54,6 +54,28 @@
   height: 100%;
 }
 
+/* Grid */
+
+.dock-grid {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* Hueco de un grupo. El grid le da posición y tamaño. */
+.dock-grid-cell {
+  position: absolute;
+  overflow: hidden;
+}
+
+/* La vista de cada grupo ocupa todo su hueco. */
+.dock-grid-cell > * {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+}
+
 /*
  * Sash: zona de agarre centrada sobre la frontera entre dos vistas. Se
  * superpone a ellas: no ocupa espacio en el reparto de tamaños.
