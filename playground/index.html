@@ -6,24 +6,185 @@
     <title>chinampa · playground</title>
     <style>
       html,
-      body,
-      #app {
+      body {
         height: 100%;
         margin: 0;
       }
 
-      .demo-pane {
+      body {
+        display: flex;
+        flex-direction: column;
+        font: 13px/20px system-ui, sans-serif;
+        color: #1f2328;
+      }
+
+      #app {
+        flex: 1;
+        min-height: 0;
+      }
+
+      .demo-toolbar {
+        display: flex;
+        flex: none;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+        padding: 6px 8px;
+        background: #ffffff;
+        border-bottom: 1px solid #d0d7de;
+      }
+
+      .demo-toolbar button {
+        padding: 3px 10px;
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+        background: #f6f8fa;
+        border: 1px solid #d0d7de;
+        border-radius: 6px;
+      }
+
+      .demo-toolbar button:hover:not(:disabled) {
+        background: #eaeef2;
+      }
+
+      .demo-toolbar button:disabled {
+        color: #8c959f;
+        cursor: default;
+      }
+
+      .demo-toolbar .demo-gap {
+        width: 1px;
+        height: 18px;
+        margin: 0 4px;
+        background: #d0d7de;
+      }
+
+      .demo-toolbar label {
+        display: flex;
+        gap: 4px;
+        align-items: center;
+      }
+
+      .demo-status {
+        margin-left: auto;
+        color: #57606a;
+        white-space: nowrap;
+      }
+
+      .demo-toolbar a {
+        color: #0969da;
+      }
+
+      /* Vista de un grupo: tira de pestañas y, debajo, el panel a la vista. */
+      .demo-group {
+        display: flex;
+        flex-direction: column;
+        background: #f6f8fa;
+      }
+
+      .demo-tabs {
+        display: flex;
+        flex: none;
+        gap: 2px;
+        align-items: center;
+        height: 30px;
+        padding: 0 6px;
+        overflow: hidden;
+        background: #eaeef2;
+      }
+
+      .dock-grid-cell-active .demo-tabs {
+        background: #ddf4ff;
+      }
+
+      .demo-tab {
+        padding: 3px 8px;
+        font: inherit;
+        color: inherit;
+        white-space: nowrap;
+        cursor: pointer;
+        background: transparent;
+        border: 0;
+        border-radius: 4px;
+      }
+
+      .demo-tab[aria-selected='true'] {
+        font-weight: 600;
+        background: #ffffff;
+      }
+
+      .demo-size {
+        margin-left: auto;
+        font-variant-numeric: tabular-nums;
+        color: #57606a;
+        white-space: nowrap;
+      }
+
+      .demo-body {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+      }
+
+      .demo-content {
+        position: absolute;
+        inset: 0;
+        box-sizing: border-box;
         display: flex;
         align-items: center;
         justify-content: center;
+        width: 100%;
+        height: 100%;
         padding: 8px;
-        font: 14px/1.4 system-ui, sans-serif;
         text-align: center;
-        background: #f6f8fa;
+        border: 0;
+      }
+
+      .demo-content[hidden] {
+        display: none;
+      }
+
+      iframe.demo-content {
+        padding: 0;
       }
     </style>
   </head>
   <body>
+    <div class="demo-toolbar">
+      <button type="button" data-testid="add-tab" data-action="add-tab" title="Añadir una pestaña al grupo activo">Pestaña nueva</button>
+      <button type="button" data-testid="add-right" data-action="add-right" title="Añadir un grupo a la derecha del activo">Dividir →</button>
+      <button type="button" data-testid="add-bottom" data-action="add-bottom" title="Añadir un grupo debajo del activo">Dividir ↓</button>
+      <button type="button" data-testid="close-group" data-action="close-group" data-needs-group>Cerrar grupo</button>
+      <span class="demo-gap"></span>
+      <button
+        type="button"
+        data-testid="move-right"
+        data-action="move-right"
+        data-needs-group
+        title="Mover el grupo activo al borde derecho del layout"
+      >
+        Al borde →
+      </button>
+      <button
+        type="button"
+        data-testid="move-bottom"
+        data-action="move-bottom"
+        data-needs-group
+        title="Mover el grupo activo al borde inferior del layout"
+      >
+        Al borde ↓
+      </button>
+      <span class="demo-gap"></span>
+      <button type="button" data-testid="mosaic" data-action="mosaic">Mosaico 2×2</button>
+      <button type="button" data-testid="reset" data-action="reset" title="Volver al layout inicial">Inicial</button>
+      <span class="demo-gap"></span>
+      <button type="button" data-testid="save" data-action="save">Guardar</button>
+      <button type="button" data-testid="restore" data-action="restore">Restaurar</button>
+      <label><input type="checkbox" data-testid="lock" />Bloquear</label>
+      <output class="demo-status" data-testid="status"></output>
+      <a href="/splitview.html">Splitview</a>
+    </div>
     <div id="app"></div>
     <script type="module" src="/main.js"></script>
   </body>

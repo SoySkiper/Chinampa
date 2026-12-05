@@ -1,4 +1,5 @@
 import { Emitter } from '../lifecycle/emitter.js';
+import { Sash } from './sash.js';
 import { clamp, fitSizes, fitSizesAround, moveSash, sashRange } from './sizing.js';
 
 /** @typedef {import('./sizing.js').SizeLimits} SizeLimits */
@@ -49,10 +50,8 @@ import { clamp, fitSizes, fitSizesAround, moveSash, sashRange } from './sizing.j
 
 /**
  * @typedef {Object} SashDrag
- * @property {number} pointerId
- * @property {HTMLElement} sash
+ * @property {Sash} sash
  * @property {number} sashIndex
- * @property {number} origin Posición del puntero al empezar.
  * @property {number[]} sizes Tamaños al empezar.
  */
 
@@ -76,7 +75,7 @@ export class Splitview {
   #locked = false;
   /** @type {PaneItem[]} */
   #items = [];
-  /** El sash `i` separa la vista `i` de la `i + 1`. @type {HTMLElement[]} */
+  /** El sash `i` separa la vista `i` de la `i + 1`. @type {Sash[]} */
   #sashes = [];
   #size = 0;
   #orthogonalSize = 0;
@@ -280,21 +279,21 @@ export class Splitview {
     const needed = Math.max(0, this.#items.length - 1);
 
     while (this.#sashes.length < needed) {
-      const sash = this.element.ownerDocument.createElement('div');
-      sash.className = 'dock-sash';
-      sash.setAttribute('role', 'separator');
-      sash.setAttribute('aria-orientation', this.#orientation === 'horizontal' ? 'vertical' : 'horizontal');
-      sash.addEventListener('pointerdown', this.#onPointerDown);
-      sash.addEventListener('pointermove', this.#onPointerMove);
-      sash.addEventListener('pointerup', this.#onPointerEnd);
-      sash.addEventListener('pointercancel', this.#onPointerEnd);
-      sash.addEventListener('lostpointercapture', this.#onPointerEnd);
-      this.element.appendChild(sash);
+      /** @type {Sash} */
+      const sash = new Sash(this.element.ownerDocument, {
+        orientation: this.#orientation,
+        onDragStart: () => this.#startDrag(sash),
+        onDrag: (delta) => this.#dragTo(delta),
+        onDragEnd: () => {
+          this.#drag = null;
+        },
+      });
+      this.element.appendChild(sash.element);
       this.#sashes.push(sash);
     }
 
     while (this.#sashes.length > needed) {
-      this.#sashes.pop()?.remove();
+      this.#sashes.pop()?.dispose();
     }
   }
 
@@ -318,7 +317,7 @@ export class Splitview {
       }
       offset += item.size;
 
-      const sash = this.#sashes.at(index);
+      const sash = this.#sashes.at(index)?.element;
       if (sash && index < this.#items.length - 1) {
         if (horizontal) {
           sash.style.left = `${offset}px`;
@@ -338,61 +337,34 @@ export class Splitview {
     });
   }
 
-  /** @param {PointerEvent} event */
-  #pointerPosition(event) {
-    return this.#orientation === 'horizontal' ? event.clientX : event.clientY;
+  /**
+   * @param {Sash} sash
+   * @returns {boolean} `false` si el arrastre no puede empezar.
+   */
+  #startDrag(sash) {
+    if (this.#drag || this.#locked) return false;
+
+    const sashIndex = this.#sashes.indexOf(sash);
+    if (sashIndex === -1) return false;
+
+    this.#drag = { sash, sashIndex, sizes: this.getSizes() };
+    return true;
   }
 
-  /** @param {PointerEvent} event */
-  #onPointerDown = (event) => {
-    if (this.#drag || this.#locked || event.button !== 0) return;
-
-    const sash = /** @type {HTMLElement} */ (event.currentTarget);
-    const sashIndex = this.#sashes.indexOf(sash);
-    if (sashIndex === -1) return;
-
-    // Evita que el arrastre seleccione texto.
-    event.preventDefault();
-    // Con el puntero capturado, el sash sigue recibiendo los eventos aunque el
-    // cursor pase por encima de un iframe o salga de la ventana.
-    sash.setPointerCapture(event.pointerId);
-    sash.classList.add('dock-sash-active');
-
-    this.#drag = {
-      pointerId: event.pointerId,
-      sash,
-      sashIndex,
-      origin: this.#pointerPosition(event),
-      sizes: this.getSizes(),
-    };
-  };
-
-  /** @param {PointerEvent} event */
-  #onPointerMove = (event) => {
+  /** @param {number} delta Desplazamiento total desde el inicio del arrastre. */
+  #dragTo(delta) {
     const drag = this.#drag;
-    if (!drag || event.pointerId !== drag.pointerId) return;
+    if (!drag) return;
 
-    const delta = this.#pointerPosition(event) - drag.origin;
     const sizes = moveSash(drag.sizes, this.#limits(), drag.sashIndex, delta);
     if (sizes.every((size, index) => size === this.#items[index].size)) return;
 
     this.#setSizes(sizes);
     this.#onDidUserResize.emit();
-  };
+  }
 
-  /** @param {PointerEvent} event */
-  #onPointerEnd = (event) => {
-    if (this.#drag && event.pointerId === this.#drag.pointerId) this.#endDrag();
-  };
-
+  /** Termina el arrastre en curso, si lo hay. */
   #endDrag() {
-    const drag = this.#drag;
-    if (!drag) return;
-
-    this.#drag = null;
-    drag.sash.classList.remove('dock-sash-active');
-    if (drag.sash.hasPointerCapture(drag.pointerId)) {
-      drag.sash.releasePointerCapture(drag.pointerId);
-    }
+    this.#drag?.sash.cancel();
   }
 }

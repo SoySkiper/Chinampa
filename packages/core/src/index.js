@@ -1,5 +1,6 @@
 export { BusError, MessageBus } from './bus/message-bus.js';
 export { createDock } from './dock/dock.js';
+export { Grid } from './grid/grid.js';
 export { DisposableStore, toDisposable } from './lifecycle/disposable.js';
 export { Emitter } from './lifecycle/emitter.js';
 export { applyCommand } from './model/commands.js';
@@ -24,6 +25,8 @@ export { Splitview } from './splitview/splitview.js';
 /** @typedef {import('./bus/message-bus.js').RequestOptions} RequestOptions */
 /** @typedef {import('./dock/dock.js').Dock} Dock */
 /** @typedef {import('./dock/dock.js').DockOptions} DockOptions */
+/** @typedef {import('./grid/grid.js').GridGroupView} GridGroupView */
+/** @typedef {import('./grid/grid.js').GridOptions} GridOptions */
 /** @typedef {import('./lifecycle/disposable.js').Disposable} Disposable */
 /** @typedef {import('./lifecycle/emitter.js').EmitterOptions} EmitterOptions */
 /**

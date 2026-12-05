@@ -28,7 +28,7 @@ Cada capa solo usa las que tiene debajo.
 | API pública | `createDock()`, eventos, `toJSON()` y `fromJSON()` | Sí |
 | Plugins | Floating, popout, maximize, teclado, deshacer y rehacer | Sí |
 | Dock y drag & drop | Grupos, cabeceras, paneles, drop targets y overlay | Sí |
-| Grid | Árbol de splitviews anidados, en dos dimensiones | Sí |
+| Grid | Dos dimensiones: un hueco por grupo, colocado según el modelo | Sí |
 | Splitview | Una dimensión: sashes, tamaños, mínimos y máximos | Sí |
 | Modelo | Árbol del layout, comandos y JSON serializable | No |
 | Base | `Emitter`, `Disposable`, bus de mensajes | No |
@@ -99,7 +99,9 @@ revisar hasta el paso 8, cuando se congela la API pública.
    se recarga al cambiar de padre. Para esos paneles el modo de render
    `always` deja el contenido en un contenedor estable y lo posiciona encima
    de su hueco. Cada reproductor de cámara se prueba en el paso 6 para decidir
-   qué modo necesita.
+   qué modo necesita. El grid ya lo cumple para los grupos enteros (ver
+   [Decisiones del grid](#decisiones-del-grid)); el modo `always` hace falta
+   para el panel que pasa de un grupo a otro.
 
 ## Decisiones del splitview
 
@@ -114,8 +116,8 @@ revisar hasta el paso 8, cuando se congela la API pública.
    inicial del arrastre, así que volver al punto de partida restaura los
    tamaños exactos.
 4. **Los límites se leen en cada cálculo.** `minimumSize` y `maximumSize`
-   pueden ser getters. El grid lo usará para que los límites de una rama
-   salgan de los de sus hijos.
+   pueden ser getters. El grid hace lo mismo con los límites de las vistas de
+   grupo.
 5. **Los sashes no ocupan espacio.** Son zonas de agarre superpuestas a la
    frontera entre dos vistas. La línea visible y su grosor son solo CSS, así
    que cambiarlos no altera el reparto.
@@ -151,13 +153,44 @@ El modelo está en `packages/core/src/model/`.
 7. **`LayoutModel` entrega los cambios en orden**, aunque un listener
    despache otro comando.
 
+## Decisiones del grid
+
+El grid está en `packages/core/src/grid/`.
+
+1. **El grid es plano, no un árbol de splitviews.** El plan inicial era anidar
+   un `Splitview` por cada rama del modelo. Se descartó porque mover un grupo
+   de una rama a otra lo cambiaría de padre en el DOM, y eso recarga los
+   iframes y corta los vídeos. En su lugar, el hueco de cada grupo es hijo
+   directo del grid y se coloca con coordenadas. Mover un grupo cambia sus
+   coordenadas y nada más.
+2. **La geometría no toca el DOM.** `geometry.js` calcula, con funciones
+   puras, el rectángulo de cada grupo y la posición de cada sash a partir del
+   árbol del modelo. Los límites de una rama salen de los de sus hijos: en su
+   eje se suman y en el otro manda el más exigente.
+3. **El modelo es la única fuente de los tamaños.** El grid no guarda ninguno:
+   en cada pintado reparte su hueco según los pesos del modelo. Arrastrar un
+   sash despacha `setSizes` con los píxeles resultantes. Cambiar el tamaño
+   del contenedor no despacha nada, así que el modelo no cambia.
+4. **La vista se concilia por id.** Hay un hueco por id de grupo. Su vista se
+   crea una vez con `createGroupView`, recibe `update` cuando su nodo deja
+   de ser el mismo objeto y `dispose` cuando el grupo desaparece. Un sash se
+   identifica por su rama y los dos hijos que separa.
+5. **El grid no observa su contenedor.** Como el splitview, espera a que le
+   llamen a `layout`.
+6. **`Splitview` queda como pieza independiente**, para repartos de una
+   dimensión dentro de un panel. El grid comparte con él el cálculo de tamaños
+   (`sizing.js`) y el sash arrastrable (`sash.js`).
+7. **El orden del DOM es el de creación, no el visual.** Reordenar los huecos
+   los movería en el DOM. El coste es el mismo que en el splitview: el orden
+   de tabulación no sigue al visual.
+
 ## Orden de construcción
 
 - [x] 1. Herramientas: monorepo, build, tipos, tests unitarios y e2e
 - [x] 2. Base: `Emitter`, `Disposable` y bus de mensajes
 - [x] 3. Splitview en una dimensión
 - [x] 4. Modelo del árbol
-- [ ] 5. Grid
+- [x] 5. Grid
 - [ ] 6. Dock: grupos, cabeceras opcionales y paneles
 - [ ] 7. Drag & drop
 - [ ] 8. API pública, serialización y eventos
