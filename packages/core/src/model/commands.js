@@ -5,6 +5,7 @@
  */
 
 import {
+  GROUP_OPTION_KEYS,
   LayoutError,
   createBranch,
   createGroup,
@@ -18,10 +19,12 @@ import {
   indexLayout,
   isRecord,
   isSize,
+  readGroupOptions,
 } from './layout.js';
 import { deserializeLayout } from './serialize.js';
 
 /** @typedef {import('./layout.js').GroupNode} GroupNode */
+/** @typedef {import('./layout.js').GroupOptions} GroupOptions */
 /** @typedef {import('./layout.js').IdSource} IdSource */
 /** @typedef {import('./layout.js').LayoutNode} LayoutNode */
 /** @typedef {import('./layout.js').LayoutState} LayoutState */
@@ -104,6 +107,22 @@ import { deserializeLayout } from './serialize.js';
  */
 
 /**
+ * Opciones de un grupo que se quieren cambiar. Una opción con valor
+ * `undefined` se quita, y el grupo vuelve a usar el valor por defecto.
+ *
+ * @typedef {Partial<GroupOptions>} GroupChanges
+ */
+
+/**
+ * Cambia opciones de un grupo, como su cabecera.
+ *
+ * @typedef {Object} UpdateGroupCommand
+ * @property {'updateGroup'} type
+ * @property {string} groupId
+ * @property {GroupChanges} changes
+ */
+
+/**
  * Quita un grupo con todos sus paneles.
  *
  * @typedef {Object} RemoveGroupCommand
@@ -146,8 +165,8 @@ import { deserializeLayout } from './serialize.js';
 
 /**
  * @typedef {AddPanelCommand | RemovePanelCommand | MovePanelCommand | UpdatePanelCommand
- *   | MoveGroupCommand | RemoveGroupCommand | SetActivePanelCommand | SetActiveGroupCommand
- *   | SetSizesCommand | LoadCommand} LayoutCommand
+ *   | MoveGroupCommand | UpdateGroupCommand | RemoveGroupCommand | SetActivePanelCommand
+ *   | SetActiveGroupCommand | SetSizesCommand | LoadCommand} LayoutCommand
  */
 
 /**
@@ -378,7 +397,7 @@ function withoutPanel(group, index) {
   const panels = group.panels.filter((_, position) => position !== index);
   const wasActive = group.panels[index].id === group.activePanelId;
   const activePanelId = wasActive ? panels[Math.min(index, panels.length - 1)].id : group.activePanelId;
-  return createGroup(group.id, panels, activePanelId);
+  return createGroup(group.id, panels, activePanelId, group);
 }
 
 /**
@@ -401,7 +420,7 @@ function moveGroupNode(state, source, { group, position, index }) {
     if (destination === source) return finish(state, state.root, source.id, state.nextId);
 
     const panels = insertAt(destination.panels, insertionIndex(index, destination.panels.length), ...source.panels);
-    const merged = createGroup(destination.id, panels, source.activePanelId);
+    const merged = createGroup(destination.id, panels, source.activePanelId, destination);
     const root = replaceNode(state.root, source.id, () => null);
     return finish(state, replaceNode(root, destination.id, () => merged), destination.id, state.nextId);
   }
@@ -430,7 +449,7 @@ function addPanel(state, command) {
 
   if (group && position === 'center') {
     const panels = insertAt(group.panels, insertionIndex(index, group.panels.length), panel);
-    const next = createGroup(group.id, panels, activate ? panel.id : group.activePanelId);
+    const next = createGroup(group.id, panels, activate ? panel.id : group.activePanelId, group);
     const root = replaceNode(state.root, group.id, () => next);
     return finish(state, root, activate ? group.id : state.activeGroupId, ids.next());
   }
@@ -475,12 +494,12 @@ function movePanel(state, command) {
         return finish(state, state.root, source.id, state.nextId);
       }
 
-      const reordered = createGroup(source.id, insertAt(rest.panels, to, panel), panel.id);
+      const reordered = createGroup(source.id, insertAt(rest.panels, to, panel), panel.id, source);
       return finish(state, replaceNode(state.root, source.id, () => reordered), source.id, state.nextId);
     }
 
     const panels = insertAt(destination.panels, insertionIndex(index, destination.panels.length), panel);
-    const joined = createGroup(destination.id, panels, panel.id);
+    const joined = createGroup(destination.id, panels, panel.id, destination);
     const root = replaceNode(state.root, source.id, () => rest);
     return finish(state, replaceNode(root, destination.id, () => joined), destination.id, state.nextId);
   }
@@ -506,7 +525,28 @@ function updatePanel(state, command) {
   if (PANEL_FIELDS.every((field) => next[field] === panel[field])) return state;
 
   const panels = group.panels.map((item, position) => (position === index ? next : item));
-  const updated = createGroup(group.id, panels, group.activePanelId);
+  const updated = createGroup(group.id, panels, group.activePanelId, group);
+  return finish(state, replaceNode(state.root, group.id, () => updated), state.activeGroupId, state.nextId);
+}
+
+/**
+ * @param {LayoutState} state
+ * @param {UpdateGroupCommand} command
+ */
+function updateGroup(state, command) {
+  const group = requireGroup(state, command.groupId);
+  const { changes } = command;
+  if (!isRecord(changes)) throw invalid('`changes` tiene que ser un objeto');
+  for (const key of Object.keys(changes)) {
+    if (!GROUP_OPTION_KEYS.some((option) => option === key)) {
+      throw invalid(`Un grupo no admite la opción "${key}"`);
+    }
+  }
+
+  const options = readGroupOptions({ header: group.header, ...changes }, 'invalid-command');
+  if (GROUP_OPTION_KEYS.every((key) => options[key] === group[key])) return state;
+
+  const updated = createGroup(group.id, group.panels, group.activePanelId, options);
   return finish(state, replaceNode(state.root, group.id, () => updated), state.activeGroupId, state.nextId);
 }
 
@@ -518,7 +558,7 @@ function setActivePanel(state, command) {
   const { group } = requirePanel(state, command.panelId);
   if (group.activePanelId === command.panelId) return finish(state, state.root, group.id, state.nextId);
 
-  const updated = createGroup(group.id, group.panels, command.panelId);
+  const updated = createGroup(group.id, group.panels, command.panelId, group);
   return finish(state, replaceNode(state.root, group.id, () => updated), group.id, state.nextId);
 }
 
@@ -569,6 +609,8 @@ export function applyCommand(state, command) {
       return updatePanel(state, command);
     case 'moveGroup':
       return moveGroupNode(state, requireGroup(state, command.groupId), resolveTarget(state, command.target));
+    case 'updateGroup':
+      return updateGroup(state, command);
     case 'removeGroup':
       return removeGroupNode(state, requireGroup(state, command.groupId));
     case 'setActivePanel':

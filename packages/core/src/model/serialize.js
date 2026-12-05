@@ -16,6 +16,7 @@ import {
   createState,
   isRecord,
   isSize,
+  readGroupOptions,
 } from './layout.js';
 
 /** @typedef {import('./layout.js').IdSource} IdSource */
@@ -46,6 +47,8 @@ export const LAYOUT_VERSION = 1;
  * @property {string} [id] Si falta, se genera.
  * @property {readonly NewPanel[]} panels Un grupo sin paneles se descarta.
  * @property {string} [activePanelId] Por defecto, el primer panel.
+ * @property {string} [header] Cabecera del grupo: `tabs`, `none` o el nombre
+ *   de una cabecera propia. Por defecto, la del dock.
  */
 
 /**
@@ -146,7 +149,7 @@ function readNode(data, ids, seen) {
     if (panels.length === 0) return null;
 
     const active = panels.find((panel) => panel.id === data.activePanelId) ?? panels[0];
-    return createGroup(id, panels, active.id);
+    return createGroup(id, panels, active.id, readGroupOptions(data, 'invalid-layout'));
   }
 
   const { orientation, children } = data;

@@ -1,9 +1,14 @@
+import { Emitter } from '../lifecycle/emitter.js';
 import { findGroup, getGroups } from '../model/layout.js';
 import { Sash } from '../splitview/sash.js';
 import { moveSash, sashRange } from '../splitview/sizing.js';
 import { computeLayout } from './geometry.js';
 
 /** @typedef {import('../lifecycle/disposable.js').Disposable} Disposable */
+/**
+ * @template T
+ * @typedef {import('../lifecycle/emitter.js').Subscribe<T>} Subscribe
+ */
 /** @typedef {import('../model/layout-model.js').LayoutModel} LayoutModel */
 /** @typedef {import('../model/layout.js').BranchNode} BranchNode */
 /** @typedef {import('../model/layout.js').GroupNode} GroupNode */
@@ -39,6 +44,16 @@ import { computeLayout } from './geometry.js';
  *   vista de un grupo. Se llama una vez por grupo, cuando aparece.
  * @property {boolean} [locked] Si es `true`, los sashes no se pueden
  *   arrastrar.
+ */
+
+/**
+ * Lo que el grid acaba de pintar.
+ *
+ * @typedef {Object} GridRender
+ * @property {LayoutState} state Estado que se ha pintado.
+ * @property {GridLayout | null} layout Rectángulo de cada grupo y posición de
+ *   cada sash. Es `null` mientras no se haya llamado a `layout` y cuando el
+ *   layout está vacío.
  */
 
 /**
@@ -107,6 +122,17 @@ export class Grid {
   #disposed = false;
   /** @type {Disposable} */
   #subscription;
+  /** @type {Emitter<GridRender>} */
+  #onDidRender = new Emitter();
+
+  /**
+   * Se emite después de cada pintado: al cambiar el modelo, el tamaño del
+   * grid o el bloqueo. Sirve para colocar otros elementos sobre los huecos
+   * de los grupos.
+   *
+   * @type {Subscribe<GridRender>}
+   */
+  onDidRender = this.#onDidRender.on;
 
   /**
    * @param {HTMLElement} container
@@ -160,6 +186,7 @@ export class Grid {
     this.#disposed = true;
 
     this.#subscription.dispose();
+    this.#onDidRender.dispose();
     for (const { sash } of this.#sashes.values()) sash.dispose();
     this.#sashes.clear();
     for (const cell of this.#cells.values()) cell.view.dispose?.();
@@ -192,13 +219,17 @@ export class Grid {
     // comando a mitad: ese cambio se pinta en el render siguiente.
     const { state } = this.#model;
     this.#syncCells(state);
-    if (!this.#laidOut) return;
 
-    const layout = state.root
-      ? computeLayout(state.root, this.#width, this.#height, (group) => this.#cells.get(group.id)?.view ?? {})
-      : null;
-    this.#placeCells(layout);
-    this.#syncSashes(layout);
+    /** @type {GridLayout | null} */
+    let layout = null;
+    if (this.#laidOut) {
+      if (state.root) {
+        layout = computeLayout(state.root, this.#width, this.#height, (group) => this.#cells.get(group.id)?.view ?? {});
+      }
+      this.#placeCells(layout);
+      this.#syncSashes(layout);
+    }
+    this.#onDidRender.emit({ state, layout });
   }
 
   /**

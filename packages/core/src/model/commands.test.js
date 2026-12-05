@@ -696,6 +696,102 @@ describe('updatePanel', () => {
   });
 });
 
+describe('updateGroup', () => {
+  /** `H[(a b*) >(c*)]`, con el grupo de `a` y `b` sin cabecera. */
+  const headless = () => {
+    const start = twoTabs();
+    return applyCommand(start, { type: 'updateGroup', groupId: groupOf(start, 'a'), changes: { header: 'none' } });
+  };
+
+  it('cambia la cabecera del grupo y conserva sus paneles y el foco', () => {
+    const start = twoTabs();
+
+    const state = applyCommand(start, {
+      type: 'updateGroup',
+      groupId: groupOf(start, 'a'),
+      changes: { header: 'none' },
+    });
+
+    expect(findPanel(state, 'a')?.group.header).toBe('none');
+    expect(sketch(state)).toBe(sketch(start));
+    expect(findPanel(state, 'c')?.group).toBe(findPanel(start, 'c')?.group);
+    expect(problems(state)).toEqual([]);
+  });
+
+  it('una opción con valor undefined se quita', () => {
+    const start = headless();
+
+    const state = applyCommand(start, {
+      type: 'updateGroup',
+      groupId: groupOf(start, 'a'),
+      changes: { header: undefined },
+    });
+
+    expect(findPanel(state, 'a')?.group).not.toHaveProperty('header');
+    expect(problems(state)).toEqual([]);
+  });
+
+  it('si no cambia nada, devuelve el mismo estado', () => {
+    const start = headless();
+    const groupId = groupOf(start, 'a');
+
+    expect(applyCommand(start, { type: 'updateGroup', groupId, changes: { header: 'none' } })).toBe(start);
+    expect(applyCommand(start, { type: 'updateGroup', groupId, changes: {} })).toBe(start);
+  });
+
+  /** @type {[string, LayoutCommand][]} */
+  const keeping = [
+    ['addPanel', { type: 'addPanel', panel: { id: 'x' }, target: { groupId: 'g1' } }],
+    ['removePanel', { type: 'removePanel', panelId: 'b' }],
+    ['movePanel dentro del grupo', { type: 'movePanel', panelId: 'b', target: { groupId: 'g1', index: 0 } }],
+    ['movePanel desde otro grupo', { type: 'movePanel', panelId: 'c', target: { groupId: 'g1' } }],
+    ['updatePanel', { type: 'updatePanel', panelId: 'a', changes: { title: 'A' } }],
+    ['setActivePanel', { type: 'setActivePanel', panelId: 'a' }],
+    ['moveGroup', { type: 'moveGroup', groupId: 'g1', target: { position: 'bottom' } }],
+    ['moveGroup desde otro grupo', { type: 'moveGroup', groupId: 'g2', target: { groupId: 'g1' } }],
+  ];
+
+  it.each(keeping)('%s conserva las opciones del grupo', (_name, command) => {
+    const start = headless();
+    expect([groupOf(start, 'a'), groupOf(start, 'c')]).toEqual(['g1', 'g2']);
+
+    const state = applyCommand(start, command);
+
+    expect(state).not.toBe(start);
+    expect(findPanel(state, 'a')?.group.header).toBe('none');
+    expect(problems(state)).toEqual([]);
+  });
+
+  it('un grupo nuevo no hereda las opciones del grupo que divide', () => {
+    const state = place(headless(), 'x', 'bottom', 'a');
+
+    expect(findPanel(state, 'x')?.group).not.toHaveProperty('header');
+    expect(findPanel(state, 'a')?.group.header).toBe('none');
+  });
+
+  it('al fundirse en otro grupo, mandan las opciones del destino', () => {
+    const start = headless();
+
+    const state = applyCommand(start, { type: 'moveGroup', groupId: 'g1', target: { groupId: 'g2' } });
+
+    expect(sketch(state)).toBe('>(c a b*)');
+    expect(findPanel(state, 'a')?.group).not.toHaveProperty('header');
+  });
+
+  it('rechaza opciones desconocidas o mal formadas y grupos que no existen', () => {
+    const start = twoTabs();
+    const groupId = groupOf(start, 'a');
+    /** @param {any} changes */
+    const update = (changes) => () => applyCommand(start, { type: 'updateGroup', groupId, changes });
+
+    expectError(update({ heder: 'none' }), 'invalid-command');
+    expectError(update({ header: 7 }), 'invalid-command');
+    expectError(update({ header: '' }), 'invalid-command');
+    expectError(update(undefined), 'invalid-command');
+    expectError(() => applyCommand(start, { type: 'updateGroup', groupId: 'z', changes: {} }), 'unknown-group');
+  });
+});
+
 describe('applyCommand', () => {
   it('rechaza un comando desconocido o que no es un objeto', () => {
     expectError(() => applyCommand(EMPTY_LAYOUT, /** @type {any} */ ({ type: 'explotar' })), 'invalid-command');

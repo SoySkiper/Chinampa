@@ -76,77 +76,88 @@
         color: #0969da;
       }
 
-      /* Vista de un grupo: tira de pestañas y, debajo, el panel a la vista. */
-      .demo-group {
+      .demo-toolbar select {
+        font: inherit;
+      }
+
+      /* Contenido de un panel de texto: su título y el tamaño que le da el dock. */
+      .demo-content {
         display: flex;
         flex-direction: column;
-        background: #f6f8fa;
-      }
-
-      .demo-tabs {
-        display: flex;
-        flex: none;
         gap: 2px;
         align-items: center;
-        height: 30px;
-        padding: 0 6px;
+        justify-content: center;
+        padding: 8px;
         overflow: hidden;
-        background: #eaeef2;
-      }
-
-      .dock-grid-cell-active .demo-tabs {
-        background: #ddf4ff;
-      }
-
-      .demo-tab {
-        padding: 3px 8px;
-        font: inherit;
-        color: inherit;
-        white-space: nowrap;
-        cursor: pointer;
-        background: transparent;
-        border: 0;
-        border-radius: 4px;
-      }
-
-      .demo-tab[aria-selected='true'] {
-        font-weight: 600;
-        background: #ffffff;
+        text-align: center;
       }
 
       .demo-size {
-        margin-left: auto;
         font-variant-numeric: tabular-nums;
         color: #57606a;
         white-space: nowrap;
       }
 
-      .demo-body {
-        position: relative;
-        flex: 1;
-        min-height: 0;
-      }
-
-      .demo-content {
-        position: absolute;
-        inset: 0;
-        box-sizing: border-box;
+      /* Cabecera propia: una barra fina con el nombre de la cámara. */
+      .demo-camera-header {
         display: flex;
+        gap: 6px;
         align-items: center;
-        justify-content: center;
-        width: 100%;
-        height: 100%;
-        padding: 8px;
-        text-align: center;
-        border: 0;
+        padding: 0 4px 0 10px;
+        font-size: 12px;
+        color: #e6edf3;
+        white-space: nowrap;
+        background: #24292f;
       }
 
-      .demo-content[hidden] {
-        display: none;
+      .demo-camera-header::before {
+        flex: none;
+        width: 8px;
+        height: 8px;
+        content: '';
+        background: #3fb950;
+        border-radius: 50%;
       }
 
-      iframe.demo-content {
+      .demo-camera-title {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .demo-camera-header button {
+        flex: none;
+        width: 20px;
+        height: 20px;
         padding: 0;
+        font: inherit;
+        font-size: 16px;
+        line-height: 1;
+        color: inherit;
+        cursor: pointer;
+        background: none;
+        border: 0;
+        border-radius: 4px;
+      }
+
+      .demo-camera-header button:hover {
+        background: rgb(255 255 255 / 15%);
+      }
+
+      /*
+       * Grupos separados: basta con cambiar variables del tema. El fondo del
+       * dock es lo que se ve entre los grupos.
+       */
+      .demo-spaced {
+        --dock-gap: 8px;
+        --dock-separator-size: 0px;
+        --dock-bg: #d8dee4;
+        --dock-tab-active-bg: #ffffff;
+      }
+
+      .demo-spaced .dock-group {
+        background: #ffffff;
       }
     </style>
   </head>
@@ -159,12 +170,21 @@
       <span class="demo-gap"></span>
       <button
         type="button"
+        data-testid="move-panel"
+        data-action="move-panel"
+        data-needs-group
+        title="Pasar el panel a la vista al grupo siguiente"
+      >
+        Panel → otro grupo
+      </button>
+      <button
+        type="button"
         data-testid="move-right"
         data-action="move-right"
         data-needs-group
         title="Mover el grupo activo al borde derecho del layout"
       >
-        Al borde →
+        Grupo →
       </button>
       <button
         type="button"
@@ -173,8 +193,17 @@
         data-needs-group
         title="Mover el grupo activo al borde inferior del layout"
       >
-        Al borde ↓
+        Grupo ↓
       </button>
+      <label title="Cabecera del grupo activo">
+        Cabecera
+        <select data-testid="header">
+          <option value="">Por defecto</option>
+          <option value="tabs">Pestañas</option>
+          <option value="none">Ninguna</option>
+          <option value="camara">Cámara</option>
+        </select>
+      </label>
       <span class="demo-gap"></span>
       <button type="button" data-testid="mosaic" data-action="mosaic">Mosaico 2×2</button>
       <button type="button" data-testid="reset" data-action="reset" title="Volver al layout inicial">Inicial</button>
@@ -182,6 +211,7 @@
       <button type="button" data-testid="save" data-action="save">Guardar</button>
       <button type="button" data-testid="restore" data-action="restore">Restaurar</button>
       <label><input type="checkbox" data-testid="lock" />Bloquear</label>
+      <label><input type="checkbox" data-testid="spaced" />Separar</label>
       <output class="demo-status" data-testid="status"></output>
       <a href="/splitview.html">Splitview</a>
     </div>

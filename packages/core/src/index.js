@@ -24,15 +24,26 @@ export { Splitview } from './splitview/splitview.js';
 /** @typedef {import('./bus/message-bus.js').RequestMap} RequestMap */
 /** @typedef {import('./bus/message-bus.js').RequestOptions} RequestOptions */
 /** @typedef {import('./dock/dock.js').Dock} Dock */
+/** @typedef {import('./dock/dock.js').DockLabels} DockLabels */
 /** @typedef {import('./dock/dock.js').DockOptions} DockOptions */
+/** @typedef {import('./dock/group-view.js').HeaderContext} HeaderContext */
+/** @typedef {import('./dock/group-view.js').HeaderFactory} HeaderFactory */
+/** @typedef {import('./dock/group-view.js').HeaderRenderer} HeaderRenderer */
+/** @typedef {import('./dock/panel-layer.js').PanelContext} PanelContext */
+/** @typedef {import('./dock/panel-layer.js').PanelFactory} PanelFactory */
+/** @typedef {import('./dock/panel-layer.js').PanelRenderer} PanelRenderer */
+/** @typedef {import('./grid/geometry.js').GridLayout} GridLayout */
+/** @typedef {import('./grid/geometry.js').Rect} Rect */
 /** @typedef {import('./grid/grid.js').GridGroupView} GridGroupView */
 /** @typedef {import('./grid/grid.js').GridOptions} GridOptions */
+/** @typedef {import('./grid/grid.js').GridRender} GridRender */
 /** @typedef {import('./lifecycle/disposable.js').Disposable} Disposable */
 /** @typedef {import('./lifecycle/emitter.js').EmitterOptions} EmitterOptions */
 /**
  * @template T
  * @typedef {import('./lifecycle/emitter.js').Subscribe<T>} Subscribe
  */
+/** @typedef {import('./model/commands.js').GroupChanges} GroupChanges */
 /** @typedef {import('./model/commands.js').LayoutCommand} LayoutCommand */
 /** @typedef {import('./model/commands.js').LayoutPosition} LayoutPosition */
 /** @typedef {import('./model/commands.js').LayoutTarget} LayoutTarget */
@@ -41,6 +52,7 @@ export { Splitview } from './splitview/splitview.js';
 /** @typedef {import('./model/layout-model.js').LayoutModelOptions} LayoutModelOptions */
 /** @typedef {import('./model/layout.js').BranchNode} BranchNode */
 /** @typedef {import('./model/layout.js').GroupNode} GroupNode */
+/** @typedef {import('./model/layout.js').GroupOptions} GroupOptions */
 /** @typedef {import('./model/layout.js').LayoutErrorCode} LayoutErrorCode */
 /** @typedef {import('./model/layout.js').LayoutNode} LayoutNode */
 /** @typedef {import('./model/layout.js').LayoutState} LayoutState */

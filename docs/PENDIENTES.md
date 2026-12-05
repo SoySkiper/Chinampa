@@ -20,45 +20,37 @@ El diseño y sus motivos no van aquí, sino en [ARCHITECTURE.md](ARCHITECTURE.md
 
 Actualizado el 5 de diciembre de 2026.
 
-- **Hecho:** pasos 1 a 4 del plan (herramientas, base y bus, splitview,
-  modelo del árbol), fusionados en `main`. Los pasos 3 y 4 entraron con los
-  pull requests 1 y 2 de GitHub.
-- **Hecho:** paso 5 (grid), en la rama `feature/grid`, subida y pendiente de
-  integrarse en `main` con un pull request: 360 tests unitarios, 20 e2e y
-  8,95 KB gzip de 25.
-- **Siguiente:** paso 6, el dock: la vista de un grupo (cabecera opcional,
-  pestañas y panel a la vista) como `createGroupView` del grid, y
-  `createDock` montándolo todo. Antes conviene cerrar D-02.
+- **Hecho:** pasos 1 a 5 del plan (herramientas, base y bus, splitview,
+  modelo del árbol, grid), fusionados en `main`. Los pasos 3, 4 y 5 entraron
+  con los pull requests 1, 2 y 3 de GitHub.
+- **Hecho:** paso 6 (dock), en la rama `feature/dock`, subida a GitHub y a
+  la espera de que el usuario abra y fusione su pull request: 535 tests
+  unitarios, 45 e2e y 11,86 KB gzip de 25.
+- **Siguiente:** paso 7, drag & drop: arrastrar pestañas y grupos, zonas
+  donde soltar y la capa que las enseña. Los movimientos ya existen como
+  comandos (`movePanel`, `moveGroup`); falta el gesto.
 - **Comprobar que todo pasa:** `npm run check` y, para los e2e,
-  `PW_CHANNEL=msedge npm run e2e`.
-- **Ver qué hay sin subir:** `git status -sb` y `git log --oneline origin/main..main`.
+  `PW_CHANNEL=msedge npm run e2e`. Si hay un servidor de desarrollo abierto
+  desde hace tiempo, añadir `PW_PORT=5274` para que los e2e levanten el suyo:
+  en este paso, uno que llevaba horas abierto servía una versión antigua de
+  un módulo.
+- **Ver qué hay sin subir:** `git status -sb` y `git log --oneline origin/main..HEAD`.
 
 ## Decisiones que esperan al usuario
 
 | Id | Decisión | Por qué importa |
 | --- | --- | --- |
 | D-06 | Qué hacer con los commits originales que GitHub conserva en el pull request 1. | La reescritura de D-01 limpió las ramas, pero `refs/pull/1/head` sigue apuntando a los commits antiguos, con el correo de empresa a la vista en la pestaña de commits de ese PR. Un PR no se puede borrar: solo lo quita el soporte de GitHub, o borrar el repositorio y volver a crearlo. |
-| D-02 | Prefijo de las clases y variables CSS: `dock-` (actual) o `chinampa-`. | Cuanto más CSS haya, más cuesta cambiarlo. Conviene cerrarlo antes del paso 6. |
 | D-04 | Publicación en npm: comprobar que el scope `@chinampa` está libre y decidir cuándo quitar `"private": true`. | Si el scope está ocupado hay que renombrar los paquetes. Conviene saberlo antes del paso 8. |
 | D-05 | Borrar la carpeta antigua `proyects\dock-engine` y la rama remota `feature/splitview`, ya fusionada. | Solo limpieza. |
 
 ## Pendientes técnicos
 
-### Para el paso 6: dock
+### Para el paso 7: drag & drop
 
 | Id | Pendiente |
 | --- | --- |
-| T-03 | El `ResizeObserver` único en la raíz del dock está decidido pero no hecho: hoy lo crea el playground. Al hacerlo hay que redondear hacia abajo: `clientHeight` redondea al entero más cercano, y con un contenedor de 654,6 px el grid se pinta a 655 y sobresale. |
-| T-18 | Mover un panel de un grupo a otro (`movePanel`) cambia su contenido de padre, y eso recarga un iframe. El grid solo protege a los grupos enteros. Solución prevista: una capa de contenido, hija del dock, que coloca cada panel encima del hueco de su grupo (modo de render `always`, decisión 6 de R3). |
-| T-19 | Pulsar dentro de un iframe no da el foco a su grupo: el `pointerdown` no llega al documento que contiene el grid. Se puede detectar con el `blur` de la ventana y `document.activeElement`. |
-| T-21 | No hay separación entre grupos (`--dock-gap`, decisión 3 de R3): los huecos se tocan y el sash se superpone a la frontera. Para un mosaico con margen entre cámaras hay que descontarla en `geometry.js`. |
-| T-22 | El grid no expone su tamaño mínimo (la suma de los mínimos de sus grupos). Si el contenedor es más pequeño, el layout sobresale y se recorta. El dock lo necesita para fijar su `min-width` o para una ventana flotante. |
-| T-14 | `GroupNode` no tiene opciones de cabecera (R3: pestañas, oculta, componente propio, sashes bloqueados). Faltan esas propiedades y un comando `updateGroup`. |
-| T-15 | El modelo no admite grupos vacíos: al quedarse sin paneles, el grupo desaparece. Decidir si un mosaico de cámaras necesita huecos vacíos que conserven su sitio. |
-| T-16 | Al añadir un panel a un lado no se puede pedir su tamaño inicial: recibe la mitad del destino o la media de los huecos. Hace falta para una barra lateral de ancho fijo. |
-| T-17 | Al cerrar el panel a la vista se activa el que ocupa su sitio. Valorar activar el último que se usó. |
-| T-04 | Probar cada reproductor de cámara (`<video>`, WebRTC, HLS, iframe) al cambiar de padre en el DOM, para decidir qué modo de render necesita. |
-| T-05 | `createDock` es un esqueleto: monta el elemento raíz y el bus, pero no crea el `LayoutModel` ni el `Grid`. Hoy los une a mano quien lo usa, como hace el playground. |
+| T-15 | El modelo no admite grupos vacíos: al quedarse sin paneles, el grupo desaparece. Decidir si un mosaico de cámaras necesita huecos vacíos que conserven su sitio, por ejemplo para soltar en ellos una cámara. |
 
 ### Para el paso 8: API pública
 
@@ -66,6 +58,12 @@ Actualizado el 5 de diciembre de 2026.
 | --- | --- |
 | T-06 | Revisar los nombres del bus (`emit`, `on`, `handle`, `request`) antes de congelar la API. |
 | T-07 | El bus no comprueba que los mensajes sean datos planos; es solo una convención. Decidir si se valida en desarrollo. |
+| T-16 | Al añadir un panel a un lado no se puede pedir su tamaño inicial: recibe la mitad del destino o la media de los huecos. Hace falta para una barra lateral de ancho fijo. |
+| T-17 | Al cerrar el panel a la vista se activa el que ocupa su sitio. Valorar activar el último que se usó. |
+| T-22 | El grid no expone su tamaño mínimo (la suma de los mínimos de sus grupos). Si el contenedor es más pequeño, el layout sobresale y se recorta. El dock lo necesita para fijar su `min-width` o para una ventana flotante. |
+| T-24 | Los sashes solo se bloquean en todo el dock (`locked`). La decisión 5 de R3 pide bloquearlos por grupo o por rama, para un mosaico fijo dentro de un layout que sí se puede redimensionar. |
+| T-25 | El tamaño mínimo es el mismo para todos los grupos (`minimumGroupWidth`, `minimumGroupHeight`) y no hay máximo. Un panel no puede pedir sus propios límites, por ejemplo una barra de herramientas de alto fijo. El grid ya los admite por grupo: falta decidir de dónde salen (opciones del grupo en el modelo o el renderer del panel). |
+| T-29 | `labels` solo tiene `close` y su valor por defecto está en español. Decidir el idioma por defecto del paquete antes de congelar la API. |
 | T-23 | `Splitview` ya no lo usa el grid. Decidir si sigue en la API pública como pieza suelta o sale del core. Con un bundler no cuesta bytes a quien no lo importe. |
 
 ### Para el paso 10: plugins y accesibilidad
@@ -73,7 +71,10 @@ Actualizado el 5 de diciembre de 2026.
 | Id | Pendiente |
 | --- | --- |
 | T-08 | Los sashes no se manejan con teclado: tienen `role="separator"`, pero no `tabindex`, `aria-valuenow` ni respuesta a las flechas. |
-| T-09 | El orden de tabulación no sigue al orden visual: en el grid es el orden en que se crearon los grupos, y en el splitview no cambia con `moveView`. No se pueden reordenar los nodos porque eso recarga los iframes. |
+| T-09 | El orden de tabulación no sigue al orden visual: en el grid es el orden en que se crearon los grupos, y en el splitview no cambia con `moveView`. No se pueden reordenar los nodos porque eso recarga los iframes. En el dock, además, el contenido de los paneles va en una capa aparte: el tabulador recorre primero todas las cabeceras y después todos los contenidos. |
+| T-26 | Las pestañas se eligen con Enter o espacio, pero cada una es una parada del tabulador. Falta la navegación con flechas (un solo `tabindex="0"` por tira), `aria-controls` y `role="tabpanel"` en el contenido. |
+| T-27 | Con muchas pestañas, encogen hasta 48 px y las que no caben quedan recortadas: no hay desplazamiento ni menú con las que no se ven. |
+| T-04 | Probar cada reproductor de cámara (`<video>`, WebRTC, HLS, iframe) en los dos casos que quedan: oculto con `display: none` al cambiar de pestaña (el renderer recibe `setVisible`) y al pasar a una ventana popout, que cambia el nodo de documento. Dentro del dock ya no cambia de padre. |
 | T-20 | Cada movimiento del arrastre de un sash despacha un `setSizes`. Para deshacer, todo el arrastre tiene que contar como un solo paso: hace falta marcar su principio y su final. |
 | T-10 | Transporte `BroadcastChannel` para que el bus cruce páginas cargadas por separado. |
 
@@ -83,11 +84,20 @@ Actualizado el 5 de diciembre de 2026.
 | --- | --- |
 | T-11 | No hay integración continua. `npm run check` y los e2e solo corren en local. En CI hará falta `npx playwright install chromium`. |
 | T-12 | Los e2e solo arrastran con ratón. Falta probar táctil y lápiz, aunque el código usa pointer events. |
+| T-28 | Solo hay tema claro. Un tema oscuro es otro juego de valores para las variables `--dock-*`; falta decidir si el paquete lo incluye o solo lo documenta. |
+| T-30 | `.dock-root` no admite `padding`: la capa de paneles se coloca desde el borde de relleno y el grid desde el de contenido, así que el contenido quedaría desplazado. Hoy está documentado (el relleno va en el contenedor). Si hiciera falta, el dock tendría que medir dónde empieza el grid. |
 
 ## Resueltos
 
 | Id | Qué | Cuándo |
 | --- | --- | --- |
+| T-18 | Pasar un panel a otro grupo ya no recarga su iframe. El contenido de todos los paneles vive en una capa plana (`.dock-panels`) y se coloca con coordenadas encima de su grupo: no cambia de padre en el DOM. No hay modos de render que elegir. Hay e2e que lo comprueban. | 5 de diciembre de 2026 |
+| T-05 | `createDock` crea el `LayoutModel`, el `Grid` y la capa de paneles, y pinta cada panel con su componente. | 5 de diciembre de 2026 |
+| T-14 | `GroupNode` tiene la opción `header` (`tabs`, `none` o una cabecera propia) y existe el comando `updateGroup`. El bloqueo de sashes por grupo queda en T-24. | 5 de diciembre de 2026 |
+| T-03 | El dock tiene un solo `ResizeObserver`, que sigue su elemento raíz y la zona de contenido de cada grupo, y redondea los tamaños hacia abajo. | 5 de diciembre de 2026 |
+| T-19 | Pulsar dentro de un iframe da el foco a su grupo: el dock lo detecta con el `blur` de la ventana y `document.activeElement`. | 5 de diciembre de 2026 |
+| T-21 | `--dock-gap` separa los grupos. Es relleno dentro de cada hueco, no parte de la geometría: el reparto no cambia y el dock mide dónde queda el contenido. | 5 de diciembre de 2026 |
+| D-02 | El prefijo de las clases y variables CSS se queda en `dock-`. Lo decidió el usuario antes de empezar el paso 6. | 5 de diciembre de 2026 |
 | T-13 | El grid despacha `setSizes` con píxeles al arrastrar un sash, y nada al cambiar el tamaño del contenedor. | 5 de diciembre de 2026 |
 | T-02 | Mover un grupo ya no lo cambia de padre en el DOM: el grid es plano y solo cambia coordenadas. Hay un e2e que lo comprueba con un iframe. Lo que falta, el panel que cambia de grupo, es T-18. | 5 de diciembre de 2026 |
 | T-01 | Descartado: el grid no usa `Splitview`, calcula los tamaños con `geometry.js` a partir de los pesos del modelo. | 5 de diciembre de 2026 |
