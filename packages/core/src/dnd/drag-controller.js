@@ -25,6 +25,8 @@ import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
  *
  * @typedef {Object} DragGroupView
  * @property {boolean} hasHeader
+ * @property {boolean} swaps `true` si el grupo intercambia en lugar de
+ *   apilar: no tiene cabecera, o la que tiene lo pide.
  * @property {Insets} insets Márgenes del contenido dentro del hueco del grupo.
  * @property {HTMLElement[]} tabs Pestañas de la cabecera, en el orden en que
  *   se ven. Cada una lleva en `data-panel-id` el id de su panel.
@@ -359,7 +361,9 @@ export class DragController {
       if (!group || !view || !rect) return null;
 
       const header = view.hasHeader ? view.insets.top : 0;
-      if (y < rect.y + header) {
+      const overHeader = y < rect.y + header;
+      const edge = overHeader ? undefined : edgeAt(width, height, x, y, ROOT_EDGE);
+      if (overHeader && !view.swaps) {
         // Sobre la cabecera: entra en el grupo, entre las pestañas si las hay.
         target = { groupId: group.id, position: 'center' };
 
@@ -379,20 +383,20 @@ export class DragController {
           const box = boxes[neighbor];
           mark = { x: (before ? box.left : box.right) - left - 1, y: box.top - top, width: 2, height: box.height };
         }
+      } else if (edge) {
+        target = { position: edge };
       } else {
-        const edge = edgeAt(width, height, x, y, ROOT_EDGE);
-        if (edge) {
-          target = { position: edge };
-        } else {
-          // Sin cabecera no hay forma de elegir entre varios paneles, así que
-          // un grupo así no apila: en su centro, lo que se arrastra se
-          // intercambia con lo que tiene. Un panel nuevo no tiene con qué, y
-          // solo cabe a sus lados.
-          const body = { x: rect.x, y: rect.y + header, width: rect.width, height: rect.height - header };
-          const position = zoneAt(body, x, y, view.hasHeader || !('panel' in source));
-          target = { groupId: group.id, position };
-          if (position === 'center' && !view.hasHeader) swap = swapFor(source, group);
-        }
+        // Un grupo que intercambia no apila, porque no deja elegir entre
+        // varios paneles: en su centro, y sobre su cabecera si la tiene, lo
+        // que se arrastra cambia de sitio con lo que el grupo tiene. Un
+        // panel nuevo no tiene con qué, y solo cabe a sus lados.
+        const center = !view.swaps || !('panel' in source);
+        const area = overHeader
+          ? rect
+          : { x: rect.x, y: rect.y + header, width: rect.width, height: rect.height - header };
+        const position = overHeader && center ? 'center' : zoneAt(area, x, y, center);
+        target = { groupId: group.id, position };
+        if (position === 'center' && view.swaps) swap = swapFor(source, group);
       }
 
       if (target.position === 'center' && 'panelId' in source) {

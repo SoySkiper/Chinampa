@@ -9,8 +9,8 @@ import { createTabsHeader } from './tabs-header.js';
  *
  * @typedef {Object} HeaderContext
  * @property {GroupNode} group Grupo tal como está en ese momento.
- * @property {Dock} dock Para despachar comandos con `dock.model` o hablar
- *   con los paneles por `dock.bus`.
+ * @property {Dock} dock Para cambiar el layout con sus métodos o hablar con
+ *   los paneles por `dock.bus`.
  */
 
 /**
@@ -23,6 +23,11 @@ import { createTabsHeader } from './tabs-header.js';
  *   `data-panel-id` son las pestañas: arrastrar uno mueve ese panel, y lo que
  *   se suelta sobre la cabecera cae entre ellos. Para que la cabecera no
  *   arrastre, basta con `preventDefault()` en su `pointerdown`.
+ * @property {boolean} [swap] Con `true`, el grupo intercambia en lugar de
+ *   apilar, igual que uno sin cabecera: lo que se suelta en su centro o
+ *   sobre esta cabecera cambia de sitio con lo que el grupo tiene. Es lo
+ *   que conviene a una cabecera que no deja elegir entre varios paneles,
+ *   como la barra de título de una cámara.
  * @property {(group: GroupNode) => void} [update] Se llama cuando cambian los
  *   paneles del grupo o el que está a la vista.
  * @property {() => void} [dispose] Se llama cuando la cabecera se retira.
@@ -128,6 +133,14 @@ export class GroupView {
   /** `true` si el grupo tiene cabecera, sea la de pestañas o una propia. */
   get hasHeader() {
     return this.#header !== null;
+  }
+
+  /**
+   * `true` si el grupo intercambia en lugar de apilar: no tiene cabecera, o
+   * la que tiene lo pide con `swap`.
+   */
+  get swaps() {
+    return this.#header === null || this.#header.swap === true;
   }
 
   /**

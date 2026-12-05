@@ -133,6 +133,8 @@ function setup({ layout = twoGroups(), views = {}, ownerDocument = document, can
     layoutOf,
     getGroupView: (groupId) => ({
       hasHeader: true,
+      // Como en el dock: sin cabecera, el grupo intercambia.
+      swaps: views[groupId]?.hasHeader === false,
       insets: { top: HEADER, right: 0, bottom: 0, left: 0 },
       tabs: [],
       ...views[groupId],
@@ -662,6 +664,66 @@ describe('DragController', () => {
       dragTo({ panelId: 'c' }, 60, 15);
 
       expect(sketch(model.state)).toBe('>(c* a b)');
+    });
+  });
+
+  describe('cabecera que intercambia', () => {
+    // Una cabecera propia que no deja elegir entre varios paneles.
+    const views = { der: { swaps: true } };
+
+    it('sobre ella o en el centro del grupo, un panel se intercambia con el que hay', () => {
+      for (const [x, y] of [
+        [550, 15],
+        [550, 300],
+      ]) {
+        const { model, dragTo } = setup({ views });
+
+        dragTo({ panelId: 'b' }, x, y);
+
+        expect(sketch(model.state)).toBe('H[(a* c) >(b*)]');
+      }
+    });
+
+    it('un grupo soltado sobre ella se intercambia con el suyo', () => {
+      const { model, dragTo } = setup({ views });
+
+      dragTo({ groupId: 'izq' }, 550, 15);
+
+      expect(sketch(model.state)).toBe('H[(c*) >(a* b)]');
+    });
+
+    it('sobre ella enseña el hueco entero del grupo, no una marca entre pestañas', () => {
+      const { press, move, shown, overlay } = setup({ views });
+      press({ panelId: 'b' }, 40, 10);
+
+      move(550, 15);
+
+      expect(shown()).toEqual([300, 0, 500, 600]);
+      expect(overlay()?.classList.contains('dock-drop-overlay-insert')).toBe(false);
+    });
+
+    it('un panel nuevo sobre ella no tiene con qué intercambiarse: gana el lado más cercano del grupo', () => {
+      const { model, dragTo } = setup({ views });
+
+      dragTo({ panel: { id: 'n' } }, 550, 15);
+
+      expect(sketch(model.state)).toBe('H[(a* b) V[>(n*) (c*)]]');
+    });
+
+    it('a los lados del grupo sigue abriendo un hueco nuevo', () => {
+      const { model, dragTo } = setup({ views });
+
+      dragTo({ panelId: 'b' }, 780, 300);
+
+      expect(sketch(model.state)).toBe('H[(a*) (c*) >(b*)]');
+    });
+
+    it('la cabecera del propio grupo deja su panel donde estaba', () => {
+      const { model, dragTo } = setup({ views });
+
+      dragTo({ panelId: 'c' }, 550, 15);
+
+      expect(sketch(model.state)).toBe('H[(a* b) >(c*)]');
     });
   });
 
