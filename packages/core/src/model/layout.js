@@ -68,6 +68,12 @@ export class LayoutError extends Error {
  * @typedef {Object} GroupOptions
  * @property {string} [header] Cabecera del grupo: `tabs` para pestañas,
  *   `none` para no tener ninguna, o el nombre de una cabecera propia.
+ * @property {number} [minimumWidth] Ancho mínimo del hueco del grupo, con su
+ *   cabecera, en píxeles. Por defecto, el del dock.
+ * @property {number} [maximumWidth] Ancho máximo. Por defecto no tiene. Si
+ *   es igual que el mínimo, el grupo tiene un ancho fijo.
+ * @property {number} [minimumHeight] Alto mínimo. Por defecto, el del dock.
+ * @property {number} [maximumHeight] Alto máximo. Por defecto no tiene.
  */
 
 /**
@@ -79,6 +85,10 @@ export class LayoutError extends Error {
  * @property {readonly PanelState[]} panels Al menos uno.
  * @property {string} activePanelId Panel a la vista.
  * @property {string} [header] Cabecera del grupo. Ver `GroupOptions`.
+ * @property {number} [minimumWidth] Límites de tamaño. Ver `GroupOptions`.
+ * @property {number} [maximumWidth]
+ * @property {number} [minimumHeight]
+ * @property {number} [maximumHeight]
  */
 
 /**
@@ -128,8 +138,10 @@ export class LayoutError extends Error {
 
 const PANEL_KEYS = ['id', 'component', 'title', 'params'];
 
+const LIMIT_KEYS = /** @type {const} */ (['minimumWidth', 'maximumWidth', 'minimumHeight', 'maximumHeight']);
+
 /** Nombres de las opciones de un grupo. */
-export const GROUP_OPTION_KEYS = /** @type {const} */ (['header']);
+export const GROUP_OPTION_KEYS = /** @type {const} */ (['header', ...LIMIT_KEYS]);
 
 /**
  * @param {unknown} value
@@ -195,12 +207,32 @@ export function createPanel(data, generateId, code) {
  * @returns {GroupOptions}
  */
 export function readGroupOptions(data, code) {
+  /** @type {GroupOptions} */
+  const options = {};
+
   const { header } = data;
-  if (header === undefined) return {};
-  if (typeof header !== 'string' || header === '') {
-    throw new LayoutError(code, 'La cabecera de un grupo (`header`) tiene que ser un texto no vacío');
+  if (header !== undefined) {
+    if (typeof header !== 'string' || header === '') {
+      throw new LayoutError(code, 'La cabecera de un grupo (`header`) tiene que ser un texto no vacío');
+    }
+    options.header = header;
   }
-  return { header };
+
+  for (const key of LIMIT_KEYS) {
+    const value = data[key];
+    if (value === undefined) continue;
+    if (!isSize(value)) {
+      throw new LayoutError(code, `El límite \`${key}\` de un grupo tiene que ser un número finito, cero o positivo`);
+    }
+    options[key] = value;
+  }
+  if (
+    (options.minimumWidth ?? 0) > (options.maximumWidth ?? Infinity) ||
+    (options.minimumHeight ?? 0) > (options.maximumHeight ?? Infinity)
+  ) {
+    throw new LayoutError(code, 'El tamaño mínimo de un grupo no puede superar a su máximo');
+  }
+  return options;
 }
 
 /**
@@ -219,7 +251,10 @@ export function createGroup(id, panels, activePanelId, options = {}) {
     panels: Object.isFrozen(panels) ? panels : Object.freeze([...panels]),
     activePanelId,
   };
-  if (options.header !== undefined) group.header = options.header;
+  for (const key of GROUP_OPTION_KEYS) {
+    const value = options[key];
+    if (value !== undefined) /** @type {Record<string, unknown>} */ (group)[key] = value;
+  }
   return Object.freeze(group);
 }
 
