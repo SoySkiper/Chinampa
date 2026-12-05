@@ -119,6 +119,86 @@ new ResizeObserver(() => {
 - `splitview.onDidUserResize(listener)` avisa cuando el usuario cambia los
   tamaños.
 
+### Modelo del layout
+
+`LayoutModel` guarda el layout como un árbol de datos: grupos de paneles y
+ramas que reparten el espacio entre sus hijos. No toca el DOM. El estado es
+inmutable y solo cambia con comandos, que son objetos de datos planos.
+
+```js
+import { LayoutModel, findPanel } from '@chinampa/core';
+
+const model = new LayoutModel();
+
+// Cada cambio llega con el estado nuevo, el anterior y el comando.
+model.onDidChange(({ state, previous, command }) => {
+  console.log(command.type, state.root !== previous.root);
+});
+
+model.dispatch({ type: 'addPanel', panel: { id: 'mapa', component: 'map', title: 'Mapa' } });
+
+// Un panel nuevo a la derecha del grupo del mapa.
+const { group } = findPanel(model.state, 'mapa');
+model.dispatch({
+  type: 'addPanel',
+  panel: { id: 'camara-1', component: 'camera', params: { cameraId: 7 } },
+  target: { groupId: group.id, position: 'right' },
+});
+
+// Guardar y recuperar.
+localStorage.setItem('layout', JSON.stringify(model));
+model.fromJSON(JSON.parse(localStorage.getItem('layout')));
+```
+
+| Comando | Qué hace |
+| --- | --- |
+| `addPanel` | Añade un panel a un grupo, o en un hueco nuevo a un lado. |
+| `removePanel` | Quita un panel. Si era el único de su grupo, el grupo desaparece. |
+| `movePanel` | Mueve un panel a otro grupo, a otra posición o a un hueco nuevo. |
+| `updatePanel` | Cambia el título, el componente o los parámetros de un panel. |
+| `moveGroup` | Mueve un grupo entero, o pasa sus paneles a otro grupo. |
+| `removeGroup` | Quita un grupo con todos sus paneles. |
+| `setActivePanel` | Pone un panel a la vista y da el foco a su grupo. |
+| `setActiveGroup` | Da el foco a un grupo. |
+| `setSizes` | Fija el reparto del espacio entre los hijos de una rama. |
+| `load` | Sustituye el layout entero. |
+
+El destino de `addPanel`, `movePanel` y `moveGroup` es
+`target: { groupId, position, index }`:
+
+- `position` es `center` (por defecto), `left`, `right`, `top` o `bottom`.
+  Con `center` el panel entra en el grupo; con un borde, ocupa un hueco nuevo
+  a ese lado.
+- Sin `groupId`, `center` se refiere al grupo con el foco y un borde se
+  refiere al layout entero.
+- `index` es la posición entre los paneles del grupo, solo con `center`.
+
+Un comando que no es válido lanza `LayoutError` y no cambia nada.
+
+Un layout inicial se puede escribir a mano. Los ids, los pesos y el foco que
+falten se deducen. Por ejemplo, un mosaico de 2 × 2 cámaras:
+
+```js
+const tile = (id) => ({ type: 'group', panels: [{ id, component: 'camera' }] });
+
+const mosaic = new LayoutModel({
+  layout: {
+    version: 1,
+    root: {
+      type: 'branch',
+      orientation: 'vertical',
+      children: [
+        { type: 'branch', orientation: 'horizontal', children: [tile('cam-1'), tile('cam-2')] },
+        { type: 'branch', orientation: 'horizontal', children: [tile('cam-3'), tile('cam-4')] },
+      ],
+    },
+  },
+});
+```
+
+El modelo todavía no pinta nada: el grid (paso 5) lo conectará con
+`Splitview`.
+
 ## Personalización visual
 
 El aspecto se cambia con variables CSS, definidas en cualquier ancestro del
