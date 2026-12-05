@@ -386,6 +386,72 @@ describe('cambios del modelo', () => {
   });
 });
 
+describe('onDidRender', () => {
+  it('avisa después de cada pintado, con el estado y el rectángulo de cada grupo', () => {
+    const { grid, model } = setup();
+    const renders = vi.fn();
+    grid.onDidRender(renders);
+
+    model.dispatch({ type: 'removeGroup', groupId: 'c' });
+
+    expect(renders).toHaveBeenCalledTimes(1);
+    const [{ state, layout }] = renders.mock.calls[0];
+    expect(state).toBe(model.state);
+    expect(Object.fromEntries(layout.groups)).toEqual({
+      a: { x: 0, y: 0, width: 240, height: 600 },
+      b: { x: 240, y: 0, width: 560, height: 600 },
+    });
+  });
+
+  it('avisa cuando las celdas ya están colocadas', () => {
+    const { grid } = setup();
+    /** @type {number[][]} */
+    const seen = [];
+    grid.onDidRender(() => seen.push(box(cell(grid, 'a'))));
+
+    grid.layout(400, 300);
+
+    expect(seen).toEqual([[0, 0, 120, 300]]);
+  });
+
+  it('hasta el primer layout avisa sin rectángulos', () => {
+    const { grid, model } = setup({ size: null });
+    const renders = vi.fn();
+    grid.onDidRender(renders);
+
+    model.dispatch({ type: 'setActiveGroup', groupId: 'c' });
+
+    expect(renders).toHaveBeenCalledTimes(1);
+    expect(renders.mock.calls[0][0]).toEqual({ state: model.state, layout: null });
+  });
+
+  it('si quien escucha despacha un comando, recibe después el pintado de ese cambio', () => {
+    const { grid, model } = setup();
+    /** @type {(string | null)[]} */
+    const focused = [];
+    grid.onDidRender(({ state }) => {
+      focused.push(state.activeGroupId);
+      if (state.activeGroupId === 'b') model.dispatch({ type: 'setActiveGroup', groupId: 'c' });
+    });
+
+    model.dispatch({ type: 'setActiveGroup', groupId: 'b' });
+
+    expect(focused).toEqual(['b', 'c']);
+    expect(cell(grid, 'c').classList.contains('dock-grid-cell-active')).toBe(true);
+  });
+
+  it('después de dispose no avisa', () => {
+    const { grid, model } = setup();
+    const renders = vi.fn();
+    grid.onDidRender(renders);
+
+    grid.dispose();
+    model.dispatch({ type: 'setActiveGroup', groupId: 'c' });
+
+    expect(renders).not.toHaveBeenCalled();
+  });
+});
+
 describe('sashes', () => {
   it('pone un sash en cada frontera, con su orientación', () => {
     const { grid } = setup();
