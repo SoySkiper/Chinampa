@@ -2,6 +2,15 @@ export { BusError, MessageBus } from './bus/message-bus.js';
 export { createDock } from './dock/dock.js';
 export { DisposableStore, toDisposable } from './lifecycle/disposable.js';
 export { Emitter } from './lifecycle/emitter.js';
+export {
+  EMPTY_LAYOUT,
+  LayoutError,
+  findBranch,
+  findGroup,
+  findPanel,
+  getGroups,
+  getPanels,
+} from './model/layout.js';
 export { Splitview } from './splitview/splitview.js';
 
 /** @typedef {import('./bus/message-bus.js').BusErrorCode} BusErrorCode */
@@ -18,6 +27,13 @@ export { Splitview } from './splitview/splitview.js';
  * @template T
  * @typedef {import('./lifecycle/emitter.js').Subscribe<T>} Subscribe
  */
+/** @typedef {import('./model/layout.js').BranchNode} BranchNode */
+/** @typedef {import('./model/layout.js').GroupNode} GroupNode */
+/** @typedef {import('./model/layout.js').LayoutErrorCode} LayoutErrorCode */
+/** @typedef {import('./model/layout.js').LayoutNode} LayoutNode */
+/** @typedef {import('./model/layout.js').LayoutState} LayoutState */
+/** @typedef {import('./model/layout.js').PanelLocation} PanelLocation */
+/** @typedef {import('./model/layout.js').PanelState} PanelState */
 /** @typedef {import('./splitview/splitview.js').AddViewOptions} AddViewOptions */
 /** @typedef {import('./splitview/splitview.js').Orientation} Orientation */
 /** @typedef {import('./splitview/splitview.js').SplitviewOptions} SplitviewOptions */
