@@ -3,7 +3,8 @@
 Motor de docking propio: paneles que se dividen, se agrupan en pestañas y se
 mueven con drag & drop.
 
-Estado: paso 2 de 10 (base y bus de mensajes). Todavía no hay layout: el dock
+Estado: paso 3 de 10 (splitview). `Splitview` ya reparte un contenedor entre
+varias vistas con separadores arrastrables, pero el dock todavía no lo usa:
 solo monta su elemento raíz. El diseño y el orden de construcción están en
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -87,3 +88,46 @@ Para tener temas y payloads tipados, declara los mapas y pásalos al bus:
 /** @type {import('@chinampa/core').MessageBus<AppEvents, AppRequests>} */
 const bus = new MessageBus();
 ```
+
+### Splitview
+
+`Splitview` reparte un contenedor entre varias vistas a lo largo de un eje.
+Entre cada par de vistas hay un sash que se arrastra para cambiar sus tamaños.
+
+```js
+import { Splitview } from '@chinampa/core';
+
+const splitview = new Splitview(container, { orientation: 'horizontal' });
+splitview.addView({ element: sidebar, minimumSize: 120 }, { size: 240 });
+splitview.addView({ element: content, minimumSize: 200 });
+
+// El splitview no observa su contenedor: hay que avisarle de su tamaño.
+new ResizeObserver(() => {
+  splitview.layout(container.clientWidth, container.clientHeight);
+}).observe(container);
+```
+
+- Al cambiar el tamaño del contenedor, las vistas mantienen sus proporciones
+  dentro de sus mínimos y máximos.
+- Al arrastrar un sash, cuando una vista llega a su límite sigue cediendo la
+  siguiente.
+- `splitview.locked = true` impide arrastrar los sashes, para layouts fijos.
+- `splitview.onDidUserResize(listener)` avisa cuando el usuario cambia los
+  tamaños.
+
+## Personalización visual
+
+El aspecto se cambia con variables CSS, definidas en cualquier ancestro del
+dock o en un splitview concreto:
+
+| Variable | Qué controla | Por defecto |
+| --- | --- | --- |
+| `--dock-bg` | Fondo del dock | `#ffffff` |
+| `--dock-fg` | Color del texto | `#1f2328` |
+| `--dock-sash-size` | Grosor de la zona de agarre entre vistas | `8px` |
+| `--dock-separator-size` | Grosor de la línea visible entre vistas | `1px` |
+| `--dock-separator-color` | Color de esa línea | `#d0d7de` |
+| `--dock-sash-active-size` | Grosor de la línea al pasar el ratón o arrastrar | `3px` |
+| `--dock-sash-active-color` | Color de la línea al pasar el ratón o arrastrar | `#0969da` |
+
+Para un mosaico sin separadores visibles: `--dock-separator-size: 0`.
