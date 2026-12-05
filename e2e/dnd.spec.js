@@ -322,21 +322,31 @@ test.describe('mosaico sin cabeceras', () => {
     await expectPanelsAligned(page);
   });
 
-  test('en el centro de una cámara no se apila otra: cae al lado más cercano', async ({ page }) => {
+  test('en el centro de otra cámara, las dos se intercambian sin recargarse', async ({ page }) => {
+    const first = await cameraFrame(page, 'p-cam-1');
+    const fourth = await cameraFrame(page, 'p-cam-4');
+    await first.evaluate('window.marca = "una"');
+    await fourth.evaluate('window.marca = "cuatro"');
     const target = await cellBox(page, 'cam-4');
+    const before = { first: await boxOf(panel(page, 'p-cam-1')), fourth: await boxOf(panel(page, 'p-cam-4')) };
+    const tiles = await Promise.all(['cam-1', 'cam-2', 'cam-3', 'cam-4'].map((id) => cellBox(page, id)));
 
-    // Un poco a la izquierda del centro.
-    await dragTo(page, panel(page, 'p-cam-1').locator('.demo-grip'), pointIn(target, 0.45, 0.5), { drop: false });
-    // Lo que se enseña nunca es el hueco entero de la cámara de destino.
-    await expect(async () => {
-      const overlay = await dropOverlay(page).boundingBox();
-      expect(overlay?.width).toBeLessThan(target.width);
-    }).toPass({ timeout: 2000 });
+    await dragTo(page, panel(page, 'p-cam-1').locator('.demo-grip'), pointIn(target), { drop: false });
+    // Lo que se enseña es el hueco entero de la cámara de destino.
+    await expectOverlayAt(page, target);
     await page.mouse.up();
 
-    await expect(cells(page)).toHaveCount(4);
+    // Cada cámara ocupa el sitio de la otra.
+    await expect(async () => {
+      expect(await boxOf(panel(page, 'p-cam-1'))).toEqual(before.fourth);
+      expect(await boxOf(panel(page, 'p-cam-4'))).toEqual(before.first);
+    }).toPass({ timeout: 2000 });
+    // El mosaico es el mismo: ningún hueco se ha movido ni se ha partido.
+    expect(await Promise.all(['cam-1', 'cam-2', 'cam-3', 'cam-4'].map((id) => cellBox(page, id)))).toEqual(tiles);
     await expect(page.locator('.dock-panel:not(.dock-panel-hidden)')).toHaveCount(4);
-    expect((await cellBox(page, 'cam-1')).x).toBeLessThan((await cellBox(page, 'cam-4')).x);
+    expect(await first.evaluate('window.marca')).toBe('una');
+    expect(await fourth.evaluate('window.marca')).toBe('cuatro');
+    await expectPanelsAligned(page);
   });
 });
 
@@ -383,6 +393,20 @@ test.describe('con el dedo', () => {
     const neighbor = await cellBox(page, 'cam-4');
     expect(moved.y).toBe(neighbor.y);
     expect(moved.x).toBe(neighbor.x + neighbor.width);
+  });
+
+  test('dos cámaras del mosaico se intercambian', async ({ page }) => {
+    await page.getByTestId('mosaic').click();
+    await expect(cells(page)).toHaveCount(4);
+    const from = pointIn(await boxOf(panel(page, 'p-cam-1').locator('.demo-grip')));
+    const before = { first: await boxOf(panel(page, 'p-cam-1')), fourth: await boxOf(panel(page, 'p-cam-4')) };
+
+    await swipe(page, from, pointIn(await cellBox(page, 'cam-4')));
+
+    await expect(async () => {
+      expect(await boxOf(panel(page, 'p-cam-1'))).toEqual(before.fourth);
+      expect(await boxOf(panel(page, 'p-cam-4'))).toEqual(before.first);
+    }).toPass({ timeout: 2000 });
   });
 });
 

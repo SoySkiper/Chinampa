@@ -20,16 +20,15 @@ El diseño y sus motivos no van aquí, sino en [ARCHITECTURE.md](ARCHITECTURE.md
 
 Actualizado el 5 de diciembre de 2026.
 
-- **Hecho:** pasos 1 a 6 del plan (herramientas, base y bus, splitview,
-  modelo del árbol, grid, dock), fusionados en `main`. Los pasos 3 a 6
-  entraron con los pull requests 1 a 4 de GitHub.
-- **Hecho:** paso 7 (drag & drop), en la rama `feature/dnd`, subida a GitHub
-  y a la espera de que el usuario abra y fusione su pull request: 652 tests
-  unitarios, 70 e2e y 14,00 KB gzip de 25.
+- **Hecho:** pasos 1 a 7 del plan (herramientas, base y bus, splitview,
+  modelo del árbol, grid, dock, drag & drop), fusionados en `main`. Los
+  pasos 3 a 7 entraron con los pull requests 1 a 5 de GitHub.
+- **Hecho:** intercambio de cámaras en un mosaico (D-07), que completa el
+  paso 7, en la rama `feature/dnd-intercambio`, subida a GitHub y a la
+  espera de que el usuario abra y fusione su pull request: 669 tests
+  unitarios, 71 e2e y 14,30 KB gzip de 25.
 - **Siguiente:** paso 8, API pública, serialización y eventos: revisar los
-  nombres antes de congelarlos y resolver los pendientes de su tabla. Antes
-  conviene que el usuario decida D-07, porque cambia lo que el arrastre
-  tiene que ofrecer en un mosaico.
+  nombres antes de congelarlos y resolver los pendientes de su tabla.
 - **Comprobar que todo pasa:** `npm run check` y, para los e2e,
   `PW_CHANNEL=msedge npm run e2e`. Si hay un servidor de desarrollo abierto
   desde hace tiempo, añadir `PW_PORT=5274` para que los e2e levanten el suyo:
@@ -41,7 +40,6 @@ Actualizado el 5 de diciembre de 2026.
 
 | Id | Decisión | Por qué importa |
 | --- | --- | --- |
-| D-07 | Qué pasa al soltar una cámara sobre otra en un mosaico: intercambiarlas, sustituir la que estaba, o tener huecos vacíos que conservan su sitio (T-15). | Hoy el panel se coloca al lado de la cámara sobre la que se suelta y parte su hueco en dos: el mosaico deja de ser una cuadrícula regular. Un grupo sin cabecera no admite soltar en su centro. Cualquiera de las tres opciones cabe como un modo del grupo o del dock, pero hay que saber cuál pide el producto antes de congelar la API en el paso 8. |
 | D-06 | Qué hacer con los commits originales que GitHub conserva en el pull request 1. | La reescritura de D-01 limpió las ramas, pero `refs/pull/1/head` sigue apuntando a los commits antiguos, con el correo de empresa a la vista en la pestaña de commits de ese PR. Un PR no se puede borrar: solo lo quita el soporte de GitHub, o borrar el repositorio y volver a crearlo. |
 | D-04 | Publicación en npm: comprobar que el scope `@chinampa` está libre y decidir cuándo quitar `"private": true`. | Si el scope está ocupado hay que renombrar los paquetes. Conviene saberlo antes del paso 8. |
 | D-05 | Borrar la carpeta antigua `proyects\dock-engine` y la rama remota `feature/splitview`, ya fusionada. | Solo limpieza. |
@@ -52,8 +50,9 @@ Actualizado el 5 de diciembre de 2026.
 
 | Id | Pendiente |
 | --- | --- |
-| T-15 | El modelo no admite grupos vacíos: al quedarse sin paneles, el grupo desaparece. Un mosaico con huecos vacíos que conservan su sitio lo necesitaría. Depende de D-07. |
-| T-31 | El arrastre no avisa ni deja intervenir. No hay eventos (empieza, termina, se cancela) ni forma de vetar o cambiar un destino antes de soltar, por ejemplo para que un grupo no admita ciertos paneles. |
+| T-15 | El modelo no admite grupos vacíos: al quedarse sin paneles, el grupo desaparece. Para soltar una cámara sobre otra ya no hace falta (D-07 se resolvió con el intercambio). Queda el caso de cerrar una cámara de un mosaico: su hueco desaparece y los demás se reparten el sitio. Decidir si tiene que quedar un hueco vacío. |
+| T-31 | El arrastre no avisa ni deja intervenir. No hay eventos (empieza, termina, se cancela) ni forma de vetar o cambiar un destino antes de soltar, por ejemplo para que un grupo no admita ciertos paneles, o para que un mosaico de cuadrícula fija solo admita intercambios: hoy, soltar a un lado de una cámara sigue partiendo su hueco. |
+| T-39 | El intercambio al soltar solo se aplica a los grupos sin cabecera. Un mosaico con cabecera propia, por ejemplo una barra con el nombre de cada cámara, sigue apilando los paneles al soltar en su centro. Falta una opción, del grupo o de la cabecera, que diga si el grupo apila o intercambia. |
 | T-32 | El borde superior del dock no se alcanza arrastrando si los grupos de arriba tienen cabecera: ahí manda la cabecera. Los otros tres bordes sí. Valorar una franja fina por encima de la cabecera. |
 | T-06 | Revisar los nombres del bus (`emit`, `on`, `handle`, `request`) antes de congelar la API. |
 | T-07 | El bus no comprueba que los mensajes sean datos planos; es solo una convención. Decidir si se valida en desarrollo. |
@@ -96,6 +95,7 @@ Actualizado el 5 de diciembre de 2026.
 
 | Id | Qué | Cuándo |
 | --- | --- | --- |
+| D-07 | Al soltar una cámara sobre otra en un mosaico, se intercambian. Lo decidió el usuario, frente a sustituir la que estaba o tener huecos vacíos. En el centro de un grupo sin cabecera, lo que se arrastra se intercambia con lo que hay, con los comandos nuevos `swapPanels` y `swapGroups`; el iframe de ninguna de las dos se recarga. Quedan T-39 (mosaicos con cabecera propia) y T-31 (que los lados no partan el hueco). | 5 de diciembre de 2026 |
 | T-18 | Pasar un panel a otro grupo ya no recarga su iframe. El contenido de todos los paneles vive en una capa plana (`.dock-panels`) y se coloca con coordenadas encima de su grupo: no cambia de padre en el DOM. No hay modos de render que elegir. Hay e2e que lo comprueban. | 5 de diciembre de 2026 |
 | T-05 | `createDock` crea el `LayoutModel`, el `Grid` y la capa de paneles, y pinta cada panel con su componente. | 5 de diciembre de 2026 |
 | T-14 | `GroupNode` tiene la opción `header` (`tabs`, `none` o una cabecera propia) y existe el comando `updateGroup`. El bloqueo de sashes por grupo queda en T-24. | 5 de diciembre de 2026 |
