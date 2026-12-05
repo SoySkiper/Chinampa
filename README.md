@@ -3,11 +3,13 @@
 Motor de docking propio: paneles que se dividen, se agrupan en pestañas y se
 mueven con drag & drop.
 
-Estado: paso 5 de 10 (grid). `LayoutModel` guarda el layout como un árbol de
-datos que se cambia con comandos, y `Grid` lo pinta: da a cada grupo su hueco
-y pone un separador arrastrable en cada frontera. Todavía no hay pestañas ni
-drag & drop: el contenido de cada grupo lo pone quien usa el grid. El diseño y
-el orden de construcción están en [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Estado: paso 6 de 10 (dock). `createDock` monta un dock completo: reparte el
+espacio entre grupos con separadores arrastrables, pone a cada grupo sus
+pestañas (o la cabecera que elijas, o ninguna) y pinta cada panel con tu
+componente. El layout es un árbol de datos que se cambia con comandos y se
+guarda como JSON. Todavía no hay drag & drop: los paneles se mueven con
+comandos. El diseño y el orden de construcción están en
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Requisitos
 
@@ -19,7 +21,7 @@ el orden de construcción están en [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 | Comando | Qué hace |
 | --- | --- |
 | `npm install` | Instala las dependencias de todo el monorepo. |
-| `npm run dev` | Abre el playground en `http://localhost:5273`: el grid en `/` y el splitview en `/splitview.html`. |
+| `npm run dev` | Abre el playground en `http://localhost:5273`: el dock en `/` y el splitview en `/splitview.html`. |
 | `npm run typecheck` | Comprueba los tipos JSDoc del core con `tsc`. |
 | `npm run test` | Tests unitarios del core con Vitest y jsdom. |
 | `npm run build` | Genera `packages/core/dist`: JS, CSS y tipos `.d.ts`. |
@@ -32,6 +34,10 @@ Los tests e2e necesitan un navegador. Hay dos opciones:
 - Descargar el Chromium de Playwright una vez: `npx playwright install chromium`.
 - Usar un navegador ya instalado: `PW_CHANNEL=msedge npm run e2e`
   (en PowerShell: `$env:PW_CHANNEL = 'msedge'; npm run e2e`).
+
+Si hay un servidor de desarrollo abierto, los e2e lo reutilizan. Con
+`PW_PORT=5274` levantan el suyo en ese puerto, recién arrancado, y lo cierran
+al terminar.
 
 ## Estructura
 
@@ -52,10 +58,124 @@ Lo que queda por decidir o por hacer se apunta en
 import { createDock } from '@chinampa/core';
 import '@chinampa/core/styles.css';
 
-const dock = createDock(document.getElementById('app'));
-// ...
+const dock = createDock(document.getElementById('app'), {
+  // Layout inicial: escrito a mano, o el que devolvió `dock.model.toJSON()`.
+  layout: {
+    version: 1,
+    root: {
+      type: 'branch',
+      orientation: 'horizontal',
+      sizes: [1, 3],
+      children: [
+        { type: 'group', panels: [{ id: 'lista', component: 'list', title: 'Lista' }] },
+        {
+          type: 'group',
+          panels: [
+            { id: 'mapa', component: 'map', title: 'Mapa' },
+            { id: 'camara-7', component: 'camera', title: 'Cámara 7', params: { cameraId: 7 } },
+          ],
+        },
+      ],
+    },
+  },
+  // Qué pinta cada panel, por el nombre que lleva en `component`.
+  components: {
+    list: () => ({ element: createList() }),
+    map: ({ panel, dock }) => createMapPanel(panel, dock),
+    camera: ({ panel }) => {
+      const element = document.createElement('iframe');
+      element.src = `/camaras/${panel.params.cameraId}`;
+      return { element };
+    },
+  },
+});
+
+// El layout se cambia con comandos y se guarda como JSON.
+dock.model.dispatch({ type: 'addPanel', panel: { id: 'eventos', component: 'list', title: 'Eventos' } });
+localStorage.setItem('layout', JSON.stringify(dock.model));
+
 dock.dispose();
 ```
+
+El dock ocupa todo su contenedor, que tiene que tener un tamaño, y sigue sus
+cambios por su cuenta.
+
+### Paneles
+
+Un componente es una función que recibe `{ panel, dock }` y devuelve el
+contenido del panel:
+
+| Propiedad | Cuándo se usa |
+| --- | --- |
+| `element` | Obligatoria. Ocupa todo el hueco del panel. |
+| `update(panel)` | Cambian el título o los parámetros del panel (`updatePanel`). |
+| `layout(width, height)` | El panel está a la vista y cambia de tamaño. |
+| `setVisible(visible)` | El panel pasa a verse o deja de verse, al cambiar de pestaña. |
+| `dispose()` | El panel se cierra. |
+
+- El contenido se crea la primera vez que el panel se ve. Al cambiar de
+  pestaña se oculta, pero sigue en el DOM.
+- El contenido no cambia de sitio en el DOM aunque el panel pase a otro
+  grupo, se mueva su grupo o cambie su cabecera: solo cambian sus
+  coordenadas. Un `<iframe>` no se recarga y un vídeo no se corta.
+- Un panel cuyo `component` no está registrado enseña ese nombre en su hueco.
+- Pulsar dentro de un panel da el foco a su grupo, también si el contenido es
+  un iframe.
+
+### Cabeceras
+
+Cada grupo tiene una cabecera: `tabs` (pestañas, por defecto), `none`
+(ninguna) o una propia, registrada con un nombre en `headers`.
+
+```js
+const dock = createDock(container, {
+  header: 'none', // la de los grupos que no pidan otra
+  headers: {
+    camera: ({ group, dock }) => {
+      const element = document.createElement('div');
+      const render = (current) => {
+        const active = current.panels.find((panel) => panel.id === current.activePanelId);
+        element.textContent = active.title;
+      };
+      render(group);
+      return { element, update: render };
+    },
+  },
+});
+
+// Un grupo elige la suya en el layout (`{ type: 'group', header: 'camera', ... }`)
+// o después, con un comando:
+dock.model.dispatch({ type: 'updateGroup', groupId, changes: { header: 'camera' } });
+```
+
+- Con `tabs`, pulsar una pestaña pone su panel a la vista. Su botón, o el
+  botón central del ratón, lo cierra.
+- Con `none`, el contenido ocupa todo el hueco del grupo: es lo que pide un
+  mosaico de cámaras.
+- Una cabecera propia devuelve `element` y, si los necesita, `update(group)`
+  y `dispose()`.
+- El alto de la cabecera es CSS (`--dock-header-height`, o una regla sobre
+  `.dock-group-header`). El dock mide dónde queda el contenido: no hay que
+  decírselo.
+- La cabecera de un grupo se guarda con el layout.
+
+### Opciones del dock
+
+| Opción | Qué hace | Por defecto |
+| --- | --- | --- |
+| `layout` | Layout inicial. | Vacío |
+| `components` | Componentes de los paneles, por nombre. | `{}` |
+| `header` | Cabecera de los grupos que no piden otra. | `'tabs'` |
+| `headers` | Cabeceras propias, por nombre. | `{}` |
+| `locked` | Impide arrastrar los sashes. También es `dock.locked`. | `false` |
+| `minimumGroupWidth`, `minimumGroupHeight` | Tamaño mínimo de un grupo, en píxeles. | `100`, `80` |
+| `labels` | Textos del dock. Hoy, `{ close }`. | `{ close: 'Cerrar' }` |
+| `className` | Clases CSS adicionales para el elemento raíz. | Ninguna |
+| `onError` | Recibe los errores de componentes y cabeceras propias. | Se relanzan como errores no capturados |
+
+El dock devuelto tiene `element`, `model`, `bus`, `labels`, `locked` y
+`dispose()`. Donde no hay `ResizeObserver`, su tamaño se da con
+`dock.layout(width, height)`.
 
 ### Comunicación entre paneles
 
@@ -157,6 +277,7 @@ model.fromJSON(JSON.parse(localStorage.getItem('layout')));
 | `movePanel` | Mueve un panel a otro grupo, a otra posición o a un hueco nuevo. |
 | `updatePanel` | Cambia el título, el componente o los parámetros de un panel. |
 | `moveGroup` | Mueve un grupo entero, o pasa sus paneles a otro grupo. |
+| `updateGroup` | Cambia opciones de un grupo, como su cabecera. |
 | `removeGroup` | Quita un grupo con todos sus paneles. |
 | `setActivePanel` | Pone un panel a la vista y da el foco a su grupo. |
 | `setActiveGroup` | Da el foco a un grupo. |
@@ -196,22 +317,24 @@ const mosaic = new LayoutModel({
 });
 ```
 
-El modelo no pinta nada. De eso se encarga el grid.
+El modelo no pinta nada. `createDock` crea el suyo, en `dock.model`, y lo
+pinta.
 
 ### Grid
 
 `Grid` pinta un `LayoutModel`: da a cada grupo un hueco y pone un sash entre
-cada par de huecos vecinos. Qué hay dentro de cada grupo lo decides tú, con
-`createGroupView`.
+cada par de huecos vecinos. `createDock` lo usa por dentro. Suelto sirve para
+pintar tú cada grupo, con `createGroupView`, sin las pestañas ni los paneles
+del dock.
 
 ```js
-import { createDock, Grid, LayoutModel } from '@chinampa/core';
+import { Grid, LayoutModel } from '@chinampa/core';
 import '@chinampa/core/styles.css';
 
-const dock = createDock(document.getElementById('app'));
+const container = document.getElementById('app');
 const model = new LayoutModel({ layout: mosaic.toJSON() }); // o uno escrito a mano
 
-const grid = new Grid(dock.element, {
+const grid = new Grid(container, {
   model,
   // Se llama una vez por grupo, cuando aparece.
   createGroupView(group) {
@@ -234,8 +357,8 @@ const grid = new Grid(dock.element, {
 
 // El grid no observa su contenedor: hay que avisarle de su tamaño.
 new ResizeObserver(() => {
-  grid.layout(dock.element.clientWidth, dock.element.clientHeight);
-}).observe(dock.element);
+  grid.layout(container.clientWidth, container.clientHeight);
+}).observe(container);
 ```
 
 - El grid refleja el modelo. Cualquier comando (`addPanel`, `moveGroup`,
@@ -247,20 +370,13 @@ new ResizeObserver(() => {
 - Pulsar dentro de un grupo, o llevarle el foco con el teclado, despacha
   `setActiveGroup`.
 - `grid.locked = true` impide arrastrar los sashes, para layouts fijos.
-
-Clases CSS que pone el grid:
-
-| Clase | Dónde |
-| --- | --- |
-| `dock-grid` | Elemento raíz del grid. Con `dock-grid-locked` si está bloqueado. |
-| `dock-grid-cell` | Hueco de un grupo. Lleva el id en `data-group-id`. |
-| `dock-grid-cell-active` | Hueco del grupo que tiene el foco. |
-| `dock-sash` | Zona de agarre. Con `dock-sash-horizontal` o `dock-sash-vertical`, `dock-sash-active` mientras se arrastra y `dock-sash-disabled` si no se puede mover. |
+- `grid.onDidRender(listener)` avisa después de cada pintado, con el estado
+  pintado y el rectángulo de cada grupo.
 
 ## Personalización visual
 
 El aspecto se cambia con variables CSS, definidas en cualquier ancestro del
-dock o en un elemento concreto (un grid, un splitview):
+dock o en un elemento concreto (un grupo, un splitview):
 
 | Variable | Qué controla | Por defecto |
 | --- | --- | --- |
@@ -271,5 +387,37 @@ dock o en un elemento concreto (un grid, un splitview):
 | `--dock-separator-color` | Color de esa línea | `#d0d7de` |
 | `--dock-sash-active-size` | Grosor de la línea al pasar el ratón o arrastrar | `3px` |
 | `--dock-sash-active-color` | Color de la línea al pasar el ratón o arrastrar | `#0969da` |
+| `--dock-gap` | Separación entre grupos | `0px` |
+| `--dock-header-height` | Alto de la cabecera de un grupo | `32px` |
+| `--dock-header-bg` | Fondo de la cabecera | `#f6f8fa` |
+| `--dock-tab-font-size` | Tamaño del texto de las pestañas | `13px` |
+| `--dock-tab-fg` | Texto de las pestañas que no están a la vista | `#59636e` |
+| `--dock-tab-hover-bg` | Fondo de una pestaña al pasar el ratón | Gris translúcido |
+| `--dock-tab-active-bg` | Fondo de la pestaña del panel a la vista | El de `--dock-bg` |
+| `--dock-accent` | Marca de la pestaña a la vista en el grupo con el foco, y contorno del foco de teclado | `#0969da` |
 
-Para un mosaico sin separadores visibles: `--dock-separator-size: 0`.
+Para un mosaico con las cámaras separadas y sin líneas:
+`--dock-gap: 8px; --dock-separator-size: 0px`. Lo que se ve entre los grupos
+es el fondo del dock.
+
+El dock recoloca el contenido por su cuenta cuando estas variables cambian.
+Si hace falta relleno alrededor del dock, va en su contenedor, no en
+`.dock-root`.
+
+Clases CSS, por si las variables no bastan:
+
+| Clase | Dónde |
+| --- | --- |
+| `dock-root` | Elemento raíz del dock. |
+| `dock-grid` | Reparto de los grupos. Con `dock-grid-locked` si está bloqueado. |
+| `dock-grid-cell` | Hueco de un grupo. Lleva el id en `data-group-id`. |
+| `dock-grid-cell-active` | Hueco del grupo que tiene el foco. |
+| `dock-sash` | Zona de agarre. Con `dock-sash-horizontal` o `dock-sash-vertical`, `dock-sash-active` mientras se arrastra y `dock-sash-disabled` si no se puede mover. |
+| `dock-group` | Vista de un grupo, dentro de su hueco. Lleva su cabecera en `data-header`. |
+| `dock-group-header` | Hueco de la cabecera. No existe si el grupo no tiene. |
+| `dock-group-body` | Zona sobre la que se coloca el contenido. Está vacía. |
+| `dock-tabs` | Tira de pestañas. |
+| `dock-tab` | Pestaña. Lleva el id del panel en `data-panel-id`. Con `dock-tab-active` si su panel está a la vista. Dentro, `dock-tab-title` y `dock-tab-close`. |
+| `dock-panels` | Capa con el contenido de todos los paneles. |
+| `dock-panel` | Envoltorio del contenido de un panel. Lleva el id en `data-panel-id`. Con `dock-panel-hidden` mientras no se ve. |
+| `dock-panel-missing` | Contenido de un panel cuyo componente no está registrado. |

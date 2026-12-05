@@ -40,7 +40,7 @@ Cada capa solo usa las que tiene debajo.
 2. **Todos los cambios pasan por comandos** (`split`, `move`, `close`,
    `resize`). Deshacer y rehacer se apoyan en esto.
 3. **El core es agnóstico al framework.** El contenido entra por el contrato
-   `PanelRenderer` (`element`, `init`, `update`, `dispose`).
+   `PanelRenderer` (`element`, `update`, `layout`, `setVisible`, `dispose`).
 4. **Cero dependencias en el core.** Solo ESM y CSS en un archivo aparte.
 5. **Lo avanzado es un plugin**, para que quien no lo use no cargue esos bytes.
 6. **Temas con variables CSS** `--dock-*`, sin estilos inline. El prefijo
@@ -85,24 +85,27 @@ revisar hasta el paso 8, cuando se congela la API pública.
 ## Decisiones derivadas de R3: personalización
 
 1. **La cabecera de un grupo es opcional y reemplazable.** Se configura de
-   forma global y por grupo: pestañas, oculta o un componente propio.
+   forma global (opción `header` del dock) y por grupo (opción `header` del
+   grupo, en el modelo): `tabs`, `none` o el nombre de una cabecera propia.
 2. **Un grupo sin cabecera es una tesela.** El grid tiene que funcionar sin
    pestañas: un mosaico de cámaras es un grid de grupos de un solo panel.
-3. **Los tamaños son variables CSS**: alto de cabecera, alto de pestaña,
-   grosor del sash y separación entre paneles. Se pueden cambiar en todo el
-   dock o en un grupo concreto. El cálculo del layout lee el alto real de la
-   cabecera (0 si está oculta), nunca una constante.
+3. **Los tamaños son variables CSS**: alto de cabecera, grosor del sash y
+   separación entre grupos. Se pueden cambiar en todo el dock o en un grupo
+   concreto. El dock mide en el DOM dónde queda el contenido (ver
+   [Decisiones del dock](#decisiones-del-dock)): nunca usa una constante.
 4. **El drag & drop no depende de las pestañas.** Cualquier elemento del
    contenido puede ser asa de arrastre, y la API permite iniciar un arrastre
    desde un evento de puntero.
-5. **Los sashes se pueden bloquear u ocultar** por grupo, para mosaicos fijos.
-6. **El contenido que no tolera moverse en el DOM no se mueve.** Un `<iframe>`
-   se recarga al cambiar de padre. Para esos paneles el modo de render
-   `always` deja el contenido en un contenedor estable y lo posiciona encima
-   de su hueco. Cada reproductor de cámara se prueba en el paso 6 para decidir
-   qué modo necesita. El grid ya lo cumple para los grupos enteros (ver
-   [Decisiones del grid](#decisiones-del-grid)); el modo `always` hace falta
-   para el panel que pasa de un grupo a otro.
+5. **Los sashes se pueden bloquear u ocultar**, para mosaicos fijos. Hoy se
+   bloquean en todo el dock (`locked`) y se ocultan con CSS; bloquearlos por
+   grupo está pendiente.
+6. **El contenido no se mueve en el DOM.** Un `<iframe>` se recarga al cambiar
+   de padre. Por eso ni los grupos ni el contenido de los paneles cambian de
+   padre: todo se coloca con coordenadas (ver
+   [Decisiones del grid](#decisiones-del-grid) y
+   [Decisiones del dock](#decisiones-del-dock)). No hay modos de render que
+   elegir por panel: el plan inicial preveía un modo `always` solo para el
+   contenido delicado, y se descartó a favor de un único mecanismo.
 
 ## Decisiones del splitview
 
@@ -185,6 +188,49 @@ El grid está en `packages/core/src/grid/`.
    los movería en el DOM. El coste es el mismo que en el splitview: el orden
    de tabulación no sigue al visual.
 
+## Decisiones del dock
+
+El dock está en `packages/core/src/dock/`.
+
+1. **El contenido de los paneles vive en una capa plana, fuera de los
+   grupos.** Cada panel tiene un envoltorio que es hijo directo de
+   `.dock-panels` y se coloca con coordenadas encima de la zona de contenido
+   de su grupo. Pasar un panel a otro grupo, mover su grupo o cambiarle la
+   cabecera solo cambia esas coordenadas. Es el mismo principio que el grid
+   plano, un nivel más abajo, y vale para todos los paneles.
+2. **La vista de un grupo no contiene contenido.** Es la cabecera, si la
+   tiene, y una zona vacía (`.dock-group-body`) que marca dónde va el panel.
+3. **Los márgenes se miden, no se configuran.** El dock mide en el DOM cuánto
+   le quitan al hueco de un grupo la cabecera, la separación y los bordes.
+   Guarda la medida y la repite cuando el grupo cambia o cuando el navegador
+   avisa de que su zona de contenido ha cambiado de tamaño. Así el alto de la
+   cabecera y la separación son solo CSS, y una cabecera propia puede medir lo
+   que quiera.
+4. **La separación entre grupos es relleno del hueco** (`--dock-gap`), no
+   parte de la geometría. El reparto no cambia y los sashes siguen centrados
+   en la frontera.
+5. **El contenido se crea la primera vez que se ve y se conserva oculto.** Al
+   cambiar de pestaña se oculta con `display: none` y el renderer recibe
+   `setVisible`. `layout` solo se llama mientras el panel se ve.
+6. **La cabecera es una pieza con nombre.** `tabs` y `none` son del core; las
+   demás se registran en `headers`. Un nombre desconocido se queda con las
+   pestañas, para no dejar un grupo del que no se puede elegir ni cerrar
+   nada.
+7. **Un solo `ResizeObserver` por dock.** Observa el elemento raíz y la zona
+   de contenido de cada grupo. Los tamaños se redondean hacia abajo, para que
+   el layout no sobresalga medio píxel. Donde no hay `ResizeObserver`, el
+   tamaño se da con `dock.layout`.
+8. **El código ajeno no rompe el pintado.** Los renderers y las cabeceras
+   propias se llaman a través de `safely`: si lanzan, el error va a `onError`
+   y el resto se pinta. Un componente que no existe o que falla al crearse
+   deja en su hueco el nombre que no se pudo pintar.
+9. **El foco sigue a la interacción.** Pulsar o enfocar dentro de un grupo o
+   de un panel despacha `setActiveGroup`. Un iframe no deja pasar esos
+   eventos: el dock se entera porque la ventana pierde el foco y el elemento
+   activo pasa a ser el iframe. De un iframe a otro no hay ningún evento, así
+   que mientras la ventana no recupera el foco se mira el elemento activo
+   cada 150 ms.
+
 ## Orden de construcción
 
 - [x] 1. Herramientas: monorepo, build, tipos, tests unitarios y e2e
@@ -192,7 +238,7 @@ El grid está en `packages/core/src/grid/`.
 - [x] 3. Splitview en una dimensión
 - [x] 4. Modelo del árbol
 - [x] 5. Grid
-- [ ] 6. Dock: grupos, cabeceras opcionales y paneles
+- [x] 6. Dock: grupos, cabeceras opcionales y paneles
 - [ ] 7. Drag & drop
 - [ ] 8. API pública, serialización y eventos
 - [ ] 9. Adaptador de React
