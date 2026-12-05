@@ -1,4 +1,5 @@
 import { MessageBus } from '../bus/message-bus.js';
+import { DragController } from '../dnd/drag-controller.js';
 import { Grid } from '../grid/grid.js';
 import { DisposableStore, toDisposable } from '../lifecycle/disposable.js';
 import { rethrowLater, safely } from '../lifecycle/safely.js';
@@ -6,6 +7,7 @@ import { LayoutModel } from '../model/layout-model.js';
 import { GroupView } from './group-view.js';
 import { PanelLayer } from './panel-layer.js';
 
+/** @typedef {import('../dnd/drag-controller.js').DragSource} DragSource */
 /** @typedef {import('../grid/grid.js').GridGroupView} GridGroupView */
 /** @typedef {import('../grid/grid.js').GridRender} GridRender */
 /** @typedef {import('../model/layout.js').GroupNode} GroupNode */
@@ -36,6 +38,8 @@ import { PanelLayer } from './panel-layer.js';
  *   propias, por nombre. Un grupo la elige con su opción `header`.
  * @property {boolean} [locked] Si es `true`, los sashes no se pueden
  *   arrastrar.
+ * @property {boolean} [dragAndDrop] Con `false`, los paneles y los grupos no
+ *   se pueden arrastrar. Por defecto, `true`.
  * @property {number} [minimumGroupWidth] Ancho mínimo de un grupo, en
  *   píxeles. Por defecto, 100.
  * @property {number} [minimumGroupHeight] Alto mínimo de un grupo. Por
@@ -55,6 +59,15 @@ import { PanelLayer } from './panel-layer.js';
  *   `model.dispatch` y se guarda con `model.toJSON`.
  * @property {Readonly<DockLabels>} labels
  * @property {boolean} locked Si es `true`, los sashes no se pueden arrastrar.
+ * @property {boolean} dragAndDrop Con `false`, los paneles y los grupos no
+ *   se pueden arrastrar, y el arrastre que haya en curso se cancela.
+ * @property {(event: PointerEvent, source: DragSource) => boolean} startDrag
+ *   Empieza a arrastrar un panel, un grupo o un panel nuevo desde el
+ *   `pointerdown` de cualquier elemento, esté o no dentro del dock. Las
+ *   cabeceras ya lo hacen solas; sirve para que el contenido de un panel, o
+ *   una lista de fuera, tenga su propia asa. El arrastre empieza cuando el
+ *   puntero se aleja unos píxeles: hasta entonces sigue siendo una pulsación.
+ *   Devuelve `false` si no hay nada que arrastrar.
  * @property {(width: number, height: number) => void} layout Ajusta el dock a
  *   ese tamaño. Solo hace falta donde no hay `ResizeObserver`: donde lo hay,
  *   el dock sigue por su cuenta el tamaño de su elemento raíz.
@@ -98,11 +111,31 @@ export function createDock(container, options = {}) {
 
   const bus = disposables.add(new MessageBus());
 
+  /** Id de grupo → su vista. @type {Map<string, GroupView>} */
+  const views = new Map();
+  /** Zona de contenido de un grupo → su vista. @type {Map<Element, GroupView>} */
+  const bodies = new Map();
+  /** @type {GridRender | null} */
+  let lastRender = null;
+  /** @type {PanelLayer | null} */
+  let layer = null;
+
   // El grid crea las vistas de los grupos al construirse, y una cabecera
   // propia puede consultar el dock en ese momento, antes de que el grid exista.
   /** @type {Grid | undefined} */
   let grid;
   let locked = Boolean(options.locked);
+
+  const drag = disposables.add(
+    new DragController({
+      element,
+      model,
+      getRender: () => lastRender,
+      layoutOf: (state) => grid?.layoutOf(state) ?? null,
+      getGroupView: (groupId) => views.get(groupId),
+    }),
+  );
+  drag.enabled = options.dragAndDrop ?? true;
   /** @type {Dock} */
   const dock = {
     element,
@@ -116,19 +149,17 @@ export function createDock(container, options = {}) {
       locked = Boolean(value);
       if (grid) grid.locked = locked;
     },
+    get dragAndDrop() {
+      return drag.enabled;
+    },
+    set dragAndDrop(value) {
+      drag.enabled = Boolean(value);
+    },
+    startDrag: (event, source) => drag.start(event, source),
     // Hacia abajo: con medio píxel de más, el layout se saldría del contenedor.
     layout: (width, height) => grid?.layout(Math.floor(width), Math.floor(height)),
     dispose: () => disposables.dispose(),
   };
-
-  /** Id de grupo → su vista. @type {Map<string, GroupView>} */
-  const views = new Map();
-  /** Zona de contenido de un grupo → su vista. @type {Map<Element, GroupView>} */
-  const bodies = new Map();
-  /** @type {GridRender | null} */
-  let lastRender = null;
-  /** @type {PanelLayer | null} */
-  let layer = null;
 
   // Un solo observador para todo el dock: sigue el tamaño del elemento raíz y
   // el de la zona de contenido de cada grupo, que cambia si lo hace el alto
@@ -228,6 +259,8 @@ export function createDock(container, options = {}) {
   grid.onDidRender((render) => {
     lastRender = render;
     layer?.render(render);
+    // Si el layout cambia a mitad de un arrastre, su destino también.
+    drag.refresh();
   });
 
   observer?.observe(element);
