@@ -11,14 +11,29 @@
  *   --dock-separator-color    Color de esa línea.
  *   --dock-sash-active-size   Grosor de la línea al pasar el ratón o arrastrar.
  *   --dock-sash-active-color  Color de la línea al pasar el ratón o arrastrar.
+ *   --dock-gap                Separación entre grupos. Por defecto, ninguna.
+ *   --dock-header-height      Alto de la cabecera de un grupo.
+ *   --dock-header-bg          Fondo de la cabecera.
+ *   --dock-tab-font-size      Tamaño del texto de las pestañas.
+ *   --dock-tab-fg             Texto de las pestañas que no están a la vista.
+ *   --dock-tab-hover-bg       Fondo de una pestaña al pasar el ratón.
+ *   --dock-tab-active-bg      Fondo de la pestaña del panel a la vista.
+ *   --dock-accent             Marca de la pestaña a la vista en el grupo que
+ *                             tiene el foco, y contorno del foco de teclado.
  */
 
+/*
+ * El dock ocupa todo su contenedor. Si hace falta relleno alrededor, va en el
+ * contenedor: la capa de paneles se coloca desde el borde de `.dock-root`.
+ */
 .dock-root {
   position: relative;
   box-sizing: border-box;
   width: 100%;
   height: 100%;
   overflow: hidden;
+  /* Los z-index de dentro no compiten con los de la página. */
+  isolation: isolate;
   color: var(--dock-fg, #1f2328);
   background: var(--dock-bg, #ffffff);
 }
@@ -63,9 +78,14 @@
   overflow: hidden;
 }
 
-/* Hueco de un grupo. El grid le da posición y tamaño. */
+/*
+ * Hueco de un grupo. El grid le da posición y tamaño. La separación entre
+ * grupos es relleno del hueco: media a cada lado de la frontera.
+ */
 .dock-grid-cell {
   position: absolute;
+  box-sizing: border-box;
+  padding: calc(var(--dock-gap, 0px) / 2);
   overflow: hidden;
 }
 
@@ -148,4 +168,171 @@
 .dock-sash-disabled {
   pointer-events: none;
   cursor: default;
+}
+
+/* Grupo: la cabecera, si la tiene, y debajo la zona del contenido. */
+
+.dock-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.dock-group-header {
+  flex: none;
+  height: var(--dock-header-height, 32px);
+  overflow: hidden;
+  background: var(--dock-header-bg, #f6f8fa);
+  /* Línea que separa la cabecera del contenido. La pestaña a la vista la tapa. */
+  box-shadow: inset 0 -1px 0 var(--dock-separator-color, #d0d7de);
+}
+
+/* La cabecera, sea la del core o una propia, ocupa todo su hueco. */
+.dock-group-header > * {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+}
+
+/*
+ * Zona del contenido. Está vacía: el contenido de los paneles vive en
+ * `.dock-panels` y se coloca justo encima de ella.
+ */
+.dock-group-body {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+/* Pestañas */
+
+.dock-tabs {
+  display: flex;
+  overflow: hidden;
+  font-size: var(--dock-tab-font-size, 13px);
+  user-select: none;
+}
+
+.dock-tab {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  gap: 4px;
+  align-items: center;
+  min-width: 48px;
+  max-width: 240px;
+  padding: 0 6px 0 12px;
+  color: var(--dock-tab-fg, #59636e);
+  cursor: pointer;
+}
+
+.dock-tab:hover {
+  background: var(--dock-tab-hover-bg, rgb(31 35 40 / 6%));
+}
+
+.dock-tab-active,
+.dock-tab-active:hover {
+  color: inherit;
+  background: var(--dock-tab-active-bg, var(--dock-bg, #ffffff));
+}
+
+/* Marca de la pestaña a la vista en el grupo que tiene el foco. */
+.dock-grid-cell-active .dock-tab-active::before {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  content: '';
+  background: var(--dock-accent, #0969da);
+}
+
+.dock-tab:focus-visible,
+.dock-tab-close:focus-visible {
+  outline: 2px solid var(--dock-accent, #0969da);
+  outline-offset: -2px;
+}
+
+.dock-tab-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dock-tab-close {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  color: inherit;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  opacity: 0;
+}
+
+.dock-tab:hover > .dock-tab-close,
+.dock-tab-active > .dock-tab-close,
+.dock-tab-close:focus-visible {
+  opacity: 0.7;
+}
+
+.dock-tab-close:hover {
+  background: var(--dock-tab-hover-bg, rgb(31 35 40 / 10%));
+  opacity: 1;
+}
+
+/* Sin ratón no hay `:hover` que enseñe el botón. */
+@media (hover: none) {
+  .dock-tab-close {
+    opacity: 0.7;
+  }
+}
+
+/*
+ * Capa con el contenido de todos los paneles. No tiene tamaño, para no tapar
+ * al grid: cada panel se coloca con coordenadas sobre la zona de contenido de
+ * su grupo. Va después del grid y por debajo de los sashes.
+ */
+.dock-panels {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+}
+
+.dock-panel {
+  position: absolute;
+  /* Los z-index del contenido no se salen de su panel. */
+  z-index: 0;
+  overflow: hidden;
+}
+
+/* El panel sigue en el DOM mientras no se ve: su contenido no se recarga. */
+.dock-panel-hidden {
+  display: none;
+}
+
+/* El contenido de cada panel ocupa todo su hueco. */
+.dock-panel > * {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+}
+
+.dock-panel > iframe {
+  display: block;
+  border: 0;
+}
+
+/* Panel cuyo componente no está registrado: enseña el nombre que falta. */
+.dock-panel-missing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--dock-tab-fg, #59636e);
 }
