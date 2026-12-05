@@ -568,6 +568,24 @@ describe('createDock', () => {
       expect(sketch(dock.model.state)).toBe('H[(mapa*) (camara*) >(lista*)]');
     });
 
+    it('sobre una cabecera propia con `swap`, el panel se intercambia con el del grupo', () => {
+      fakeHeaderHeight(() => 32);
+      const { dock, content } = setup({
+        headers: { camara: () => ({ element: document.createElement('div'), swap: true }) },
+      });
+      dock.updateGroup('der', { header: 'camara' });
+      const element = panel(dock, 'camara');
+
+      dragTo(tab(dock, 'lista'), [560, 16], { drop: false });
+      expect(box(find(dock, '.dock-drop-overlay'))).toEqual([300, 0, 500, 600]);
+
+      pointer(document.body, 'pointerup', { clientX: 560, clientY: 16 });
+      expect(sketch(dock.model.state)).toBe('H[(mapa camara*) >(lista*)]');
+      // Ninguno de los dos se ha recargado.
+      expect(panel(dock, 'camara')).toBe(element);
+      expect(content('camara').dispose).not.toHaveBeenCalled();
+    });
+
     it('`canDrop` decide dónde se puede soltar', () => {
       const canDrop = vi.fn(({ command }) => command.target?.position !== 'center');
       const { dock } = setup({ canDrop });
