@@ -18,7 +18,11 @@ import { createTabsHeader } from './tabs-header.js';
  *
  * @typedef {Object} HeaderRenderer
  * @property {HTMLElement} element Ocupa todo el ancho del grupo. Su alto lo
- *   fija el CSS (`--dock-header-height`).
+ *   fija el CSS (`--dock-header-height`). Arrastrarlo mueve el grupo, salvo
+ *   que se pulse en un botón, un enlace o un campo. Sus elementos con
+ *   `data-panel-id` son las pestañas: arrastrar uno mueve ese panel, y lo que
+ *   se suelta sobre la cabecera cae entre ellos. Para que la cabecera no
+ *   arrastre, basta con `preventDefault()` en su `pointerdown`.
  * @property {(group: GroupNode) => void} [update] Se llama cuando cambian los
  *   paneles del grupo o el que está a la vista.
  * @property {() => void} [dispose] Se llama cuando la cabecera se retira.
@@ -50,6 +54,12 @@ import { createTabsHeader } from './tabs-header.js';
 /** @type {Insets} */
 const NO_INSETS = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
 
+/** Controles de una cabecera que se pulsan: desde ellos no empieza un arrastre. */
+const INTERACTIVE = 'button, a, input, select, textarea';
+
+/** @param {Element} element */
+const asHTMLElement = (element) => /** @type {HTMLElement} */ (element);
+
 /**
  * Vista de un grupo dentro de su hueco del grid: la cabecera, si la tiene, y
  * debajo la zona del contenido.
@@ -75,6 +85,8 @@ export class GroupView {
 
   /** @type {GroupViewOptions} */
   #options;
+  /** @type {string} */
+  #groupId;
   /** Nombre de la cabecera en uso; `none` si no hay. @type {string | null} */
   #kind = null;
   /** @type {HeaderRenderer | null} */
@@ -90,6 +102,7 @@ export class GroupView {
    */
   constructor(group, options) {
     this.#options = options;
+    this.#groupId = group.id;
     const { ownerDocument } = options.dock.element;
 
     this.element = ownerDocument.createElement('div');
@@ -110,6 +123,21 @@ export class GroupView {
   get insets() {
     this.#insets ??= this.#measure();
     return this.#insets;
+  }
+
+  /** `true` si el grupo tiene cabecera, sea la de pestañas o una propia. */
+  get hasHeader() {
+    return this.#header !== null;
+  }
+
+  /**
+   * Pestañas de la cabecera: sus elementos con `data-panel-id`, en el orden
+   * en que están en el DOM. Vale igual para una cabecera propia.
+   *
+   * @returns {HTMLElement[]}
+   */
+  get tabs() {
+    return this.#headerSlot ? [...this.#headerSlot.querySelectorAll('[data-panel-id]')].map(asHTMLElement) : [];
   }
 
   /** Hace que los márgenes se vuelvan a medir la próxima vez que se pidan. */
@@ -163,6 +191,7 @@ export class GroupView {
     const slot = this.element.ownerDocument.createElement('div');
     slot.className = 'dock-group-header';
     slot.appendChild(header.element);
+    slot.addEventListener('pointerdown', this.#onHeaderPointerDown);
     this.element.insertBefore(slot, this.body);
 
     this.#header = header;
@@ -176,6 +205,25 @@ export class GroupView {
     this.#headerSlot = null;
     if (header) safely(() => header.dispose?.(), this.#options.onError);
   }
+
+  /**
+   * Arrastrar la cabecera mueve el grupo; arrastrar una de sus pestañas, ese
+   * panel. La cabecera lo evita con `preventDefault()`: su listener va antes
+   * que este.
+   *
+   * @param {PointerEvent} event
+   */
+  #onHeaderPointerDown = (event) => {
+    // No usa `instanceof`: el evento puede venir de otra ventana.
+    const origin = /** @type {Partial<Element> | null} */ (event.target);
+    if (event.defaultPrevented || origin?.closest?.(INTERACTIVE)) return;
+
+    const tab = origin?.closest?.('[data-panel-id]');
+    // Solo cuenta una pestaña de esta cabecera: si el dock está dentro de un
+    // panel de otro dock, ese panel también lleva `data-panel-id`.
+    const panelId = tab && this.#headerSlot?.contains(tab) ? asHTMLElement(tab).dataset.panelId : undefined;
+    this.#options.dock.startDrag(event, panelId === undefined ? { groupId: this.#groupId } : { panelId });
+  };
 
   /** @returns {Insets} */
   #measure() {

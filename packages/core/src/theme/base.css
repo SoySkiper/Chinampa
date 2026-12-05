@@ -19,7 +19,9 @@
  *   --dock-tab-hover-bg       Fondo de una pestaña al pasar el ratón.
  *   --dock-tab-active-bg      Fondo de la pestaña del panel a la vista.
  *   --dock-accent             Marca de la pestaña a la vista en el grupo que
- *                             tiene el foco, y contorno del foco de teclado.
+ *                             tiene el foco, contorno del foco de teclado y
+ *                             borde del sitio donde caería lo que se arrastra.
+ *   --dock-drop-bg            Fondo del sitio donde caería lo que se arrastra.
  */
 
 /*
@@ -184,6 +186,8 @@
   background: var(--dock-header-bg, #f6f8fa);
   /* Línea que separa la cabecera del contenido. La pestaña a la vista la tapa. */
   box-shadow: inset 0 -1px 0 var(--dock-separator-color, #d0d7de);
+  /* La cabecera se arrastra: sin esto, con el dedo el navegador se queda el gesto. */
+  touch-action: none;
 }
 
 /* La cabecera, sea la del core o una propia, ocupa todo su hueco. */
@@ -335,4 +339,77 @@
   justify-content: center;
   font-size: 13px;
   color: var(--dock-tab-fg, #59636e);
+}
+
+/* Arrastrar y soltar */
+
+/* Mientras se arrastra, el puntero lo tiene el dock entero. */
+.dock-dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+
+/*
+ * Sitio donde caería lo que se arrastra. Va por encima de los paneles y de los
+ * sashes. El dock le da la posición y el tamaño del hueco; el relleno deja la
+ * misma separación que tienen los grupos.
+ */
+.dock-drop-overlay {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  padding: calc(var(--dock-gap, 0px) / 2);
+  pointer-events: none;
+  transition:
+    left 0.1s,
+    top 0.1s,
+    width 0.1s,
+    height 0.1s;
+}
+
+.dock-drop-overlay::before {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  content: '';
+  background: var(--dock-drop-bg, rgb(9 105 218 / 16%));
+  border: 1px solid var(--dock-accent, #0969da);
+}
+
+/* Entre dos pestañas no es un hueco, sino una marca en el punto de inserción. */
+.dock-drop-overlay-insert {
+  padding: 0;
+  transition: none;
+}
+
+.dock-drop-overlay-insert::before {
+  background: var(--dock-accent, #0969da);
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-drop-overlay {
+    transition: none;
+  }
+}
+
+/* Etiqueta que acompaña al puntero. El dock la mueve con `transform`. */
+.dock-drag-ghost {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  max-width: 200px;
+  padding: 4px 10px;
+  margin: 14px 0 0 14px;
+  overflow: hidden;
+  font-size: var(--dock-tab-font-size, 13px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  background: var(--dock-tab-active-bg, var(--dock-bg, #ffffff));
+  border: 1px solid var(--dock-separator-color, #d0d7de);
+  border-radius: 4px;
+  box-shadow: 0 2px 8px rgb(31 35 40 / 20%);
 }

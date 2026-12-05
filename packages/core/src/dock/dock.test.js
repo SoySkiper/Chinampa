@@ -168,6 +168,22 @@ function fakeHeaderHeight(height) {
   );
 }
 
+/**
+ * Arrastra con el puntero desde `handle` hasta un punto del dock.
+ *
+ * jsdom no calcula posiciones: el dock queda en la esquina de la ventana, así
+ * que las coordenadas de la ventana son las del dock.
+ *
+ * @param {HTMLElement} handle Elemento sobre el que se pulsa.
+ * @param {[number, number]} to
+ * @param {{ drop?: boolean }} [options] Con `drop: false` no suelta.
+ */
+function dragTo(handle, [clientX, clientY], { drop = true } = {}) {
+  pointer(handle, 'pointerdown', { clientX: 0, clientY: 0 });
+  pointer(document.body, 'pointermove', { clientX, clientY, buttons: 1 });
+  if (drop) pointer(document.body, 'pointerup', { clientX, clientY });
+}
+
 /** `ResizeObserver` de mentira: las notificaciones se lanzan a mano. */
 class FakeResizeObserver {
   /** @type {FakeResizeObserver[]} */
@@ -431,6 +447,186 @@ describe('createDock', () => {
     });
   });
 
+  describe('arrastrar y soltar', () => {
+    it('arrastrar una pestaña al centro de otro grupo le pasa el panel', () => {
+      const { dock, content } = setup();
+      const element = panel(dock, 'mapa');
+
+      dragTo(tab(dock, 'mapa'), [550, 300]);
+
+      expect(sketch(dock.model.state)).toBe('H[(lista*) >(camara mapa*)]');
+      expect(cell(dock, 'der').contains(tab(dock, 'mapa'))).toBe(true);
+      // El contenido es el mismo nodo: solo ha cambiado de sitio.
+      expect(panel(dock, 'mapa')).toBe(element);
+      expect(box(element)).toEqual([300, 0, 500, 600]);
+      expect(content('mapa').dispose).not.toHaveBeenCalled();
+    });
+
+    it('arrastrarla a un lado de un grupo abre un hueco nuevo', () => {
+      const { dock } = setup();
+
+      dragTo(tab(dock, 'lista'), [550, 560]);
+
+      expect(sketch(dock.model.state)).toBe('H[(mapa*) V[(camara*) >(lista*)]]');
+      expect(box(panel(dock, 'lista'))).toEqual([300, 300, 500, 300]);
+    });
+
+    it('pulsar una pestaña sin moverla solo enseña su panel', () => {
+      const { dock } = setup();
+
+      pointer(tab(dock, 'lista'), 'pointerdown', { clientX: 150, clientY: 10 });
+      pointer(document.body, 'pointerup', { clientX: 150, clientY: 10 });
+
+      expect(sketch(dock.model.state)).toBe('H[>(mapa lista*) (camara*)]');
+      expect(dock.element.querySelector('.dock-drop-overlay')).toBeNull();
+    });
+
+    it('mientras se arrastra enseña dónde caería, por encima de los paneles', () => {
+      const { dock } = setup();
+
+      dragTo(tab(dock, 'lista'), [320, 300], { drop: false });
+
+      expect(dock.element.classList.contains('dock-dragging')).toBe(true);
+      expect(box(find(dock, '.dock-drop-overlay'))).toEqual([300, 0, 250, 600]);
+      expect(find(dock, '.dock-drag-ghost').textContent).toBe('Lista');
+      expect([...dock.element.children].map((child) => child.className)).toEqual([
+        'dock-grid',
+        'dock-panels',
+        'dock-drop-overlay',
+        'dock-drag-ghost',
+      ]);
+      // El layout no cambia hasta soltar.
+      expect(dock.element.querySelectorAll('.dock-grid-cell')).toHaveLength(2);
+
+      pointer(document.body, 'pointerup', { clientX: 320, clientY: 300 });
+
+      expect(dock.element.querySelector('.dock-drop-overlay, .dock-drag-ghost')).toBeNull();
+      expect(dock.element.classList.contains('dock-dragging')).toBe(false);
+      expect(dock.element.querySelectorAll('.dock-grid-cell')).toHaveLength(3);
+    });
+
+    it('arrastrar la cabecera, fuera de las pestañas, mueve el grupo entero', () => {
+      const { dock } = setup();
+
+      dragTo(find(dock, '.dock-grid-cell[data-group-id="izq"] .dock-tabs'), [780, 300]);
+
+      expect(sketch(dock.model.state)).toBe('H[(camara*) >(mapa* lista)]');
+      // Al salir `izq`, `der` se queda solo; al volver, se reparten el hueco a medias.
+      expect(box(cell(dock, 'izq'))).toEqual([400, 0, 400, 600]);
+    });
+
+    it('una cabecera propia también arrastra su grupo', () => {
+      const { dock } = setup({
+        header: 'propia',
+        headers: {
+          propia: ({ group }) => {
+            const element = document.createElement('div');
+            element.className = `cabecera-${group.id}`;
+            return { element };
+          },
+        },
+      });
+
+      dragTo(find(dock, '.cabecera-der'), [60, 300]);
+
+      expect(sketch(dock.model.state)).toBe('H[>(camara*) (mapa* lista)]');
+    });
+
+    it('soltar entre dos pestañas deja el panel en ese sitio', () => {
+      fakeHeaderHeight(() => 32);
+      const { dock } = setup();
+      vi.spyOn(tab(dock, 'camara'), 'getBoundingClientRect').mockReturnValue(
+        /** @type {DOMRect} */ ({ left: 300, right: 400, top: 0, bottom: 32, width: 100, height: 32 }),
+      );
+
+      dragTo(tab(dock, 'lista'), [320, 16], { drop: false });
+      const overlay = find(dock, '.dock-drop-overlay');
+      expect(overlay.classList.contains('dock-drop-overlay-insert')).toBe(true);
+      expect(box(overlay)).toEqual([299, 0, 2, 32]);
+
+      pointer(document.body, 'pointerup', { clientX: 320, clientY: 16 });
+      expect(sketch(dock.model.state)).toBe('H[(mapa*) >(lista* camara)]');
+    });
+
+    it('un grupo sin cabecera solo admite soltar a sus lados', () => {
+      const { dock } = setup();
+      dock.model.dispatch({ type: 'updateGroup', groupId: 'der', changes: { header: 'none' } });
+
+      // En el centro de `der`, un poco a la derecha.
+      dragTo(tab(dock, 'lista'), [560, 300]);
+
+      expect(sketch(dock.model.state)).toBe('H[(mapa*) (camara*) >(lista*)]');
+    });
+
+    it('`startDrag` arrastra un panel desde cualquier elemento de su contenido', () => {
+      const { dock, content } = setup();
+      const handle = content('camara').element;
+      handle.addEventListener('pointerdown', (event) => dock.startDrag(event, { panelId: 'camara' }));
+
+      dragTo(handle, [60, 300]);
+
+      expect(sketch(dock.model.state)).toBe('H[>(camara*) (mapa* lista)]');
+    });
+
+    it('`startDrag` con un panel nuevo lo añade al soltarlo, aunque se arrastre desde fuera del dock', () => {
+      const { dock, content } = setup();
+      const chip = document.body.appendChild(document.createElement('button'));
+      chip.addEventListener('pointerdown', (event) => {
+        dock.startDrag(event, { panel: { id: 'nuevo', component: 'texto', title: 'Nuevo' } });
+      });
+
+      dragTo(chip, [550, 560]);
+
+      expect(sketch(dock.model.state)).toBe('H[(mapa* lista) V[(camara*) >(nuevo*)]]');
+      expect(content('nuevo').element.isConnected).toBe(true);
+    });
+
+    it('`startDrag` devuelve `false` si no hay nada que arrastrar', () => {
+      const { dock } = setup();
+      const event = new PointerEvent('pointerdown', { pointerId: 1, button: 0 });
+
+      expect(dock.startDrag(event, { panelId: 'no-existe' })).toBe(false);
+      expect(dock.startDrag(event, { panelId: 'mapa' })).toBe(true);
+    });
+
+    it('si el layout cambia a mitad del arrastre, lo que se enseña se vuelve a calcular', () => {
+      const { dock } = setup();
+      dragTo(tab(dock, 'lista'), [550, 300], { drop: false });
+      expect(box(find(dock, '.dock-drop-overlay'))).toEqual([300, 0, 500, 600]);
+
+      dock.model.dispatch({ type: 'setSizes', branchId: 'root', sizes: [400, 400] });
+      expect(box(find(dock, '.dock-drop-overlay'))).toEqual([400, 0, 400, 600]);
+
+      // Con el dock más ancho, el puntero queda junto al borde izquierdo de `der`.
+      dock.layout(1000, 600);
+      expect(box(find(dock, '.dock-drop-overlay'))).toEqual([500, 0, 250, 600]);
+    });
+
+    it('si el panel que se arrastra se cierra, el arrastre se cancela', () => {
+      const { dock } = setup();
+      dragTo(tab(dock, 'lista'), [550, 300], { drop: false });
+
+      dock.model.dispatch({ type: 'removePanel', panelId: 'lista' });
+
+      expect(dock.element.querySelector('.dock-drop-overlay')).toBeNull();
+      expect(dock.element.classList.contains('dock-dragging')).toBe(false);
+    });
+
+    it('funciona en el documento del contenedor, no en el global', () => {
+      const other = document.implementation.createHTMLDocument('popout');
+      const dock = createDock(createContainer(other), { layout: twoGroups() });
+      docks.push(dock);
+      dock.layout(800, 600);
+
+      pointer(tab(dock, 'lista'), 'pointerdown', { clientX: 0, clientY: 0 });
+      pointer(other.body, 'pointermove', { clientX: 550, clientY: 300, buttons: 1 });
+      expect(find(dock, '.dock-drop-overlay').ownerDocument).toBe(other);
+
+      pointer(other.body, 'pointerup', { clientX: 550, clientY: 300 });
+      expect(sketch(dock.model.state)).toBe('H[(mapa*) >(camara lista*)]');
+    });
+  });
+
   describe('mover sin recargar', () => {
     it('al pasar un panel a otro grupo, su contenido sigue siendo el mismo nodo en el mismo sitio del DOM', () => {
       const { dock, content, texto } = setup();
@@ -565,6 +761,29 @@ describe('createDock', () => {
 
       expect(seen).toEqual([true, true]);
       expect(onError).not.toHaveBeenCalled();
+    });
+
+    it('por defecto se puede arrastrar; `dragAndDrop: false` lo impide', () => {
+      expect(setup().dock.dragAndDrop).toBe(true);
+
+      const { dock } = setup({ dragAndDrop: false });
+      expect(dock.dragAndDrop).toBe(false);
+
+      dragTo(tab(dock, 'lista'), [550, 300]);
+      expect(sketch(dock.model.state)).toBe('H[>(mapa lista*) (camara*)]');
+    });
+
+    it('`dragAndDrop` se puede cambiar después, y al quitarlo cancela el arrastre en curso', () => {
+      const { dock } = setup();
+      dragTo(tab(dock, 'lista'), [550, 300], { drop: false });
+      expect(dock.element.querySelector('.dock-drop-overlay')).not.toBeNull();
+
+      dock.dragAndDrop = false;
+      expect(dock.element.querySelector('.dock-drop-overlay')).toBeNull();
+
+      dock.dragAndDrop = true;
+      dragTo(tab(dock, 'lista'), [550, 300]);
+      expect(sketch(dock.model.state)).toBe('H[(mapa*) >(camara lista*)]');
     });
 
     it('por defecto no está bloqueado', () => {
@@ -703,6 +922,18 @@ describe('createDock', () => {
       dock.dispose();
 
       expect(observer().disconnected).toBe(true);
+    });
+
+    it('cancela el arrastre en curso', () => {
+      const { dock } = setup();
+      const before = dock.model.state;
+      dragTo(tab(dock, 'mapa'), [550, 300], { drop: false });
+
+      dock.dispose();
+      pointer(document.body, 'pointerup', { clientX: 550, clientY: 300 });
+
+      expect(dock.model.state).toBe(before);
+      expect(dock.startDrag(new PointerEvent('pointerdown', { pointerId: 1 }), { panelId: 'mapa' })).toBe(false);
     });
 
     it('después, los cambios del modelo ya no se pintan', () => {
