@@ -1,16 +1,119 @@
 /*
- * Tema base. Las variables `--dock-*` son la API de personalización visual:
- * se sobreescriben en `.dock-root` o en cualquier ancestro.
+ * Tema base. Las variables `--dock-*` son la API de personalización visual.
+ * Se definen en cualquier ancestro del dock, o en un elemento concreto (por
+ * ejemplo, un splitview) para cambiar solo esa parte. Ninguna se define aquí:
+ * cada uso lleva su valor por defecto.
+ *
+ *   --dock-bg                 Fondo del dock.
+ *   --dock-fg                 Color del texto.
+ *   --dock-sash-size          Grosor de la zona de agarre entre dos vistas.
+ *   --dock-separator-size     Grosor de la línea visible entre dos vistas.
+ *   --dock-separator-color    Color de esa línea.
+ *   --dock-sash-active-size   Grosor de la línea al pasar el ratón o arrastrar.
+ *   --dock-sash-active-color  Color de la línea al pasar el ratón o arrastrar.
  */
-.dock-root {
-  --dock-bg: #ffffff;
-  --dock-fg: #1f2328;
 
+.dock-root {
   position: relative;
   box-sizing: border-box;
   width: 100%;
   height: 100%;
   overflow: hidden;
-  color: var(--dock-fg);
-  background: var(--dock-bg);
+  color: var(--dock-fg, #1f2328);
+  background: var(--dock-bg, #ffffff);
+}
+
+/* Splitview */
+
+.dock-splitview {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.dock-pane {
+  position: absolute;
+  overflow: hidden;
+}
+
+.dock-splitview-horizontal > .dock-pane {
+  top: 0;
+  height: 100%;
+}
+
+.dock-splitview-vertical > .dock-pane {
+  left: 0;
+  width: 100%;
+}
+
+/* El elemento de cada vista ocupa todo su pane. */
+.dock-pane > * {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+}
+
+/*
+ * El sash es una zona de agarre centrada sobre la frontera entre dos vistas.
+ * Se superpone a ellas: no ocupa espacio en el reparto de tamaños.
+ */
+.dock-sash {
+  position: absolute;
+  z-index: 1;
+  touch-action: none;
+  user-select: none;
+}
+
+.dock-splitview-horizontal > .dock-sash {
+  top: 0;
+  width: var(--dock-sash-size, 8px);
+  height: 100%;
+  cursor: col-resize;
+  transform: translateX(-50%);
+}
+
+.dock-splitview-vertical > .dock-sash {
+  left: 0;
+  width: 100%;
+  height: var(--dock-sash-size, 8px);
+  cursor: row-resize;
+  transform: translateY(-50%);
+}
+
+/* Línea visible, centrada en la zona de agarre. */
+.dock-sash::after {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  content: '';
+  background: var(--dock-separator-color, #d0d7de);
+}
+
+.dock-splitview-horizontal > .dock-sash::after {
+  width: var(--dock-separator-size, 1px);
+}
+
+.dock-splitview-vertical > .dock-sash::after {
+  height: var(--dock-separator-size, 1px);
+}
+
+.dock-sash:hover::after,
+.dock-sash-active::after {
+  background: var(--dock-sash-active-color, #0969da);
+}
+
+.dock-splitview-horizontal > .dock-sash:hover::after,
+.dock-splitview-horizontal > .dock-sash-active::after {
+  width: var(--dock-sash-active-size, 3px);
+}
+
+.dock-splitview-vertical > .dock-sash:hover::after,
+.dock-splitview-vertical > .dock-sash-active::after {
+  height: var(--dock-sash-active-size, 3px);
+}
+
+.dock-sash-disabled {
+  pointer-events: none;
+  cursor: default;
 }
