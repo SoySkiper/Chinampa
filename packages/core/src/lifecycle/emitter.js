@@ -1,4 +1,5 @@
 import { NOOP_DISPOSABLE, toDisposable } from './disposable.js';
+import { rethrowLater } from './safely.js';
 
 /** @typedef {import('./disposable.js').Disposable} Disposable */
 
@@ -16,13 +17,6 @@ import { NOOP_DISPOSABLE, toDisposable } from './disposable.js';
  *   que lanzan los listeners. Por defecto se relanzan fuera de la emisión,
  *   como errores no capturados.
  */
-
-/** @param {unknown} error */
-function rethrowLater(error) {
-  queueMicrotask(() => {
-    throw error;
-  });
-}
 
 /**
  * Evento con un único tipo de valor.
