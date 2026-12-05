@@ -2,6 +2,7 @@ export { BusError, MessageBus } from './bus/message-bus.js';
 export { createDock } from './dock/dock.js';
 export { DisposableStore, toDisposable } from './lifecycle/disposable.js';
 export { Emitter } from './lifecycle/emitter.js';
+export { applyCommand } from './model/commands.js';
 export {
   EMPTY_LAYOUT,
   LayoutError,
@@ -27,6 +28,11 @@ export { Splitview } from './splitview/splitview.js';
  * @template T
  * @typedef {import('./lifecycle/emitter.js').Subscribe<T>} Subscribe
  */
+/** @typedef {import('./model/commands.js').LayoutCommand} LayoutCommand */
+/** @typedef {import('./model/commands.js').LayoutPosition} LayoutPosition */
+/** @typedef {import('./model/commands.js').LayoutTarget} LayoutTarget */
+/** @typedef {import('./model/commands.js').NewPanel} NewPanel */
+/** @typedef {import('./model/commands.js').PanelChanges} PanelChanges */
 /** @typedef {import('./model/layout.js').BranchNode} BranchNode */
 /** @typedef {import('./model/layout.js').GroupNode} GroupNode */
 /** @typedef {import('./model/layout.js').LayoutErrorCode} LayoutErrorCode */

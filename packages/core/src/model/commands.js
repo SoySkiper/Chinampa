@@ -1,0 +1,577 @@
+/**
+ * Comandos del layout. Un comando es un objeto de datos planos que describe
+ * un cambio, y `applyCommand` calcula el estado que resulta. Es la única
+ * forma de cambiar un layout.
+ */
+
+import {
+  LayoutError,
+  createBranch,
+  createGroup,
+  createIdSource,
+  createPanel,
+  createState,
+  findBranch,
+  findGroup,
+  findPanel,
+  getGroups,
+  indexLayout,
+  isRecord,
+  isSize,
+} from './layout.js';
+
+/** @typedef {import('./layout.js').GroupNode} GroupNode */
+/** @typedef {import('./layout.js').IdSource} IdSource */
+/** @typedef {import('./layout.js').LayoutNode} LayoutNode */
+/** @typedef {import('./layout.js').LayoutState} LayoutState */
+/** @typedef {import('./layout.js').Orientation} Orientation */
+/** @typedef {import('./layout.js').PanelLocation} PanelLocation */
+/** @typedef {import('./layout.js').PanelState} PanelState */
+
+/**
+ * Dónde queda un panel o un grupo respecto a su destino.
+ *
+ * - `center`: dentro del grupo de destino, con los demás paneles.
+ * - `left`, `right`, `top`, `bottom`: en un hueco nuevo a ese lado del destino.
+ *
+ * @typedef {'center' | 'left' | 'right' | 'top' | 'bottom'} LayoutPosition
+ */
+
+/**
+ * @typedef {Object} LayoutTarget
+ * @property {string} [groupId] Grupo de destino. Sin él, el destino es el
+ *   grupo activo si `position` es `center`, y el layout entero si es un borde.
+ * @property {LayoutPosition} [position] Por defecto, `center`.
+ * @property {number} [index] Solo con `center`: posición entre los paneles
+ *   del grupo de destino. Por defecto, al final.
+ */
+
+/**
+ * Datos de un panel nuevo. Si no trae `id`, se genera uno.
+ *
+ * @typedef {Omit<PanelState, 'id'> & { id?: string }} NewPanel
+ */
+
+/**
+ * Propiedades de un panel que se quieren cambiar. Una propiedad con valor
+ * `undefined` se quita.
+ *
+ * @typedef {Partial<Omit<PanelState, 'id'>>} PanelChanges
+ */
+
+/**
+ * Añade un panel. Sin `target`, va al grupo activo.
+ *
+ * @typedef {Object} AddPanelCommand
+ * @property {'addPanel'} type
+ * @property {NewPanel} panel
+ * @property {LayoutTarget} [target]
+ * @property {boolean} [activate] Con `false`, el panel no pasa a estar a la
+ *   vista ni su grupo recibe el foco. Por defecto, `true`.
+ */
+
+/**
+ * Quita un panel. Si era el único de su grupo, el grupo desaparece.
+ *
+ * @typedef {Object} RemovePanelCommand
+ * @property {'removePanel'} type
+ * @property {string} panelId
+ */
+
+/**
+ * Mueve un panel. Queda a la vista y su grupo recibe el foco.
+ *
+ * @typedef {Object} MovePanelCommand
+ * @property {'movePanel'} type
+ * @property {string} panelId
+ * @property {LayoutTarget} [target]
+ */
+
+/**
+ * Cambia propiedades de un panel, como el título o los parámetros.
+ *
+ * @typedef {Object} UpdatePanelCommand
+ * @property {'updatePanel'} type
+ * @property {string} panelId
+ * @property {PanelChanges} changes
+ */
+
+/**
+ * Mueve un grupo con todos sus paneles. Con `center`, sus paneles pasan al
+ * grupo de destino.
+ *
+ * @typedef {Object} MoveGroupCommand
+ * @property {'moveGroup'} type
+ * @property {string} groupId
+ * @property {LayoutTarget} [target]
+ */
+
+/**
+ * Quita un grupo con todos sus paneles.
+ *
+ * @typedef {Object} RemoveGroupCommand
+ * @property {'removeGroup'} type
+ * @property {string} groupId
+ */
+
+/**
+ * Pone un panel a la vista y da el foco a su grupo.
+ *
+ * @typedef {Object} SetActivePanelCommand
+ * @property {'setActivePanel'} type
+ * @property {string} panelId
+ */
+
+/**
+ * @typedef {Object} SetActiveGroupCommand
+ * @property {'setActiveGroup'} type
+ * @property {string} groupId
+ */
+
+/**
+ * Fija los pesos de los hijos de una rama. Es lo que usa la vista cuando el
+ * usuario arrastra un sash.
+ *
+ * @typedef {Object} SetSizesCommand
+ * @property {'setSizes'} type
+ * @property {string} branchId
+ * @property {readonly number[]} sizes Un peso por hijo.
+ */
+
+/**
+ * @typedef {AddPanelCommand | RemovePanelCommand | MovePanelCommand | UpdatePanelCommand
+ *   | MoveGroupCommand | RemoveGroupCommand | SetActivePanelCommand | SetActiveGroupCommand
+ *   | SetSizesCommand} LayoutCommand
+ */
+
+/**
+ * @typedef {Object} ResolvedTarget
+ * @property {GroupNode | undefined} group Solo falta si el destino es el
+ *   layout entero o si el layout está vacío.
+ * @property {LayoutPosition} position
+ * @property {number | undefined} index
+ */
+
+const POSITIONS = ['center', 'left', 'right', 'top', 'bottom'];
+const PANEL_FIELDS = /** @type {const} */ (['component', 'title', 'params']);
+
+/** @param {string} message */
+const invalid = (message) => new LayoutError('invalid-command', message);
+
+/** @param {LayoutPosition} position */
+const isBefore = (position) => position === 'left' || position === 'top';
+
+/**
+ * @param {LayoutPosition} position Un borde.
+ * @returns {Orientation}
+ */
+const orientationOf = (position) => (position === 'left' || position === 'right' ? 'horizontal' : 'vertical');
+
+/**
+ * @template T
+ * @param {readonly T[]} items
+ * @param {number} index
+ * @param {...T} added
+ * @returns {T[]}
+ */
+const insertAt = (items, index, ...added) => [...items.slice(0, index), ...added, ...items.slice(index)];
+
+/**
+ * Posición en la que insertar en una lista de `length` elementos.
+ *
+ * @param {number | undefined} index
+ * @param {number} length
+ */
+function insertionIndex(index, length) {
+  if (typeof index !== 'number' || Number.isNaN(index)) return length;
+  return Math.max(0, Math.min(Math.round(index), length));
+}
+
+/**
+ * @param {LayoutState} state
+ * @returns {IdSource}
+ */
+function idsFor(state) {
+  const index = state.root ? indexLayout(state.root) : undefined;
+  return createIdSource(
+    state.nextId,
+    (id) => index?.nodes.has(id) ?? false,
+    (id) => index?.panelGroups.has(id) ?? false,
+  );
+}
+
+/**
+ * Estado que resulta de un comando. Si nada ha cambiado, es `previous`.
+ *
+ * @param {LayoutState} previous
+ * @param {LayoutNode | null} root
+ * @param {string | null} activeGroupId
+ * @param {number} nextId
+ * @returns {LayoutState}
+ */
+function finish(previous, root, activeGroupId, nextId) {
+  const state = createState(root, activeGroupId, nextId);
+  const unchanged =
+    state.root === previous.root &&
+    state.activeGroupId === previous.activeGroupId &&
+    state.nextId === previous.nextId;
+  return unchanged ? previous : state;
+}
+
+/**
+ * @param {LayoutState} state
+ * @param {unknown} groupId
+ * @returns {GroupNode}
+ */
+function requireGroup(state, groupId) {
+  const group = typeof groupId === 'string' ? findGroup(state, groupId) : undefined;
+  if (!group) throw new LayoutError('unknown-group', `No hay ningún grupo con el id "${groupId}"`);
+  return group;
+}
+
+/**
+ * @param {LayoutState} state
+ * @param {unknown} panelId
+ * @returns {PanelLocation}
+ */
+function requirePanel(state, panelId) {
+  const location = typeof panelId === 'string' ? findPanel(state, panelId) : undefined;
+  if (!location) throw new LayoutError('unknown-panel', `No hay ningún panel con el id "${panelId}"`);
+  return location;
+}
+
+/**
+ * @param {LayoutState} state
+ * @param {LayoutTarget} [target]
+ * @returns {ResolvedTarget}
+ */
+function resolveTarget(state, target = {}) {
+  if (!isRecord(target)) throw invalid('`target` tiene que ser un objeto');
+
+  const { groupId, position = 'center', index } = target;
+  if (!POSITIONS.includes(position)) throw invalid(`Posición desconocida: "${position}"`);
+
+  let group;
+  if (groupId !== undefined) {
+    group = requireGroup(state, groupId);
+  } else if (position === 'center' && state.activeGroupId !== null) {
+    group = requireGroup(state, state.activeGroupId);
+  }
+  return { group, position, index };
+}
+
+/**
+ * Sustituye el nodo `id` por lo que devuelva `replace` (`null` lo quita) y
+ * vuelve a normalizar sus ancestros. El resto del árbol se comparte.
+ *
+ * @param {LayoutNode | null} root
+ * @param {string} id
+ * @param {(node: LayoutNode) => LayoutNode | null} replace
+ * @returns {LayoutNode | null}
+ */
+function replaceNode(root, id, replace) {
+  if (!root) return null;
+  if (root.id === id) return replace(root);
+  if (root.type === 'group') return root;
+
+  let changed = false;
+  const children = root.children.map((child) => {
+    const next = replaceNode(child, id, replace);
+    if (next !== child) changed = true;
+    return next;
+  });
+  return changed ? createBranch(root.id, root.orientation, children, root.sizes) : root;
+}
+
+/**
+ * Coloca `node` a un lado del nodo `targetId`, o en un borde del layout
+ * entero si `targetId` es `undefined`.
+ *
+ * @param {LayoutNode | null} root Árbol que no contiene a `node`.
+ * @param {string | undefined} targetId
+ * @param {LayoutNode} node
+ * @param {LayoutPosition} position Un borde.
+ * @param {IdSource} ids
+ * @returns {LayoutNode | null}
+ */
+function insertNode(root, targetId, node, position, ids) {
+  if (!root) return node;
+
+  const orientation = orientationOf(position);
+  const before = isBefore(position);
+  /** @param {LayoutNode} other */
+  const pairWith = (other) =>
+    createBranch(ids.node('b'), orientation, before ? [node, other] : [other, node], [1, 1]);
+
+  if (targetId === undefined) {
+    if (root.type !== 'branch' || root.orientation !== orientation) return pairWith(root);
+
+    // La raíz ya reparte en ese eje: el hueco nuevo recibe la media de los demás.
+    const size = root.sizes.reduce((sum, value) => sum + value, 0) / root.sizes.length;
+    const at = before ? 0 : root.children.length;
+    return createBranch(root.id, orientation, insertAt(root.children, at, node), insertAt(root.sizes, at, size));
+  }
+
+  const parent = indexLayout(root).parents.get(targetId);
+  if (!parent || parent.orientation !== orientation) return replaceNode(root, targetId, pairWith);
+
+  // La rama del destino ya reparte en ese eje: el destino cede la mitad de su hueco.
+  const targetIndex = parent.children.findIndex((child) => child.id === targetId);
+  const half = parent.sizes[targetIndex] / 2;
+  const sizes = insertAt(parent.sizes, targetIndex, half);
+  sizes[targetIndex + 1] = half;
+  const children = insertAt(parent.children, before ? targetIndex : targetIndex + 1, node);
+  return replaceNode(root, parent.id, () => createBranch(parent.id, orientation, children, sizes));
+}
+
+/**
+ * `true` si `node` ya ocupa el sitio al que se le quiere mover.
+ *
+ * @param {LayoutState} state
+ * @param {LayoutNode} node
+ * @param {string | undefined} targetId
+ * @param {LayoutPosition} position Un borde.
+ */
+function isAlreadyAt(state, node, targetId, position) {
+  if (!state.root) return false;
+
+  const parent = indexLayout(state.root).parents.get(node.id);
+  if (!parent || parent.orientation !== orientationOf(position)) return false;
+
+  const before = isBefore(position);
+  const index = parent.children.indexOf(node);
+  if (targetId === undefined) {
+    return parent === state.root && index === (before ? 0 : parent.children.length - 1);
+  }
+  return parent.children[before ? index + 1 : index - 1]?.id === targetId;
+}
+
+/**
+ * Grupo que recibe el foco si `group` desaparece: el siguiente en orden de
+ * lectura o, si era el último, el anterior.
+ *
+ * @param {LayoutState} state
+ * @param {GroupNode} group
+ */
+function neighborOf(state, group) {
+  const groups = getGroups(state);
+  const index = groups.indexOf(group);
+  return (groups[index + 1] ?? groups[index - 1])?.id ?? null;
+}
+
+/**
+ * `group` sin el panel de la posición `index`, o `null` si era el único. Si
+ * ese panel estaba a la vista, pasa a estarlo el que ocupa su sitio.
+ *
+ * @param {GroupNode} group
+ * @param {number} index
+ */
+function withoutPanel(group, index) {
+  if (group.panels.length === 1) return null;
+
+  const panels = group.panels.filter((_, position) => position !== index);
+  const wasActive = group.panels[index].id === group.activePanelId;
+  const activePanelId = wasActive ? panels[Math.min(index, panels.length - 1)].id : group.activePanelId;
+  return createGroup(group.id, panels, activePanelId);
+}
+
+/**
+ * @param {LayoutState} state
+ * @param {GroupNode} group
+ */
+function removeGroupNode(state, group) {
+  const activeGroupId = state.activeGroupId === group.id ? neighborOf(state, group) : state.activeGroupId;
+  return finish(state, replaceNode(state.root, group.id, () => null), activeGroupId, state.nextId);
+}
+
+/**
+ * @param {LayoutState} state
+ * @param {GroupNode} source
+ * @param {ResolvedTarget} target
+ */
+function moveGroupNode(state, source, { group, position, index }) {
+  if (position === 'center') {
+    const destination = /** @type {GroupNode} */ (group);
+    if (destination === source) return finish(state, state.root, source.id, state.nextId);
+
+    const panels = insertAt(destination.panels, insertionIndex(index, destination.panels.length), ...source.panels);
+    const merged = createGroup(destination.id, panels, source.activePanelId);
+    const root = replaceNode(state.root, source.id, () => null);
+    return finish(state, replaceNode(root, destination.id, () => merged), destination.id, state.nextId);
+  }
+
+  if (group === source || isAlreadyAt(state, source, group?.id, position)) {
+    return finish(state, state.root, source.id, state.nextId);
+  }
+
+  const ids = idsFor(state);
+  const root = replaceNode(state.root, source.id, () => null);
+  return finish(state, insertNode(root, group?.id, source, position, ids), source.id, ids.next());
+}
+
+/**
+ * @param {LayoutState} state
+ * @param {AddPanelCommand} command
+ */
+function addPanel(state, command) {
+  const { group, position, index } = resolveTarget(state, command.target);
+  const ids = idsFor(state);
+  const panel = createPanel(command.panel, ids.panel, 'invalid-command');
+  if (findPanel(state, panel.id)) {
+    throw new LayoutError('duplicate-id', `Ya hay un panel con el id "${panel.id}"`);
+  }
+  const activate = command.activate ?? true;
+
+  if (group && position === 'center') {
+    const panels = insertAt(group.panels, insertionIndex(index, group.panels.length), panel);
+    const next = createGroup(group.id, panels, activate ? panel.id : group.activePanelId);
+    const root = replaceNode(state.root, group.id, () => next);
+    return finish(state, root, activate ? group.id : state.activeGroupId, ids.next());
+  }
+
+  const created = createGroup(ids.node('g'), [panel], panel.id);
+  const root = insertNode(state.root, group?.id, created, position, ids);
+  return finish(state, root, activate ? created.id : state.activeGroupId, ids.next());
+}
+
+/**
+ * @param {LayoutState} state
+ * @param {RemovePanelCommand} command
+ */
+function removePanel(state, command) {
+  const { group, index } = requirePanel(state, command.panelId);
+  const rest = withoutPanel(group, index);
+  if (!rest) return removeGroupNode(state, group);
+
+  return finish(state, replaceNode(state.root, group.id, () => rest), state.activeGroupId, state.nextId);
+}
+
+/**
+ * @param {LayoutState} state
+ * @param {MovePanelCommand} command
+ */
+function movePanel(state, command) {
+  const { panel, group: source, index: from } = requirePanel(state, command.panelId);
+  const target = resolveTarget(state, command.target);
+  const { position, index } = target;
+
+  // Mover el único panel de un grupo es mover el grupo, que así conserva su id.
+  const rest = withoutPanel(source, from);
+  if (!rest) return moveGroupNode(state, source, target);
+
+  if (position === 'center') {
+    const destination = /** @type {GroupNode} */ (target.group);
+
+    if (destination === source) {
+      const to = insertionIndex(index, rest.panels.length);
+      // Ya está en ese sitio y a la vista: solo falta dar el foco a su grupo.
+      if (to === from && source.activePanelId === panel.id) {
+        return finish(state, state.root, source.id, state.nextId);
+      }
+
+      const reordered = createGroup(source.id, insertAt(rest.panels, to, panel), panel.id);
+      return finish(state, replaceNode(state.root, source.id, () => reordered), source.id, state.nextId);
+    }
+
+    const panels = insertAt(destination.panels, insertionIndex(index, destination.panels.length), panel);
+    const joined = createGroup(destination.id, panels, panel.id);
+    const root = replaceNode(state.root, source.id, () => rest);
+    return finish(state, replaceNode(root, destination.id, () => joined), destination.id, state.nextId);
+  }
+
+  const ids = idsFor(state);
+  const created = createGroup(ids.node('g'), [panel], panel.id);
+  const root = replaceNode(state.root, source.id, () => rest);
+  return finish(state, insertNode(root, target.group?.id, created, position, ids), created.id, ids.next());
+}
+
+/**
+ * @param {LayoutState} state
+ * @param {UpdatePanelCommand} command
+ */
+function updatePanel(state, command) {
+  const { panel, group, index } = requirePanel(state, command.panelId);
+  const { changes } = command;
+  if (!isRecord(changes) || 'id' in changes) {
+    throw invalid('`changes` tiene que ser un objeto sin `id`: el id de un panel no cambia');
+  }
+
+  const next = createPanel({ ...panel, ...changes }, () => panel.id, 'invalid-command');
+  if (PANEL_FIELDS.every((field) => next[field] === panel[field])) return state;
+
+  const panels = group.panels.map((item, position) => (position === index ? next : item));
+  const updated = createGroup(group.id, panels, group.activePanelId);
+  return finish(state, replaceNode(state.root, group.id, () => updated), state.activeGroupId, state.nextId);
+}
+
+/**
+ * @param {LayoutState} state
+ * @param {SetActivePanelCommand} command
+ */
+function setActivePanel(state, command) {
+  const { group } = requirePanel(state, command.panelId);
+  if (group.activePanelId === command.panelId) return finish(state, state.root, group.id, state.nextId);
+
+  const updated = createGroup(group.id, group.panels, command.panelId);
+  return finish(state, replaceNode(state.root, group.id, () => updated), group.id, state.nextId);
+}
+
+/**
+ * @param {LayoutState} state
+ * @param {SetSizesCommand} command
+ */
+function setSizes(state, command) {
+  const branch = typeof command.branchId === 'string' ? findBranch(state, command.branchId) : undefined;
+  if (!branch) {
+    throw new LayoutError('unknown-branch', `No hay ninguna rama con el id "${command.branchId}"`);
+  }
+
+  const { sizes } = command;
+  if (!Array.isArray(sizes) || sizes.length !== branch.children.length || !sizes.every(isSize)) {
+    throw invalid(`La rama "${branch.id}" necesita ${branch.children.length} pesos, finitos y no negativos`);
+  }
+  if (sizes.every((size, index) => size === branch.sizes[index])) return state;
+
+  const resized = createBranch(branch.id, branch.orientation, branch.children, sizes);
+  return finish(state, replaceNode(state.root, branch.id, () => resized), state.activeGroupId, state.nextId);
+}
+
+/**
+ * Aplica un comando y devuelve el estado que resulta. No modifica `state`.
+ * Si el comando no cambia nada, devuelve el mismo objeto `state`.
+ *
+ * Lanza `LayoutError` si el comando no es válido o nombra algo que no está
+ * en el layout.
+ *
+ * @param {LayoutState} state
+ * @param {LayoutCommand} command
+ * @returns {LayoutState}
+ */
+export function applyCommand(state, command) {
+  if (typeof command !== 'object' || command === null) {
+    throw invalid('Un comando tiene que ser un objeto');
+  }
+
+  switch (command.type) {
+    case 'addPanel':
+      return addPanel(state, command);
+    case 'removePanel':
+      return removePanel(state, command);
+    case 'movePanel':
+      return movePanel(state, command);
+    case 'updatePanel':
+      return updatePanel(state, command);
+    case 'moveGroup':
+      return moveGroupNode(state, requireGroup(state, command.groupId), resolveTarget(state, command.target));
+    case 'removeGroup':
+      return removeGroupNode(state, requireGroup(state, command.groupId));
+    case 'setActivePanel':
+      return setActivePanel(state, command);
+    case 'setActiveGroup':
+      return finish(state, state.root, requireGroup(state, command.groupId).id, state.nextId);
+    case 'setSizes':
+      return setSizes(state, command);
+    default:
+      throw invalid(`Comando desconocido: "${/** @type {{ type?: unknown }} */ (command).type}"`);
+  }
+}
