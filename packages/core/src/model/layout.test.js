@@ -7,9 +7,12 @@ import {
   createIdSource,
   createPanel,
   createState,
+  diffPanels,
   findBranch,
   findGroup,
   findPanel,
+  getActiveGroup,
+  getActivePanel,
   getGroups,
   getPanels,
   indexLayout,
@@ -286,12 +289,22 @@ describe('búsquedas', () => {
     expect(getPanels(state).map((item) => item.id)).toEqual(['a', 'b', 'c', 'd', 'e']);
   });
 
+  it('getActiveGroup y getActivePanel devuelven el grupo con el foco y su panel a la vista', () => {
+    const { root, left, bottom } = sampleState();
+
+    expect(getActiveGroup(createState(root, 'g3', 10))).toBe(bottom);
+    expect(getActivePanel(createState(root, 'g3', 10))).toBe(bottom.panels[0]);
+    expect(getActivePanel(createState(root, 'g1', 10))).toBe(left.panels[0]);
+  });
+
   it('en un layout vacío no encuentran nada', () => {
     expect(findGroup(EMPTY_LAYOUT, 'g1')).toBeUndefined();
     expect(findBranch(EMPTY_LAYOUT, 'b1')).toBeUndefined();
     expect(findPanel(EMPTY_LAYOUT, 'a')).toBeUndefined();
     expect(getGroups(EMPTY_LAYOUT)).toEqual([]);
     expect(getPanels(EMPTY_LAYOUT)).toEqual([]);
+    expect(getActiveGroup(EMPTY_LAYOUT)).toBeUndefined();
+    expect(getActivePanel(EMPTY_LAYOUT)).toBeUndefined();
   });
 
   it('el índice de un árbol se calcula una sola vez', () => {
@@ -308,5 +321,42 @@ describe('búsquedas', () => {
     expect(parents.get('g3')).toBe(center);
     expect(parents.get('b1')).toBe(root);
     expect(parents.get('b2')).toBeUndefined();
+  });
+});
+
+describe('diffPanels', () => {
+  /** @param {{ added: { id: string }[], removed: { id: string }[] }} diff */
+  const ids = ({ added, removed }) => ({ added: added.map((item) => item.id), removed: removed.map((item) => item.id) });
+
+  it('dice qué paneles aparecen y cuáles desaparecen', () => {
+    const { state } = sampleState();
+    const next = createState(
+      branch('b2', 'horizontal', [group('g1', 'b', 'x'), group('g4', 'e', 'c'), group('g5', 'y')]),
+      'g1',
+      10,
+    );
+
+    expect(ids(diffPanels(state, next))).toEqual({ added: ['x', 'y'], removed: ['a', 'd'] });
+  });
+
+  it('un panel que cambia de grupo o de contenido no aparece ni desaparece', () => {
+    const { state } = sampleState();
+    const titled = createPanel({ id: 'a', title: 'A' }, noId, 'invalid-layout');
+    const next = createState(createGroup('g9', [panel('e'), titled, panel('b'), panel('c'), panel('d')], 'e'), 'g9', 10);
+
+    expect(diffPanels(state, next)).toEqual({ added: [], removed: [] });
+  });
+
+  it('con el mismo árbol no hay cambios', () => {
+    const { state, root } = sampleState();
+
+    expect(diffPanels(state, createState(root, 'g1', 11))).toEqual({ added: [], removed: [] });
+  });
+
+  it('desde un layout vacío aparecen todos, y hacia él desaparecen todos', () => {
+    const { state } = sampleState();
+
+    expect(ids(diffPanels(EMPTY_LAYOUT, state))).toEqual({ added: ['a', 'b', 'c', 'd', 'e'], removed: [] });
+    expect(ids(diffPanels(state, EMPTY_LAYOUT))).toEqual({ added: [], removed: ['a', 'b', 'c', 'd', 'e'] });
   });
 });
