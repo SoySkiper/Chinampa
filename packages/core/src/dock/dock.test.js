@@ -44,4 +44,12 @@ describe('createDock', () => {
 
     expect(container.childElementCount).toBe(0);
   });
+
+  it('dispose destruye también el bus del dock', async () => {
+    const dock = createDock(createContainer());
+
+    dock.dispose();
+
+    await expect(dock.bus.request('map:pick')).rejects.toMatchObject({ code: 'disposed' });
+  });
 });
