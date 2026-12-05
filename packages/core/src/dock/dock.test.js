@@ -568,6 +568,39 @@ describe('createDock', () => {
       expect(sketch(dock.model.state)).toBe('H[(mapa*) (camara*) >(lista*)]');
     });
 
+    it('`canDrop` decide dónde se puede soltar', () => {
+      const canDrop = vi.fn(({ command }) => command.target?.position !== 'center');
+      const { dock } = setup({ canDrop });
+
+      dragTo(tab(dock, 'lista'), [550, 300], { drop: false });
+      expect(dock.element.querySelector('.dock-drop-overlay')).toHaveProperty('hidden', true);
+      expect(canDrop).toHaveBeenCalledWith({
+        source: { panelId: 'lista' },
+        command: { type: 'movePanel', panelId: 'lista', target: { groupId: 'der', position: 'center' } },
+      });
+
+      pointer(document.body, 'pointerup', { clientX: 550, clientY: 300 });
+      // Pulsar la pestaña la ha puesto a la vista; el panel no se ha movido.
+      expect(sketch(dock.model.state)).toBe('H[>(mapa lista*) (camara*)]');
+
+      dragTo(tab(dock, 'lista'), [550, 560]);
+      expect(sketch(dock.model.state)).toBe('H[(mapa*) V[(camara*) >(lista*)]]');
+    });
+
+    it('si `canDrop` falla, avisa a `onError` y ahí no se puede soltar', () => {
+      const error = new Error('canDrop roto');
+      const { dock, onError } = setup({
+        canDrop: () => {
+          throw error;
+        },
+      });
+
+      dragTo(tab(dock, 'lista'), [550, 300]);
+
+      expect(onError).toHaveBeenCalledWith(error);
+      expect(sketch(dock.model.state)).toBe('H[>(mapa lista*) (camara*)]');
+    });
+
     it('`startDrag` arrastra un panel desde cualquier elemento de su contenido', () => {
       const { dock, content } = setup();
       const handle = content('camara').element;
