@@ -39,8 +39,11 @@ packages/core/   Core sin dependencias. Código en src/, tests junto al código.
 playground/      Página de pruebas manuales; los tests e2e corren contra ella.
 e2e/             Tests de Playwright.
 scripts/         Utilidades de build.
-docs/            Arquitectura y decisiones.
+docs/            Arquitectura, decisiones y bitácora de pendientes.
 ```
+
+Lo que queda por decidir o por hacer se apunta en
+[docs/PENDIENTES.md](docs/PENDIENTES.md).
 
 ## Uso
 

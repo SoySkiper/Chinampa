@@ -12,3 +12,10 @@
   terminado: `npm run check`.
 - El diseño y sus decisiones están en `docs/ARCHITECTURE.md`. Un cambio de
   diseño actualiza ese archivo.
+- **La bitácora está en `docs/PENDIENTES.md`.** Se lee antes de empezar. Lo
+  que queda a medias, las dudas y lo que se aplaza se apuntan ahí en el mismo
+  commit, y su sección "Estado" se actualiza al terminar cada paso del plan.
+- **Git.** Conventional Commits en español, un commit por feature, y cada
+  commit pasa `npm run check`. Cada paso del plan va en su rama
+  `feature/<nombre>`. No se hace push sin que el usuario lo pida. Los mensajes
+  de commit no llevan atribuciones de herramientas ni coautorías.
