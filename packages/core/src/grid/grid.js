@@ -1,0 +1,369 @@
+import { findGroup, getGroups } from '../model/layout.js';
+import { Sash } from '../splitview/sash.js';
+import { moveSash, sashRange } from '../splitview/sizing.js';
+import { computeLayout } from './geometry.js';
+
+/** @typedef {import('../lifecycle/disposable.js').Disposable} Disposable */
+/** @typedef {import('../model/layout-model.js').LayoutModel} LayoutModel */
+/** @typedef {import('../model/layout.js').BranchNode} BranchNode */
+/** @typedef {import('../model/layout.js').GroupNode} GroupNode */
+/** @typedef {import('../model/layout.js').LayoutState} LayoutState */
+/** @typedef {import('../model/layout.js').Orientation} Orientation */
+/** @typedef {import('./geometry.js').GridLayout} GridLayout */
+/** @typedef {import('./geometry.js').SashLayout} SashLayout */
+
+/**
+ * Lo que el grid necesita de la vista de un grupo.
+ *
+ * Los límites de tamaño se leen en cada cálculo, así que pueden ser getters
+ * cuyo valor cambie con el tiempo.
+ *
+ * @typedef {Object} GridGroupView
+ * @property {HTMLElement} element Ocupa todo el hueco del grupo. El grid lo
+ *   coloca una vez y no vuelve a cambiarlo de padre.
+ * @property {number} [minimumWidth] En píxeles enteros. Por defecto, 0.
+ * @property {number} [maximumWidth] Por defecto, `Infinity`.
+ * @property {number} [minimumHeight] Por defecto, 0.
+ * @property {number} [maximumHeight] Por defecto, `Infinity`.
+ * @property {(group: GroupNode) => void} [update] Se llama cuando cambian los
+ *   paneles del grupo o el que está a la vista.
+ * @property {(width: number, height: number) => void} [layout] Se llama
+ *   cuando cambia el tamaño del hueco.
+ * @property {() => void} [dispose] Se llama cuando el grupo desaparece.
+ */
+
+/**
+ * @typedef {Object} GridOptions
+ * @property {LayoutModel} model Layout que el grid refleja.
+ * @property {(group: GroupNode) => GridGroupView} createGroupView Crea la
+ *   vista de un grupo. Se llama una vez por grupo, cuando aparece.
+ * @property {boolean} [locked] Si es `true`, los sashes no se pueden
+ *   arrastrar.
+ */
+
+/**
+ * @typedef {Object} Cell
+ * @property {GroupNode} group Nodo con el que se pintó por última vez.
+ * @property {GridGroupView} view
+ * @property {HTMLElement} element Envoltorio que posiciona la vista.
+ * @property {number} width Último tamaño comunicado a `view.layout`.
+ * @property {number} height
+ */
+
+/**
+ * @typedef {Object} SashEntry
+ * @property {Sash} sash
+ * @property {SashLayout} item Geometría del sash en el último render.
+ */
+
+/**
+ * @typedef {Object} SashDrag
+ * @property {string} key
+ * @property {number[]} sizes Reparto de la rama al empezar.
+ * @property {string} children Ids de los hijos de la rama al empezar.
+ */
+
+/** @param {BranchNode} branch */
+const childIds = (branch) => branch.children.map((child) => child.id).join(' ');
+
+/**
+ * Pinta un `LayoutModel` en dos dimensiones: da a cada grupo su hueco y pone
+ * un sash arrastrable en cada frontera.
+ *
+ * Todas las vistas de grupo son hijas directas del grid y se colocan con
+ * coordenadas. Cambiar el layout mueve esas coordenadas, pero nunca cambia
+ * una vista de padre en el DOM, así que su contenido (un iframe, un vídeo)
+ * no se recarga.
+ *
+ * El grid no guarda tamaños: los calcula a partir de los pesos del modelo. Al
+ * arrastrar un sash despacha `setSizes`, y es el modelo quien cambia.
+ */
+export class Grid {
+  /**
+   * Elemento raíz, hijo del contenedor recibido.
+   *
+   * @readonly
+   * @type {HTMLElement}
+   */
+  element;
+
+  /** @type {LayoutModel} */
+  #model;
+  /** @type {(group: GroupNode) => GridGroupView} */
+  #createGroupView;
+  #locked = false;
+  /** Id de grupo → su celda. @type {Map<string, Cell>} */
+  #cells = new Map();
+  /** Clave del sash → sash. @type {Map<string, SashEntry>} */
+  #sashes = new Map();
+  #width = 0;
+  #height = 0;
+  #laidOut = false;
+  /** @type {SashDrag | null} */
+  #drag = null;
+  #rendering = false;
+  /** Hay un cambio pendiente de pintar que llegó a mitad de un render. */
+  #stale = false;
+  #disposed = false;
+  /** @type {Disposable} */
+  #subscription;
+
+  /**
+   * @param {HTMLElement} container
+   * @param {GridOptions} options
+   */
+  constructor(container, options) {
+    this.#model = options.model;
+    this.#createGroupView = options.createGroupView;
+
+    this.element = container.ownerDocument.createElement('div');
+    this.element.className = 'dock-grid';
+    container.appendChild(this.element);
+
+    this.#subscription = this.#model.onDidChange(() => this.#render());
+    this.locked = options.locked ?? false;
+  }
+
+  get locked() {
+    return this.#locked;
+  }
+
+  /** Bloquea o desbloquea el arrastre de todos los sashes. */
+  set locked(value) {
+    this.#locked = value;
+    this.element.classList.toggle('dock-grid-locked', value);
+    this.#endDrag();
+    this.#render();
+  }
+
+  /**
+   * Ajusta el grid a su contenedor. Hay que llamarlo cuando el contenedor
+   * cambia de tamaño; los grupos mantienen sus proporciones y el modelo no
+   * cambia.
+   *
+   * @param {number} width
+   * @param {number} height
+   */
+  layout(width, height) {
+    // El reparto con el que empezó un arrastre no vale para otro tamaño.
+    if (width !== this.#width || height !== this.#height) this.#endDrag();
+
+    this.#width = width;
+    this.#height = height;
+    this.#laidOut = true;
+    this.#render();
+  }
+
+  /** Quita el grid del DOM y destruye las vistas de los grupos. */
+  dispose() {
+    if (this.#disposed) return;
+    this.#disposed = true;
+
+    this.#subscription.dispose();
+    for (const { sash } of this.#sashes.values()) sash.dispose();
+    this.#sashes.clear();
+    for (const cell of this.#cells.values()) cell.view.dispose?.();
+    this.#cells.clear();
+    this.element.remove();
+  }
+
+  #render() {
+    if (this.#disposed) return;
+    // Una vista puede despachar un comando desde `update` o `layout`. Ese
+    // cambio se pinta al terminar el render en curso, no en medio.
+    if (this.#rendering) {
+      this.#stale = true;
+      return;
+    }
+
+    this.#rendering = true;
+    try {
+      do {
+        this.#stale = false;
+        this.#renderOnce();
+      } while (this.#stale);
+    } finally {
+      this.#rendering = false;
+    }
+  }
+
+  #renderOnce() {
+    // Todo el render usa el mismo estado, aunque una vista despache un
+    // comando a mitad: ese cambio se pinta en el render siguiente.
+    const { state } = this.#model;
+    this.#syncCells(state);
+    if (!this.#laidOut) return;
+
+    const layout = state.root
+      ? computeLayout(state.root, this.#width, this.#height, (group) => this.#cells.get(group.id)?.view ?? {})
+      : null;
+    this.#placeCells(layout);
+    this.#syncSashes(layout);
+  }
+
+  /**
+   * Crea, actualiza o retira celdas hasta tener una por grupo del estado.
+   *
+   * @param {LayoutState} state
+   */
+  #syncCells(state) {
+    const alive = new Set();
+
+    for (const group of getGroups(state)) {
+      alive.add(group.id);
+
+      let cell = this.#cells.get(group.id);
+      if (!cell) {
+        cell = this.#createCell(group);
+        this.#cells.set(group.id, cell);
+      } else if (cell.group !== group) {
+        cell.group = group;
+        cell.view.update?.(group);
+      }
+      cell.element.classList.toggle('dock-grid-cell-active', group.id === state.activeGroupId);
+    }
+
+    for (const [id, cell] of this.#cells) {
+      if (alive.has(id)) continue;
+      this.#cells.delete(id);
+      cell.element.remove();
+      cell.view.dispose?.();
+    }
+  }
+
+  /**
+   * @param {GroupNode} group
+   * @returns {Cell}
+   */
+  #createCell(group) {
+    const view = this.#createGroupView(group);
+    const groupId = group.id;
+
+    const element = this.element.ownerDocument.createElement('div');
+    element.className = 'dock-grid-cell';
+    element.dataset.groupId = groupId;
+    element.appendChild(view.element);
+
+    const activate = () => {
+      if (findGroup(this.#model.state, groupId)) this.#model.dispatch({ type: 'setActiveGroup', groupId });
+    };
+    // En fase de captura, para enterarse aunque el contenido detenga el evento.
+    element.addEventListener('pointerdown', activate, true);
+    element.addEventListener('focusin', activate);
+
+    this.element.appendChild(element);
+    return { group, view, element, width: -1, height: -1 };
+  }
+
+  /** @param {GridLayout | null} layout */
+  #placeCells(layout) {
+    for (const [id, cell] of this.#cells) {
+      const rect = layout?.groups.get(id);
+      if (!rect) continue;
+
+      const { style } = cell.element;
+      style.left = `${rect.x}px`;
+      style.top = `${rect.y}px`;
+      style.width = `${rect.width}px`;
+      style.height = `${rect.height}px`;
+
+      if (cell.width !== rect.width || cell.height !== rect.height) {
+        cell.width = rect.width;
+        cell.height = rect.height;
+        cell.view.layout?.(rect.width, rect.height);
+      }
+    }
+  }
+
+  /**
+   * Crea, coloca o retira sashes hasta tener uno por frontera.
+   *
+   * @param {GridLayout | null} layout
+   */
+  #syncSashes(layout) {
+    const alive = new Set();
+
+    for (const item of layout?.sashes ?? []) {
+      alive.add(item.key);
+      const { branch, sizes, limits } = item.layout;
+      const horizontal = branch.orientation === 'horizontal';
+
+      let entry = this.#sashes.get(item.key);
+      // Un layout cargado puede traer la misma rama con otra orientación.
+      if (entry && entry.item.layout.branch.orientation !== branch.orientation) {
+        entry.sash.dispose();
+        entry = undefined;
+      }
+      if (!entry) {
+        entry = { sash: this.#createSash(item.key, branch.orientation), item };
+        this.#sashes.set(item.key, entry);
+        this.element.appendChild(entry.sash.element);
+      }
+      entry.item = item;
+
+      const { style, classList } = entry.sash.element;
+      style.left = `${item.x}px`;
+      style.top = `${item.y}px`;
+      if (horizontal) {
+        style.height = `${item.length}px`;
+      } else {
+        style.width = `${item.length}px`;
+      }
+      const range = sashRange(sizes, limits, item.index);
+      classList.toggle('dock-sash-disabled', this.#locked || (range.min === 0 && range.max === 0));
+    }
+
+    for (const [key, entry] of this.#sashes) {
+      if (alive.has(key)) continue;
+      this.#sashes.delete(key);
+      entry.sash.dispose();
+    }
+
+    // Si la rama del sash que se arrastra ya no tiene los mismos hijos, el
+    // reparto con el que empezó el arrastre no sirve.
+    const drag = this.#drag;
+    const dragged = drag && this.#sashes.get(drag.key);
+    if (drag && dragged && childIds(dragged.item.layout.branch) !== drag.children) {
+      dragged.sash.cancel();
+    }
+  }
+
+  /**
+   * @param {string} key
+   * @param {Orientation} orientation
+   */
+  #createSash(key, orientation) {
+    return new Sash(this.element.ownerDocument, {
+      orientation,
+      onDragStart: () => {
+        const entry = this.#sashes.get(key);
+        if (!entry || this.#drag || this.#locked) return false;
+
+        const { branch, sizes } = entry.item.layout;
+        this.#drag = { key, sizes: [...sizes], children: childIds(branch) };
+        return true;
+      },
+      onDrag: (delta) => {
+        const drag = this.#drag;
+        const entry = this.#sashes.get(key);
+        if (!drag || !entry) return;
+
+        const { branch, sizes: current, limits } = entry.item.layout;
+        const sizes = moveSash(drag.sizes, limits, entry.item.index, delta);
+        if (sizes.every((size, index) => size === current[index])) return;
+
+        // El modelo cambia y, al avisar, este grid se vuelve a pintar.
+        this.#model.dispatch({ type: 'setSizes', branchId: branch.id, sizes });
+      },
+      onDragEnd: () => {
+        this.#drag = null;
+      },
+    });
+  }
+
+  /** Termina el arrastre en curso, si lo hay. */
+  #endDrag() {
+    const drag = this.#drag;
+    if (drag) this.#sashes.get(drag.key)?.sash.cancel();
+  }
+}

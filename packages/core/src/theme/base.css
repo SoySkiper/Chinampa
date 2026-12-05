@@ -54,9 +54,34 @@
   height: 100%;
 }
 
+/* Grid */
+
+.dock-grid {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* Hueco de un grupo. El grid le da posición y tamaño. */
+.dock-grid-cell {
+  position: absolute;
+  overflow: hidden;
+}
+
+/* La vista de cada grupo ocupa todo su hueco. */
+.dock-grid-cell > * {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+}
+
 /*
- * El sash es una zona de agarre centrada sobre la frontera entre dos vistas.
- * Se superpone a ellas: no ocupa espacio en el reparto de tamaños.
+ * Sash: zona de agarre centrada sobre la frontera entre dos vistas. Se
+ * superpone a ellas: no ocupa espacio en el reparto de tamaños.
+ *
+ * `dock-sash-horizontal` es el sash de un reparto horizontal: una línea
+ * vertical que se arrastra hacia los lados. `dock-sash-vertical`, al revés.
  */
 .dock-sash {
   position: absolute;
@@ -65,20 +90,27 @@
   user-select: none;
 }
 
-.dock-splitview-horizontal > .dock-sash {
-  top: 0;
+.dock-sash-horizontal {
   width: var(--dock-sash-size, 8px);
-  height: 100%;
   cursor: col-resize;
   transform: translateX(-50%);
+}
+
+.dock-sash-vertical {
+  height: var(--dock-sash-size, 8px);
+  cursor: row-resize;
+  transform: translateY(-50%);
+}
+
+/* En un splitview, el sash cruza el contenedor de lado a lado. */
+.dock-splitview-horizontal > .dock-sash {
+  top: 0;
+  height: 100%;
 }
 
 .dock-splitview-vertical > .dock-sash {
   left: 0;
   width: 100%;
-  height: var(--dock-sash-size, 8px);
-  cursor: row-resize;
-  transform: translateY(-50%);
 }
 
 /* Línea visible, centrada en la zona de agarre. */
@@ -90,11 +122,11 @@
   background: var(--dock-separator-color, #d0d7de);
 }
 
-.dock-splitview-horizontal > .dock-sash::after {
+.dock-sash-horizontal::after {
   width: var(--dock-separator-size, 1px);
 }
 
-.dock-splitview-vertical > .dock-sash::after {
+.dock-sash-vertical::after {
   height: var(--dock-separator-size, 1px);
 }
 
@@ -103,13 +135,13 @@
   background: var(--dock-sash-active-color, #0969da);
 }
 
-.dock-splitview-horizontal > .dock-sash:hover::after,
-.dock-splitview-horizontal > .dock-sash-active::after {
+.dock-sash-horizontal:hover::after,
+.dock-sash-horizontal.dock-sash-active::after {
   width: var(--dock-sash-active-size, 3px);
 }
 
-.dock-splitview-vertical > .dock-sash:hover::after,
-.dock-splitview-vertical > .dock-sash-active::after {
+.dock-sash-vertical:hover::after,
+.dock-sash-vertical.dock-sash-active::after {
   height: var(--dock-sash-active-size, 3px);
 }
 

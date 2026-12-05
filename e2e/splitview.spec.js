@@ -36,7 +36,7 @@ async function dragSash(page, sash, dx, dy) {
 const columnSashes = (page) => page.locator('.dock-root > .dock-splitview > .dock-sash');
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/splitview.html');
   await expect(page.getByTestId('pane-lista')).toBeVisible();
 });
 
