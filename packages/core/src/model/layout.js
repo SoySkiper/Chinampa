@@ -56,6 +56,12 @@ export class LayoutError extends Error {
  */
 
 /**
+ * Datos de un panel nuevo. Si no trae `id`, se genera uno.
+ *
+ * @typedef {Omit<PanelState, 'id'> & { id?: string }} NewPanel
+ */
+
+/**
  * Hoja del árbol: paneles que comparten un mismo hueco, con uno a la vista.
  *
  * @typedef {Object} GroupNode

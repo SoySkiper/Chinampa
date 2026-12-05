@@ -3,9 +3,11 @@
  */
 
 import { applyCommand } from './commands.js';
-import { EMPTY_LAYOUT, isSize } from './layout.js';
+import { EMPTY_LAYOUT, getGroups, getPanels, indexLayout, isSize } from './layout.js';
 
 /** @typedef {import('./commands.js').LayoutCommand} LayoutCommand */
+/** @typedef {import('./commands.js').LayoutPosition} LayoutPosition */
+/** @typedef {import('./commands.js').LayoutTarget} LayoutTarget */
 /** @typedef {import('./layout.js').BranchNode} BranchNode */
 /** @typedef {import('./layout.js').LayoutNode} LayoutNode */
 /** @typedef {import('./layout.js').LayoutState} LayoutState */
@@ -55,6 +57,100 @@ export function sketch(state) {
 export function rootBranch(state) {
   if (state.root?.type !== 'branch') throw new Error(`La raíz no es una rama: ${sketch(state)}`);
   return state.root;
+}
+
+/**
+ * Generador pseudoaleatorio con semilla fija, para que los casos sean siempre
+ * los mismos.
+ *
+ * @param {number} seed
+ */
+export function createRandom(seed) {
+  let state = seed;
+  /** @param {number} max Entero máximo, incluido. */
+  return (max) => {
+    state = (state * 1664525 + 1013904223) % 4294967296;
+    return Math.floor((state / 4294967296) * (max + 1));
+  };
+}
+
+/** @type {LayoutPosition[]} */
+const POSITIONS = ['center', 'left', 'right', 'top', 'bottom'];
+
+/**
+ * Un comando válido al azar para `state`, junto con los ids de los paneles
+ * que tiene que haber después de aplicarlo.
+ *
+ * @param {LayoutState} state
+ * @param {(max: number) => number} random
+ * @param {number} run Número de paso. Da id a los paneles nuevos.
+ * @returns {{ command: LayoutCommand, panelIds: string[] }}
+ */
+export function randomCommand(state, random, run) {
+  /**
+   * @template T
+   * @param {readonly T[]} items
+   */
+  const pick = (items) => items[random(items.length - 1)];
+
+  const groups = getGroups(state);
+  const panels = getPanels(state);
+  const panelIds = panels.map((panel) => panel.id);
+  const branches = state.root
+    ? [...indexLayout(state.root).nodes.values()].filter((node) => node.type === 'branch')
+    : [];
+
+  /** @returns {LayoutTarget} */
+  const target = () => ({
+    groupId: groups.length === 0 || random(3) === 0 ? undefined : pick(groups).id,
+    position: pick(POSITIONS),
+    index: random(3) === 0 ? random(4) : undefined,
+  });
+
+  // Con pocos paneles se añade más; con muchos, se quita más.
+  const kind = panels.length === 0 ? 0 : panels.length > 14 ? 2 + random(1) : random(9);
+
+  if (kind <= 1) {
+    const id = `n${run}`;
+    return {
+      command: { type: 'addPanel', panel: { id }, target: target(), activate: random(4) !== 0 },
+      panelIds: [...panelIds, id],
+    };
+  }
+  if (kind === 2) {
+    const { id } = pick(panels);
+    return {
+      command: { type: 'removePanel', panelId: id },
+      panelIds: panelIds.filter((panelId) => panelId !== id),
+    };
+  }
+  if (kind === 3) {
+    const group = pick(groups);
+    return {
+      command: { type: 'removeGroup', groupId: group.id },
+      panelIds: panelIds.filter((panelId) => !group.panels.some((panel) => panel.id === panelId)),
+    };
+  }
+  if (kind <= 5) {
+    return { command: { type: 'movePanel', panelId: pick(panels).id, target: target() }, panelIds };
+  }
+  if (kind === 6) {
+    return { command: { type: 'moveGroup', groupId: pick(groups).id, target: target() }, panelIds };
+  }
+  if (kind === 7 && branches.length > 0) {
+    const branch = pick(branches);
+    return {
+      command: { type: 'setSizes', branchId: branch.id, sizes: branch.children.map(() => random(500)) },
+      panelIds,
+    };
+  }
+  if (kind === 8) {
+    return {
+      command: { type: 'updatePanel', panelId: pick(panels).id, changes: { title: `Título ${run}` } },
+      panelIds,
+    };
+  }
+  return { command: { type: 'setActivePanel', panelId: pick(panels).id }, panelIds };
 }
 
 /**

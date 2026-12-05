@@ -19,12 +19,15 @@ import {
   isRecord,
   isSize,
 } from './layout.js';
+import { deserializeLayout } from './serialize.js';
 
 /** @typedef {import('./layout.js').GroupNode} GroupNode */
 /** @typedef {import('./layout.js').IdSource} IdSource */
 /** @typedef {import('./layout.js').LayoutNode} LayoutNode */
 /** @typedef {import('./layout.js').LayoutState} LayoutState */
+/** @typedef {import('./layout.js').NewPanel} NewPanel */
 /** @typedef {import('./layout.js').Orientation} Orientation */
+/** @typedef {import('./serialize.js').LayoutInput} LayoutInput */
 /** @typedef {import('./layout.js').PanelLocation} PanelLocation */
 /** @typedef {import('./layout.js').PanelState} PanelState */
 
@@ -44,12 +47,6 @@ import {
  * @property {LayoutPosition} [position] Por defecto, `center`.
  * @property {number} [index] Solo con `center`: posición entre los paneles
  *   del grupo de destino. Por defecto, al final.
- */
-
-/**
- * Datos de un panel nuevo. Si no trae `id`, se genera uno.
- *
- * @typedef {Omit<PanelState, 'id'> & { id?: string }} NewPanel
  */
 
 /**
@@ -139,9 +136,18 @@ import {
  */
 
 /**
+ * Sustituye el layout entero por uno guardado o escrito a mano. Los grupos
+ * que conserven su id se consideran los mismos.
+ *
+ * @typedef {Object} LoadCommand
+ * @property {'load'} type
+ * @property {LayoutInput} layout
+ */
+
+/**
  * @typedef {AddPanelCommand | RemovePanelCommand | MovePanelCommand | UpdatePanelCommand
  *   | MoveGroupCommand | RemoveGroupCommand | SetActivePanelCommand | SetActiveGroupCommand
- *   | SetSizesCommand} LayoutCommand
+ *   | SetSizesCommand | LoadCommand} LayoutCommand
  */
 
 /**
@@ -571,6 +577,8 @@ export function applyCommand(state, command) {
       return finish(state, state.root, requireGroup(state, command.groupId).id, state.nextId);
     case 'setSizes':
       return setSizes(state, command);
+    case 'load':
+      return deserializeLayout(command.layout);
     default:
       throw invalid(`Comando desconocido: "${/** @type {{ type?: unknown }} */ (command).type}"`);
   }
