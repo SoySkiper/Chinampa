@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyCommand } from './commands.js';
-import { EMPTY_LAYOUT, LayoutError, findPanel, getGroups, getPanels, indexLayout } from './layout.js';
-import { build, problems, rootBranch, sketch } from './testing.js';
+import { EMPTY_LAYOUT, LayoutError, findPanel, getGroups, getPanels } from './layout.js';
+import { build, createRandom, problems, randomCommand, rootBranch, sketch } from './testing.js';
 
 /** @typedef {import('./commands.js').LayoutCommand} LayoutCommand */
 /** @typedef {import('./commands.js').LayoutPosition} LayoutPosition */
@@ -58,20 +58,6 @@ function twoTabs() {
 function expectError(run, code) {
   expect(run).toThrow(LayoutError);
   expect(run).toThrow(expect.objectContaining({ code }));
-}
-
-/**
- * Generador pseudoaleatorio con semilla fija, para que los casos sean siempre los mismos.
- *
- * @param {number} seed
- */
-function createRandom(seed) {
-  let state = seed;
-  /** @param {number} max Entero máximo, incluido. */
-  return (max) => {
-    state = (state * 1664525 + 1013904223) % 4294967296;
-    return Math.floor((state / 4294967296) * (max + 1));
-  };
 }
 
 describe('addPanel', () => {
@@ -728,64 +714,12 @@ describe('applyCommand', () => {
 
   it('tras 3000 comandos pseudoaleatorios el layout sigue cumpliendo sus reglas', () => {
     const random = createRandom(2026);
-    /**
-     * @template T
-     * @param {readonly T[]} items
-     */
-    const pick = (items) => items[random(items.length - 1)];
-    /** @type {LayoutPosition[]} */
-    const positions = ['center', 'left', 'right', 'top', 'bottom'];
-
     let state = EMPTY_LAYOUT;
-    let created = 0;
 
     for (let run = 0; run < 3000; run++) {
-      const groups = getGroups(state);
-      const panels = getPanels(state);
-      const branches = state.root
-        ? [...indexLayout(state.root).nodes.values()].filter((node) => node.type === 'branch')
-        : [];
-
-      /** @returns {LayoutTarget} */
-      const target = () => ({
-        groupId: groups.length === 0 || random(3) === 0 ? undefined : pick(groups).id,
-        position: pick(positions),
-        index: random(3) === 0 ? random(4) : undefined,
-      });
-
-      // Con pocos paneles se añade más; con muchos, se quita más.
-      const kind = panels.length === 0 ? 0 : panels.length > 14 ? 2 + random(1) : random(9);
-      /** @type {LayoutCommand} */
-      let command;
-      /** @type {string[]} */
-      let expected = panels.map((panel) => panel.id);
-
-      if (kind <= 1) {
-        const id = `n${created++}`;
-        command = { type: 'addPanel', panel: { id }, target: target(), activate: random(4) !== 0 };
-        expected.push(id);
-      } else if (kind === 2) {
-        const { id } = pick(panels);
-        command = { type: 'removePanel', panelId: id };
-        expected = expected.filter((panelId) => panelId !== id);
-      } else if (kind === 3) {
-        const group = pick(groups);
-        command = { type: 'removeGroup', groupId: group.id };
-        expected = expected.filter((panelId) => !group.panels.some((panel) => panel.id === panelId));
-      } else if (kind <= 5) {
-        command = { type: 'movePanel', panelId: pick(panels).id, target: target() };
-      } else if (kind === 6) {
-        command = { type: 'moveGroup', groupId: pick(groups).id, target: target() };
-      } else if (kind === 7 && branches.length > 0) {
-        const branch = pick(branches);
-        command = { type: 'setSizes', branchId: branch.id, sizes: branch.children.map(() => random(500)) };
-      } else if (kind === 8) {
-        command = { type: 'updatePanel', panelId: pick(panels).id, changes: { title: `Título ${run}` } };
-      } else {
-        command = { type: 'setActivePanel', panelId: pick(panels).id };
-      }
-
+      const { command, panelIds } = randomCommand(state, random, run);
       const context = `${run}: ${JSON.stringify(command)} sobre ${sketch(state)}`;
+
       state = applyCommand(state, command);
 
       expect(problems(state), context).toEqual([]);
@@ -794,9 +728,9 @@ describe('applyCommand', () => {
           .map((panel) => panel.id)
           .sort(),
         context,
-      ).toEqual(expected.sort());
+      ).toEqual(panelIds.sort());
     }
 
-    expect(created).toBeGreaterThan(300);
+    expect(state.nextId).toBeGreaterThan(300);
   });
 });
