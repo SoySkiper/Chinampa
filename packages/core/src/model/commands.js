@@ -107,6 +107,28 @@ import { deserializeLayout } from './serialize.js';
  */
 
 /**
+ * Intercambia dos paneles: cada uno pasa a ocupar el sitio del otro, en su
+ * grupo y entre sus pestañas. Los grupos no cambian. `panelId` queda a la
+ * vista y su grupo recibe el foco.
+ *
+ * @typedef {Object} SwapPanelsCommand
+ * @property {'swapPanels'} type
+ * @property {string} panelId
+ * @property {string} withPanelId
+ */
+
+/**
+ * Intercambia dos grupos de sitio, cada uno con todos sus paneles. El reparto
+ * del espacio no cambia: cada grupo ocupa el hueco que tenía el otro.
+ * `groupId` recibe el foco.
+ *
+ * @typedef {Object} SwapGroupsCommand
+ * @property {'swapGroups'} type
+ * @property {string} groupId
+ * @property {string} withGroupId
+ */
+
+/**
  * Opciones de un grupo que se quieren cambiar. Una opción con valor
  * `undefined` se quita, y el grupo vuelve a usar el valor por defecto.
  *
@@ -164,9 +186,10 @@ import { deserializeLayout } from './serialize.js';
  */
 
 /**
- * @typedef {AddPanelCommand | RemovePanelCommand | MovePanelCommand | UpdatePanelCommand
- *   | MoveGroupCommand | UpdateGroupCommand | RemoveGroupCommand | SetActivePanelCommand
- *   | SetActiveGroupCommand | SetSizesCommand | LoadCommand} LayoutCommand
+ * @typedef {AddPanelCommand | RemovePanelCommand | MovePanelCommand | SwapPanelsCommand
+ *   | UpdatePanelCommand | MoveGroupCommand | SwapGroupsCommand | UpdateGroupCommand
+ *   | RemoveGroupCommand | SetActivePanelCommand | SetActiveGroupCommand | SetSizesCommand
+ *   | LoadCommand} LayoutCommand
  */
 
 /**
@@ -564,6 +587,54 @@ function setActivePanel(state, command) {
 
 /**
  * @param {LayoutState} state
+ * @param {SwapPanelsCommand} command
+ */
+function swapPanels(state, command) {
+  const { panel, group: source } = requirePanel(state, command.panelId);
+  const { panel: other, group: destination } = requirePanel(state, command.withPanelId);
+  // Consigo mismo no hay nada que intercambiar: queda a la vista y con el foco.
+  if (panel === other) return setActivePanel(state, { type: 'setActivePanel', panelId: panel.id });
+
+  /** @param {GroupNode} group Uno de los dos grupos, con cada panel en el sitio del otro. */
+  const swapIn = (group) => {
+    const panels = group.panels.map((item) => (item === panel ? other : item === other ? panel : item));
+    // Donde estaba `panel`, el otro hereda que estuviera a la vista.
+    const inherited = group.activePanelId === panel.id ? other.id : group.activePanelId;
+    return createGroup(group.id, panels, group === destination ? panel.id : inherited, group);
+  };
+
+  let root = replaceNode(state.root, destination.id, () => swapIn(destination));
+  if (source !== destination) root = replaceNode(root, source.id, () => swapIn(source));
+  return finish(state, root, destination.id, state.nextId);
+}
+
+/**
+ * @param {LayoutState} state
+ * @param {SwapGroupsCommand} command
+ */
+function swapGroups(state, command) {
+  const first = requireGroup(state, command.groupId);
+  const second = requireGroup(state, command.withGroupId);
+
+  /**
+   * @param {LayoutNode} node
+   * @returns {LayoutNode | null}
+   */
+  const swapIn = (node) => {
+    if (node === first) return second;
+    if (node === second) return first;
+    if (node.type === 'group') return node;
+
+    const children = node.children.map(swapIn);
+    const changed = children.some((child, index) => child !== node.children[index]);
+    return changed ? createBranch(node.id, node.orientation, children, node.sizes) : node;
+  };
+
+  return finish(state, state.root && swapIn(state.root), first.id, state.nextId);
+}
+
+/**
+ * @param {LayoutState} state
  * @param {SetSizesCommand} command
  */
 function setSizes(state, command) {
@@ -605,10 +676,14 @@ export function applyCommand(state, command) {
       return removePanel(state, command);
     case 'movePanel':
       return movePanel(state, command);
+    case 'swapPanels':
+      return swapPanels(state, command);
     case 'updatePanel':
       return updatePanel(state, command);
     case 'moveGroup':
       return moveGroupNode(state, requireGroup(state, command.groupId), resolveTarget(state, command.target));
+    case 'swapGroups':
+      return swapGroups(state, command);
     case 'updateGroup':
       return updateGroup(state, command);
     case 'removeGroup':
