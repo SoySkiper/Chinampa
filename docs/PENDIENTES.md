@@ -24,7 +24,8 @@ Actualizado el 5 de diciembre de 2026.
   modelo del árbol, grid, dock, drag & drop), fusionados en `main`. Los
   pasos 3 a 7 entraron con los pull requests 1 a 5 de GitHub.
 - **Hecho:** intercambio de cámaras en un mosaico (D-07), que completa el
-  paso 7, en la rama `feature/dnd-intercambio`, sin subir: 669 tests
+  paso 7, en la rama `feature/dnd-intercambio`, subida a GitHub y a la
+  espera de que el usuario abra y fusione su pull request: 669 tests
   unitarios, 71 e2e y 14,30 KB gzip de 25.
 - **Siguiente:** paso 8, API pública, serialización y eventos: revisar los
   nombres antes de congelarlos y resolver los pendientes de su tabla.
