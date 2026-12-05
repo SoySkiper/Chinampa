@@ -720,6 +720,142 @@ describe('createDock', () => {
     });
   });
 
+  describe('eventos', () => {
+    /**
+     * Apunta, en orden, todo lo que emite el dock: `+id` y `-id` para los
+     * paneles que entran y salen, `antes→después` para el panel activo y el
+     * tipo del comando para el cambio de layout.
+     *
+     * @param {Dock} dock
+     */
+    const record = (dock) => {
+      /** @type {string[]} */
+      const log = [];
+      dock.onDidAddPanel(({ panel }) => log.push(`+${panel.id}`));
+      dock.onDidRemovePanel(({ panel }) => log.push(`-${panel.id}`));
+      dock.onDidActivePanelChange(({ panel, previous }) => log.push(`${previous?.id ?? '∅'}→${panel?.id ?? '∅'}`));
+      dock.onDidLayoutChange(({ command }) => log.push(command.type));
+      return log;
+    };
+
+    it('avisa de cada panel que entra, con el cambio ya pintado', () => {
+      const { dock } = setup();
+      /** @type {unknown[]} */
+      const seen = [];
+      dock.onDidAddPanel(({ panel }) => seen.push([panel.id, panel.title, visible(dock)]));
+
+      dock.model.dispatch({
+        type: 'addPanel',
+        panel: { id: 'nuevo', component: 'texto', title: 'Nuevo' },
+        target: { groupId: 'der' },
+      });
+
+      expect(seen).toEqual([['nuevo', 'Nuevo', ['mapa', 'nuevo']]]);
+    });
+
+    it('avisa de cada panel que sale, y después del nuevo panel activo y del cambio', () => {
+      const { dock } = setup();
+      const log = record(dock);
+
+      dock.model.dispatch({ type: 'removeGroup', groupId: 'izq' });
+
+      expect(log).toEqual(['-mapa', '-lista', 'mapa→camara', 'removeGroup']);
+    });
+
+    it('mover un panel de grupo no lo saca ni lo mete', () => {
+      const { dock } = setup();
+      const log = record(dock);
+
+      dock.model.dispatch({ type: 'movePanel', panelId: 'lista', target: { groupId: 'der' } });
+
+      expect(log).toEqual(['mapa→lista', 'movePanel']);
+    });
+
+    it('el panel activo cambia con la pestaña a la vista y con el foco, no con sus datos', () => {
+      const { dock } = setup();
+      const log = record(dock);
+
+      dock.model.dispatch({ type: 'setActivePanel', panelId: 'lista' });
+      dock.model.dispatch({ type: 'setActiveGroup', groupId: 'der' });
+      dock.model.dispatch({ type: 'setActiveGroup', groupId: 'der' });
+      dock.model.dispatch({ type: 'updatePanel', panelId: 'camara', changes: { title: 'Patio' } });
+
+      expect(log).toEqual(['mapa→lista', 'setActivePanel', 'lista→camara', 'setActiveGroup', 'updatePanel']);
+    });
+
+    it('al cargar otro layout avisa de los que salen y de los que entran, no de los que siguen', () => {
+      const { dock } = setup();
+      const log = record(dock);
+
+      dock.model.fromJSON({
+        version: 1,
+        root: {
+          type: 'group',
+          panels: [
+            { id: 'camara', component: 'texto' },
+            { id: 'otro', component: 'texto' },
+          ],
+        },
+      });
+
+      expect(log).toEqual(['-mapa', '-lista', '+otro', 'mapa→camara', 'load']);
+    });
+
+    it('al quedarse vacío deja de haber panel activo', () => {
+      const { dock } = setup();
+      dock.model.dispatch({ type: 'removeGroup', groupId: 'izq' });
+      const log = record(dock);
+
+      dock.model.dispatch({ type: 'removePanel', panelId: 'camara' });
+
+      expect(log).toEqual(['-camara', 'camara→∅', 'removePanel']);
+    });
+
+    it('si un listener despacha otro comando, los avisos de cada cambio llegan juntos y en orden', () => {
+      const { dock } = setup();
+      const log = record(dock);
+      dock.onDidAddPanel(({ panel }) => {
+        if (panel.id === 'a') dock.model.dispatch({ type: 'addPanel', panel: { id: 'b', component: 'texto' } });
+      });
+
+      dock.model.dispatch({ type: 'addPanel', panel: { id: 'a', component: 'texto' } });
+
+      expect(log).toEqual(['+a', 'mapa→a', 'addPanel', '+b', 'a→b', 'addPanel']);
+    });
+
+    it('el error de un listener va a `onError` y no corta a los demás ni al dock', () => {
+      const { dock, onError } = setup();
+      const error = new Error('listener roto');
+      const after = vi.fn();
+      dock.onDidLayoutChange(() => {
+        throw error;
+      });
+      dock.onDidLayoutChange(after);
+
+      dock.model.dispatch({ type: 'setActivePanel', panelId: 'lista' });
+
+      expect(onError).toHaveBeenCalledWith(error);
+      expect(after).toHaveBeenCalledTimes(1);
+      // El contenido de `lista` se crea al enseñarla: va detrás en el DOM.
+      expect(visible(dock)).toEqual(['camara', 'lista']);
+    });
+
+    it('se pueden dejar de escuchar, y desmontar el dock no avisa de nada', () => {
+      const { dock } = setup();
+      const dropped = vi.fn();
+      const kept = vi.fn();
+      const subscription = dock.onDidLayoutChange(dropped);
+      dock.onDidRemovePanel(kept);
+
+      subscription.dispose();
+      dock.model.dispatch({ type: 'setActivePanel', panelId: 'lista' });
+      dock.dispose();
+
+      expect(dropped).not.toHaveBeenCalled();
+      expect(kept).not.toHaveBeenCalled();
+    });
+  });
+
   describe('opciones', () => {
     it('los grupos miden al menos 100 de ancho y 80 de alto', () => {
       const { dock } = setup();

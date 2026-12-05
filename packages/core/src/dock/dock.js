@@ -2,14 +2,17 @@ import { MessageBus } from '../bus/message-bus.js';
 import { DragController } from '../dnd/drag-controller.js';
 import { Grid } from '../grid/grid.js';
 import { DisposableStore, toDisposable } from '../lifecycle/disposable.js';
+import { Emitter } from '../lifecycle/emitter.js';
 import { rethrowLater, safely } from '../lifecycle/safely.js';
 import { LayoutModel } from '../model/layout-model.js';
+import { diffPanels, getActivePanel } from '../model/layout.js';
 import { GroupView } from './group-view.js';
 import { PanelLayer } from './panel-layer.js';
 
 /** @typedef {import('../dnd/drag-controller.js').DragSource} DragSource */
 /** @typedef {import('../grid/grid.js').GridGroupView} GridGroupView */
 /** @typedef {import('../grid/grid.js').GridRender} GridRender */
+/** @typedef {import('../model/layout-model.js').LayoutChange} LayoutChange */
 /** @typedef {import('../model/layout.js').GroupNode} GroupNode */
 /** @typedef {import('../model/layout.js').PanelState} PanelState */
 /** @typedef {import('../model/serialize.js').LayoutInput} LayoutInput */
@@ -17,6 +20,10 @@ import { PanelLayer } from './panel-layer.js';
 /** @typedef {import('./group-view.js').Insets} Insets */
 /** @typedef {import('./panel-layer.js').PanelFactory} PanelFactory */
 /** @typedef {import('./panel-layer.js').PanelRenderer} PanelRenderer */
+/**
+ * @template T
+ * @typedef {import('../lifecycle/emitter.js').Subscribe<T>} Subscribe
+ */
 
 /**
  * Textos que el dock pone en su interfaz.
@@ -46,8 +53,22 @@ import { PanelLayer } from './panel-layer.js';
  *   defecto, 80.
  * @property {Partial<DockLabels>} [labels]
  * @property {(error: unknown) => void} [onError] Recibe los errores que
- *   lanzan los renderers y las cabeceras propias. Por defecto se relanzan
- *   fuera del pintado, como errores no capturados.
+ *   lanzan los renderers, las cabeceras propias y los listeners de los
+ *   eventos. Por defecto se relanzan fuera del pintado, como errores no
+ *   capturados.
+ */
+
+/**
+ * @typedef {Object} PanelEvent
+ * @property {PanelState} panel
+ */
+
+/**
+ * @typedef {Object} ActivePanelEvent
+ * @property {PanelState | undefined} panel Panel que pasa a ser el activo.
+ *   Falta si el dock se ha quedado vacío.
+ * @property {PanelState | undefined} previous El que lo era hasta ahora, siga
+ *   o no en el dock.
  */
 
 /**
@@ -68,6 +89,17 @@ import { PanelLayer } from './panel-layer.js';
  *   una lista de fuera, tenga su propia asa. El arrastre empieza cuando el
  *   puntero se aleja unos píxeles: hasta entonces sigue siendo una pulsación.
  *   Devuelve `false` si no hay nada que arrastrar.
+ * @property {Subscribe<PanelEvent>} onDidAddPanel Un panel ha entrado en el
+ *   dock, con cualquier comando: añadirlo, soltarlo desde fuera o cargar un
+ *   layout que lo trae. Los eventos se emiten con el cambio ya pintado.
+ * @property {Subscribe<PanelEvent>} onDidRemovePanel Un panel ha salido del
+ *   dock. Moverlo de un grupo a otro no lo saca, y desmontar el dock tampoco
+ *   avisa.
+ * @property {Subscribe<ActivePanelEvent>} onDidActivePanelChange El panel
+ *   activo, el que está a la vista en el grupo con el foco, es otro.
+ * @property {Subscribe<LayoutChange>} onDidLayoutChange Ha cambiado algo del
+ *   layout: es el momento de guardarlo. Se emite después de los otros eventos
+ *   del mismo cambio.
  * @property {(width: number, height: number) => void} layout Ajusta el dock a
  *   ese tamaño. Solo hace falta donde no hay `ResizeObserver`: donde lo hay,
  *   el dock sigue por su cuenta el tamaño de su elemento raíz.
@@ -99,7 +131,7 @@ export function createDock(container, options = {}) {
   const disposables = new DisposableStore();
   // Antes de tocar el DOM: si el layout no es válido, lanza y no queda nada
   // montado.
-  const model = disposables.add(new LayoutModel({ layout: options.layout }));
+  const model = disposables.add(new LayoutModel({ layout: options.layout, onListenerError: onError }));
 
   // `ownerDocument` y no el `document` global: el contenedor puede vivir en una
   // ventana popout, que tiene su propio documento.
@@ -110,6 +142,15 @@ export function createDock(container, options = {}) {
   disposables.add(toDisposable(() => element.remove()));
 
   const bus = disposables.add(new MessageBus());
+
+  /** @type {Emitter<PanelEvent>} */
+  const onDidAddPanel = disposables.add(new Emitter({ onListenerError: onError }));
+  /** @type {Emitter<PanelEvent>} */
+  const onDidRemovePanel = disposables.add(new Emitter({ onListenerError: onError }));
+  /** @type {Emitter<ActivePanelEvent>} */
+  const onDidActivePanelChange = disposables.add(new Emitter({ onListenerError: onError }));
+  /** @type {Emitter<LayoutChange>} */
+  const onDidLayoutChange = disposables.add(new Emitter({ onListenerError: onError }));
 
   /** Id de grupo → su vista. @type {Map<string, GroupView>} */
   const views = new Map();
@@ -156,6 +197,10 @@ export function createDock(container, options = {}) {
       drag.enabled = Boolean(value);
     },
     startDrag: (event, source) => drag.start(event, source),
+    onDidAddPanel: onDidAddPanel.on,
+    onDidRemovePanel: onDidRemovePanel.on,
+    onDidActivePanelChange: onDidActivePanelChange.on,
+    onDidLayoutChange: onDidLayoutChange.on,
     // Hacia abajo: con medio píxel de más, el layout se saldría del contenedor.
     layout: (width, height) => grid?.layout(Math.floor(width), Math.floor(height)),
     dispose: () => disposables.dispose(),
@@ -279,6 +324,21 @@ export function createDock(container, options = {}) {
     layer?.render(render);
     // Si el layout cambia a mitad de un arrastre, su destino también.
     drag.refresh();
+  });
+
+  // Después del grid, para que cada evento llegue con su cambio ya pintado.
+  // Se calculan con los estados del cambio y no con el del modelo: si un
+  // listener despacha otro comando, el modelo ya va por delante.
+  model.onDidChange((change) => {
+    const { added, removed } = diffPanels(change.previous, change.state);
+    for (const panel of removed) onDidRemovePanel.emit({ panel });
+    for (const panel of added) onDidAddPanel.emit({ panel });
+
+    const previous = getActivePanel(change.previous);
+    const panel = getActivePanel(change.state);
+    if (panel?.id !== previous?.id) onDidActivePanelChange.emit({ panel, previous });
+
+    onDidLayoutChange.emit(change);
   });
 
   observer?.observe(element);
