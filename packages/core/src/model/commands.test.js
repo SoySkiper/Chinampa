@@ -423,6 +423,61 @@ describe('movePanel', () => {
   });
 });
 
+describe('swapPanels', () => {
+  /** `H[(a b*) >(c d*)]` */
+  const twoGroups = () => applyCommand(twoTabs(), add('d'));
+
+  it('cada panel pasa al grupo y a la posición del otro', () => {
+    const state = applyCommand(twoGroups(), { type: 'swapPanels', panelId: 'a', withPanelId: 'd' });
+
+    expect(sketch(state)).toBe('H[(d b*) >(c a*)]');
+    expect(problems(state)).toEqual([]);
+  });
+
+  it('el panel queda a la vista, su grupo recibe el foco y el otro hereda que estuviera a la vista', () => {
+    const state = applyCommand(twoGroups(), { type: 'swapPanels', panelId: 'd', withPanelId: 'a' });
+
+    expect(sketch(state)).toBe('H[>(d* b) (c a*)]');
+  });
+
+  it('los grupos conservan su id, sus opciones y su hueco', () => {
+    let start = columns();
+    start = applyCommand(start, { type: 'updateGroup', groupId: groupOf(start, 'a'), changes: { header: 'none' } });
+    start = applyCommand(start, { type: 'setSizes', branchId: rootBranch(start).id, sizes: [100, 200, 300] });
+
+    const state = applyCommand(start, { type: 'swapPanels', panelId: 'a', withPanelId: 'c' });
+
+    expect(sketch(state)).toBe('H[(c*) (b*) >(a*)]');
+    expect(groupOf(state, 'c')).toBe(groupOf(start, 'a'));
+    expect(groupOf(state, 'a')).toBe(groupOf(start, 'c'));
+    expect(findPanel(state, 'c')?.group.header).toBe('none');
+    expect(findPanel(state, 'a')?.group.header).toBeUndefined();
+    expect(rootBranch(state).sizes).toEqual([100, 200, 300]);
+    expect(rootBranch(state).children[1]).toBe(rootBranch(start).children[1]);
+    expect(problems(state)).toEqual([]);
+  });
+
+  it('dentro del mismo grupo intercambia sus posiciones', () => {
+    const start = build(add('a'), add('b'), add('c'));
+
+    expect(sketch(applyCommand(start, { type: 'swapPanels', panelId: 'a', withPanelId: 'c' }))).toBe('>(c b a*)');
+  });
+
+  it('consigo mismo solo queda a la vista y con el foco', () => {
+    const state = applyCommand(twoGroups(), { type: 'swapPanels', panelId: 'a', withPanelId: 'a' });
+
+    expect(sketch(state)).toBe('H[>(a* b) (c d*)]');
+    expect(applyCommand(state, { type: 'swapPanels', panelId: 'a', withPanelId: 'a' })).toBe(state);
+  });
+
+  it('rechaza un panel que no existe', () => {
+    const start = columns();
+
+    expectError(() => applyCommand(start, { type: 'swapPanels', panelId: 'z', withPanelId: 'a' }), 'unknown-panel');
+    expectError(() => applyCommand(start, { type: 'swapPanels', panelId: 'a', withPanelId: 'z' }), 'unknown-panel');
+  });
+});
+
 describe('moveGroup', () => {
   /** `H[(a b*) >(c d*)]` */
   const twoGroups = () => applyCommand(twoTabs(), add('d'));
@@ -534,6 +589,72 @@ describe('moveGroup', () => {
 
   it('rechaza un grupo que no existe', () => {
     expectError(() => applyCommand(columns(), { type: 'moveGroup', groupId: 'z' }), 'unknown-group');
+  });
+});
+
+describe('swapGroups', () => {
+  it('cada grupo ocupa el sitio del otro, con todos sus paneles', () => {
+    const start = applyCommand(twoTabs(), add('d'));
+    expect(sketch(start)).toBe('H[(a b*) >(c d*)]');
+
+    const state = applyCommand(start, {
+      type: 'swapGroups',
+      groupId: groupOf(start, 'a'),
+      withGroupId: groupOf(start, 'c'),
+    });
+
+    expect(sketch(state)).toBe('H[(c d*) >(a b*)]');
+    expect(findPanel(state, 'a')?.group).toBe(findPanel(start, 'a')?.group);
+    expect(findPanel(state, 'c')?.group).toBe(findPanel(start, 'c')?.group);
+    expect(problems(state)).toEqual([]);
+  });
+
+  it('el reparto del espacio no cambia', () => {
+    let start = columns();
+    start = applyCommand(start, { type: 'setSizes', branchId: rootBranch(start).id, sizes: [100, 200, 300] });
+
+    const state = applyCommand(start, {
+      type: 'swapGroups',
+      groupId: groupOf(start, 'a'),
+      withGroupId: groupOf(start, 'c'),
+    });
+
+    expect(sketch(state)).toBe('H[(c*) (b*) >(a*)]');
+    expect(rootBranch(state).id).toBe(rootBranch(start).id);
+    expect(rootBranch(state).sizes).toEqual([100, 200, 300]);
+  });
+
+  it('intercambia grupos de ramas distintas', () => {
+    const start = place(place(build(add('a')), 'b', 'right', 'a'), 'c', 'bottom', 'b');
+    expect(sketch(start)).toBe('H[(a*) V[(b*) >(c*)]]');
+
+    const state = applyCommand(start, {
+      type: 'swapGroups',
+      groupId: groupOf(start, 'a'),
+      withGroupId: groupOf(start, 'c'),
+    });
+
+    expect(sketch(state)).toBe('H[(c*) V[(b*) >(a*)]]');
+    expect(problems(state)).toEqual([]);
+  });
+
+  it('consigo mismo solo recibe el foco', () => {
+    const start = columns();
+    const groupId = groupOf(start, 'a');
+
+    const state = applyCommand(start, { type: 'swapGroups', groupId, withGroupId: groupId });
+
+    expect(state.root).toBe(start.root);
+    expect(state.activeGroupId).toBe(groupId);
+    expect(applyCommand(state, { type: 'swapGroups', groupId, withGroupId: groupId })).toBe(state);
+  });
+
+  it('rechaza un grupo que no existe', () => {
+    const start = columns();
+    const groupId = groupOf(start, 'a');
+
+    expectError(() => applyCommand(start, { type: 'swapGroups', groupId: 'z', withGroupId: groupId }), 'unknown-group');
+    expectError(() => applyCommand(start, { type: 'swapGroups', groupId, withGroupId: 'z' }), 'unknown-group');
   });
 });
 

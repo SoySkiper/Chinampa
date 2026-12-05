@@ -108,7 +108,7 @@ export function randomCommand(state, random, run) {
   });
 
   // Con pocos paneles se añade más; con muchos, se quita más.
-  const kind = panels.length === 0 ? 0 : panels.length > 14 ? 2 + random(1) : random(10);
+  const kind = panels.length === 0 ? 0 : panels.length > 14 ? 2 + random(1) : random(12);
 
   if (kind <= 1) {
     const id = `n${run}`;
@@ -155,6 +155,12 @@ export function randomCommand(state, random, run) {
       command: { type: 'updateGroup', groupId: pick(groups).id, changes: { header: pick([undefined, 'none', 'tabs']) } },
       panelIds,
     };
+  }
+  if (kind === 10) {
+    return { command: { type: 'swapPanels', panelId: pick(panels).id, withPanelId: pick(panels).id }, panelIds };
+  }
+  if (kind === 11) {
+    return { command: { type: 'swapGroups', groupId: pick(groups).id, withGroupId: pick(groups).id }, panelIds };
   }
   return { command: { type: 'setActivePanel', panelId: pick(panels).id }, panelIds };
 }

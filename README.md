@@ -175,12 +175,15 @@ se arrastra. El layout solo cambia al soltar, con un único comando.
 | --- | --- |
 | Sobre una cabecera | Entra en ese grupo. Entre dos pestañas, en esa posición. |
 | En el centro de un grupo | Entra en ese grupo, detrás de sus paneles. |
+| En el centro de un grupo sin cabecera | Se intercambia con lo que hay: cada uno ocupa el sitio del otro. |
 | Cerca de un lado de un grupo (la cuarta parte de su ancho o de su alto) | Ocupa un hueco nuevo a ese lado. |
 | A menos de 16 px de un borde del dock | Ocupa un hueco nuevo a ese lado del layout entero. |
 | Fuera del dock, o después de pulsar Escape | Nada: el arrastre se cancela. |
 
-- Un grupo sin cabecera no tiene centro: solo admite soltar a sus lados. Sin
-  pestañas no habría forma de elegir entre sus paneles.
+- Un grupo sin cabecera no apila paneles, porque sin pestañas no habría forma
+  de elegir entre ellos. Por eso en un mosaico, al soltar una cámara sobre
+  otra, las dos se intercambian y la cuadrícula no cambia. Un panel nuevo no
+  tiene con qué intercambiarse: solo cabe a los lados.
 - Sobre una cabecera manda la cabecera, también junto al borde del dock.
 - El contenido no se recarga al soltarlo, y el arrastre pasa por encima de
   los iframes sin perderse.
@@ -218,8 +221,8 @@ cameraList.addEventListener('pointerdown', (event) => {
 
 | `source` | Qué hace al soltar |
 | --- | --- |
-| `{ panelId }` | Mueve ese panel (`movePanel`). |
-| `{ groupId }` | Mueve ese grupo (`moveGroup`). |
+| `{ panelId }` | Mueve ese panel (`movePanel`) o lo intercambia con otro (`swapPanels`). |
+| `{ groupId }` | Mueve ese grupo (`moveGroup`) o lo intercambia con otro (`swapGroups`). |
 | `{ panel }` | Añade un panel nuevo (`addPanel`). También sirve con el layout vacío. |
 
 - `startDrag` devuelve `false` si no hay nada que arrastrar: el arrastre está
@@ -353,8 +356,10 @@ model.fromJSON(JSON.parse(localStorage.getItem('layout')));
 | `addPanel` | Añade un panel a un grupo, o en un hueco nuevo a un lado. |
 | `removePanel` | Quita un panel. Si era el único de su grupo, el grupo desaparece. |
 | `movePanel` | Mueve un panel a otro grupo, a otra posición o a un hueco nuevo. |
+| `swapPanels` | Intercambia dos paneles: cada uno ocupa el sitio del otro. Los grupos no cambian. |
 | `updatePanel` | Cambia el título, el componente o los parámetros de un panel. |
 | `moveGroup` | Mueve un grupo entero, o pasa sus paneles a otro grupo. |
+| `swapGroups` | Intercambia dos grupos de sitio, sin cambiar el reparto del espacio. |
 | `updateGroup` | Cambia opciones de un grupo, como su cabecera. |
 | `removeGroup` | Quita un grupo con todos sus paneles. |
 | `setActivePanel` | Pone un panel a la vista y da el foco a su grupo. |
@@ -371,6 +376,12 @@ El destino de `addPanel`, `movePanel` y `moveGroup` es
 - Sin `groupId`, `center` se refiere al grupo con el foco y un borde se
   refiere al layout entero.
 - `index` es la posición entre los paneles del grupo, solo con `center`.
+
+Los intercambios no llevan destino, sino los dos ids:
+`{ type: 'swapPanels', panelId, withPanelId }` y
+`{ type: 'swapGroups', groupId, withGroupId }`. El primero de los dos es el
+que recibe el foco. Sirven para reordenar un mosaico sin cambiar su
+cuadrícula.
 
 Un comando que no es válido lanza `LayoutError` y no cambia nada.
 

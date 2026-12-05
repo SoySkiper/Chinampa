@@ -9,6 +9,7 @@ import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
 /** @typedef {import('../model/commands.js').LayoutCommand} LayoutCommand */
 /** @typedef {import('../model/commands.js').LayoutTarget} LayoutTarget */
 /** @typedef {import('../model/layout-model.js').LayoutModel} LayoutModel */
+/** @typedef {import('../model/layout.js').GroupNode} GroupNode */
 /** @typedef {import('../model/layout.js').LayoutState} LayoutState */
 /** @typedef {import('../model/layout.js').NewPanel} NewPanel */
 
@@ -94,6 +95,24 @@ function commandFor(source, target) {
   if ('panel' in source) return { type: 'addPanel', panel: source.panel, target };
   if ('panelId' in source) return { type: 'movePanel', panelId: source.panelId, target };
   return { type: 'moveGroup', groupId: source.groupId, target };
+}
+
+/**
+ * Comando que intercambia lo que se arrastra con lo que hay en `group`.
+ *
+ * @param {DragSource} source
+ * @param {GroupNode} group
+ * @returns {LayoutCommand | undefined} `undefined` si no hay con qué: es un
+ *   panel nuevo, o lo que se arrastra ya está en ese grupo.
+ */
+function swapFor(source, group) {
+  if ('groupId' in source) {
+    return source.groupId === group.id
+      ? undefined
+      : { type: 'swapGroups', groupId: source.groupId, withGroupId: group.id };
+  }
+  if ('panel' in source || group.panels.some((panel) => panel.id === source.panelId)) return undefined;
+  return { type: 'swapPanels', panelId: source.panelId, withPanelId: group.activePanelId };
 }
 
 /**
@@ -316,6 +335,8 @@ export class DragController {
     let target = {};
     /** Marca entre dos pestañas, si se suelta en una cabecera. @type {Rect | null} */
     let mark = null;
+    /** Intercambio, si se suelta en el centro de un grupo sin cabecera. @type {LayoutCommand | undefined} */
+    let swap;
 
     if (layout) {
       const groupId = groupAt(layout, x, y);
@@ -347,12 +368,18 @@ export class DragController {
         }
       } else {
         const edge = edgeAt(width, height, x, y, ROOT_EDGE);
-        const body = { x: rect.x, y: rect.y + header, width: rect.width, height: rect.height - header };
-        target = edge
-          ? { position: edge }
-          : // Sin cabecera no hay forma de elegir entre varios paneles: un
-            // grupo así solo admite soltar a sus lados.
-            { groupId: group.id, position: zoneAt(body, x, y, view.hasHeader) };
+        if (edge) {
+          target = { position: edge };
+        } else {
+          // Sin cabecera no hay forma de elegir entre varios paneles, así que
+          // un grupo así no apila: en su centro, lo que se arrastra se
+          // intercambia con lo que tiene. Un panel nuevo no tiene con qué, y
+          // solo cabe a sus lados.
+          const body = { x: rect.x, y: rect.y + header, width: rect.width, height: rect.height - header };
+          const position = zoneAt(body, x, y, view.hasHeader || !('panel' in source));
+          target = { groupId: group.id, position };
+          if (position === 'center' && !view.hasHeader) swap = swapFor(source, group);
+        }
       }
 
       if (target.position === 'center' && 'panelId' in source) {
@@ -373,7 +400,7 @@ export class DragController {
     const previous = session.drop;
     if (previous && previous.key === key && previous.render === render) return previous;
 
-    const command = commandFor(source, target);
+    const command = swap ?? commandFor(source, target);
     /** @type {LayoutState} */
     let next;
     try {
