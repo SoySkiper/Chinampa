@@ -1,0 +1,386 @@
+/**
+ * Estado del layout: un árbol de datos planos, inmutable y serializable.
+ * Funciones puras, sin DOM.
+ *
+ * El árbol está siempre normalizado:
+ * - Un grupo tiene al menos un panel, y su panel activo es uno de ellos.
+ * - Una rama tiene al menos dos hijos.
+ * - Ningún hijo de una rama es otra rama con su misma orientación.
+ *
+ * Nada se modifica: cada cambio crea nodos nuevos para el camino afectado y
+ * comparte el resto del árbol. Por eso basta comparar con `===` para saber si
+ * una parte ha cambiado.
+ */
+
+/**
+ * - `horizontal`: los hijos van uno al lado de otro.
+ * - `vertical`: los hijos van apilados.
+ *
+ * @typedef {'horizontal' | 'vertical'} Orientation
+ */
+
+/**
+ * - `unknown-panel`, `unknown-group`, `unknown-branch`: se nombra algo que no
+ *   está en el layout.
+ * - `duplicate-id`: ya hay un panel o un nodo con ese id.
+ * - `invalid-command`: el comando está mal formado.
+ * - `invalid-layout`: el layout que se intenta cargar no es válido.
+ *
+ * @typedef {'unknown-panel' | 'unknown-group' | 'unknown-branch' | 'duplicate-id'
+ *   | 'invalid-command' | 'invalid-layout'} LayoutErrorCode
+ */
+
+export class LayoutError extends Error {
+  /**
+   * @param {LayoutErrorCode} code
+   * @param {string} message
+   */
+  constructor(code, message) {
+    super(message);
+    this.name = 'LayoutError';
+    /** @type {LayoutErrorCode} */
+    this.code = code;
+  }
+}
+
+/**
+ * Descripción serializable de un panel. El modelo solo usa `id`; el resto lo
+ * interpreta quien pinta el panel.
+ *
+ * @typedef {Object} PanelState
+ * @property {string} id Único entre los paneles del layout.
+ * @property {string} [component] Nombre del renderer que pinta el contenido.
+ * @property {string} [title]
+ * @property {unknown} [params] Datos planos para el renderer. No se copian ni
+ *   se congelan: para cambiarlos se usa el comando `updatePanel`.
+ */
+
+/**
+ * Hoja del árbol: paneles que comparten un mismo hueco, con uno a la vista.
+ *
+ * @typedef {Object} GroupNode
+ * @property {'group'} type
+ * @property {string} id Único entre los nodos del layout.
+ * @property {readonly PanelState[]} panels Al menos uno.
+ * @property {string} activePanelId Panel a la vista.
+ */
+
+/**
+ * Rama del árbol: reparte su hueco entre sus hijos a lo largo de un eje.
+ *
+ * @typedef {Object} BranchNode
+ * @property {'branch'} type
+ * @property {string} id Único entre los nodos del layout.
+ * @property {Orientation} orientation
+ * @property {readonly LayoutNode[]} children Al menos dos.
+ * @property {readonly number[]} sizes Peso de cada hijo. Solo importa la
+ *   proporción entre hermanos; lo habitual es guardar los píxeles del último
+ *   layout.
+ */
+
+/** @typedef {GroupNode | BranchNode} LayoutNode */
+
+/**
+ * @typedef {Object} LayoutState
+ * @property {LayoutNode | null} root `null` si no hay ningún panel.
+ * @property {string | null} activeGroupId Grupo que tiene el foco. Solo es
+ *   `null` si no hay ningún panel.
+ * @property {number} nextId Contador con el que se generan los ids.
+ */
+
+/**
+ * @typedef {Object} PanelLocation
+ * @property {PanelState} panel
+ * @property {GroupNode} group Grupo que lo contiene.
+ * @property {number} index Posición del panel dentro del grupo.
+ */
+
+/**
+ * @typedef {Object} LayoutIndex
+ * @property {Map<string, LayoutNode>} nodes Id de nodo → nodo.
+ * @property {Map<string, BranchNode>} parents Id de nodo → rama que lo contiene.
+ * @property {Map<string, GroupNode>} panelGroups Id de panel → su grupo.
+ * @property {readonly GroupNode[]} groups Grupos en orden de lectura.
+ */
+
+/**
+ * @typedef {Object} IdSource
+ * @property {() => number} next Valor actual del contador.
+ * @property {(prefix: 'g' | 'b') => string} node Id para un grupo o una rama.
+ * @property {() => string} panel Id para un panel.
+ */
+
+const PANEL_KEYS = ['id', 'component', 'title', 'params'];
+
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+export function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Un peso válido para `sizes`: un número finito, cero o positivo.
+ *
+ * @param {unknown} value
+ * @returns {value is number}
+ */
+export function isSize(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+/**
+ * Valida la descripción de un panel y devuelve una copia inmutable.
+ *
+ * @param {unknown} data
+ * @param {() => string} generateId Se llama si `data` no trae `id`.
+ * @param {LayoutErrorCode} code Código del error si `data` no es válida.
+ * @returns {PanelState}
+ */
+export function createPanel(data, generateId, code) {
+  if (!isRecord(data)) {
+    throw new LayoutError(code, 'Un panel tiene que ser un objeto');
+  }
+  for (const key of Object.keys(data)) {
+    if (!PANEL_KEYS.includes(key)) {
+      throw new LayoutError(code, `Un panel no admite la propiedad "${key}"`);
+    }
+  }
+
+  const { id = generateId(), component, title, params } = data;
+  if (typeof id !== 'string' || id === '') {
+    throw new LayoutError(code, 'El id de un panel tiene que ser un texto no vacío');
+  }
+  if (component !== undefined && typeof component !== 'string') {
+    throw new LayoutError(code, `El panel "${id}" tiene un \`component\` que no es un texto`);
+  }
+  if (title !== undefined && typeof title !== 'string') {
+    throw new LayoutError(code, `El panel "${id}" tiene un \`title\` que no es un texto`);
+  }
+
+  /** @type {PanelState} */
+  const panel = { id };
+  if (component !== undefined) panel.component = component;
+  if (title !== undefined) panel.title = title;
+  if (params !== undefined) panel.params = params;
+  return Object.freeze(panel);
+}
+
+/**
+ * @param {string} id
+ * @param {readonly PanelState[]} panels Al menos uno.
+ * @param {string} activePanelId Tiene que ser uno de `panels`.
+ * @returns {GroupNode}
+ */
+export function createGroup(id, panels, activePanelId) {
+  return Object.freeze({
+    type: 'group',
+    id,
+    panels: Object.isFrozen(panels) ? panels : Object.freeze([...panels]),
+    activePanelId,
+  });
+}
+
+/**
+ * Crea una rama normalizada a partir de hijos que ya lo están.
+ *
+ * - Descarta los hijos `null`.
+ * - Si un hijo es una rama con la misma orientación, lo sustituye por sus
+ *   hijos, que se reparten el peso que tenía.
+ * - Si queda un solo hijo, lo devuelve en lugar de la rama. Si no queda
+ *   ninguno, devuelve `null`.
+ *
+ * @param {string} id
+ * @param {Orientation} orientation
+ * @param {readonly (LayoutNode | null)[]} children
+ * @param {readonly number[]} sizes Un peso por cada elemento de `children`.
+ * @returns {LayoutNode | null}
+ */
+export function createBranch(id, orientation, children, sizes) {
+  /** @type {LayoutNode[]} */
+  const nextChildren = [];
+  /** @type {number[]} */
+  const nextSizes = [];
+
+  children.forEach((child, index) => {
+    if (!child) return;
+
+    if (child.type === 'branch' && child.orientation === orientation) {
+      const total = child.sizes.reduce((sum, size) => sum + size, 0);
+      child.children.forEach((grandchild, grandchildIndex) => {
+        nextChildren.push(grandchild);
+        nextSizes.push(
+          total > 0
+            ? (sizes[index] * child.sizes[grandchildIndex]) / total
+            : sizes[index] / child.children.length,
+        );
+      });
+      return;
+    }
+
+    nextChildren.push(child);
+    nextSizes.push(sizes[index]);
+  });
+
+  if (nextChildren.length === 0) return null;
+  if (nextChildren.length === 1) return nextChildren[0];
+  return Object.freeze({
+    type: 'branch',
+    id,
+    orientation,
+    children: Object.freeze(nextChildren),
+    sizes: Object.freeze(nextSizes),
+  });
+}
+
+/**
+ * @param {LayoutNode | null} root
+ * @param {string | null} activeGroupId Si no es un grupo de `root`, se usa el
+ *   primero.
+ * @param {number} nextId
+ * @returns {LayoutState}
+ */
+export function createState(root, activeGroupId, nextId) {
+  /** @type {string | null} */
+  let active = null;
+  if (root) {
+    const { nodes, groups } = indexLayout(root);
+    const isGroup = activeGroupId !== null && nodes.get(activeGroupId)?.type === 'group';
+    active = isGroup ? activeGroupId : groups[0].id;
+  }
+  return Object.freeze({ root, activeGroupId: active, nextId });
+}
+
+/** Layout sin paneles. */
+export const EMPTY_LAYOUT = createState(null, null, 1);
+
+/**
+ * Genera ids que no están en uso. El contador solo avanza: el id de un nodo
+ * que se quitó no se vuelve a dar.
+ *
+ * @param {number} start
+ * @param {(id: string) => boolean} isNodeTaken
+ * @param {(id: string) => boolean} isPanelTaken
+ * @returns {IdSource}
+ */
+export function createIdSource(start, isNodeTaken, isPanelTaken) {
+  let counter = start;
+
+  /**
+   * @param {string} prefix
+   * @param {(id: string) => boolean} isTaken
+   */
+  const generate = (prefix, isTaken) => {
+    let id;
+    do {
+      id = `${prefix}${counter++}`;
+    } while (isTaken(id));
+    return id;
+  };
+
+  return {
+    next: () => counter,
+    node: (prefix) => generate(prefix, isNodeTaken),
+    panel: () => generate('p', isPanelTaken),
+  };
+}
+
+/** @type {WeakMap<LayoutNode, LayoutIndex>} */
+const indexes = new WeakMap();
+
+/**
+ * @param {LayoutNode} node
+ * @param {LayoutIndex & { groups: GroupNode[] }} index
+ */
+function addToIndex(node, index) {
+  index.nodes.set(node.id, node);
+
+  if (node.type === 'group') {
+    index.groups.push(node);
+    for (const panel of node.panels) index.panelGroups.set(panel.id, node);
+    return;
+  }
+
+  for (const child of node.children) {
+    index.parents.set(child.id, node);
+    addToIndex(child, index);
+  }
+}
+
+/**
+ * Índice de un árbol para buscar por id. Se calcula una sola vez por árbol:
+ * como los nodos son inmutables, no caduca.
+ *
+ * @param {LayoutNode} root
+ * @returns {LayoutIndex}
+ */
+export function indexLayout(root) {
+  let index = indexes.get(root);
+  if (!index) {
+    /** @type {GroupNode[]} */
+    const groups = [];
+    const building = { nodes: new Map(), parents: new Map(), panelGroups: new Map(), groups };
+    addToIndex(root, building);
+    Object.freeze(groups);
+    index = building;
+    indexes.set(root, index);
+  }
+  return index;
+}
+
+/**
+ * @param {LayoutState} state
+ * @param {string} groupId
+ * @returns {GroupNode | undefined}
+ */
+export function findGroup(state, groupId) {
+  const node = state.root ? indexLayout(state.root).nodes.get(groupId) : undefined;
+  return node?.type === 'group' ? node : undefined;
+}
+
+/**
+ * @param {LayoutState} state
+ * @param {string} branchId
+ * @returns {BranchNode | undefined}
+ */
+export function findBranch(state, branchId) {
+  const node = state.root ? indexLayout(state.root).nodes.get(branchId) : undefined;
+  return node?.type === 'branch' ? node : undefined;
+}
+
+/**
+ * Busca un panel y dice en qué grupo y en qué posición está.
+ *
+ * @param {LayoutState} state
+ * @param {string} panelId
+ * @returns {PanelLocation | undefined}
+ */
+export function findPanel(state, panelId) {
+  const group = state.root ? indexLayout(state.root).panelGroups.get(panelId) : undefined;
+  if (!group) return undefined;
+
+  const index = group.panels.findIndex((panel) => panel.id === panelId);
+  return { panel: group.panels[index], group, index };
+}
+
+/**
+ * Grupos del layout en orden de lectura: de izquierda a derecha y de arriba
+ * abajo, según el árbol.
+ *
+ * @param {LayoutState} state
+ * @returns {readonly GroupNode[]}
+ */
+export function getGroups(state) {
+  return state.root ? indexLayout(state.root).groups : [];
+}
+
+/**
+ * Todos los paneles del layout, en el orden de sus grupos.
+ *
+ * @param {LayoutState} state
+ * @returns {PanelState[]}
+ */
+export function getPanels(state) {
+  return getGroups(state).flatMap((group) => group.panels);
+}
