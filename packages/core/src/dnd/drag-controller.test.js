@@ -498,10 +498,60 @@ describe('DragController', () => {
   describe('grupo sin cabecera', () => {
     const views = { der: { hasHeader: false, insets: { top: 0, right: 0, bottom: 0, left: 0 } } };
 
-    it('no admite soltar en su centro: gana el lado más cercano', () => {
+    it('en su centro, un panel se intercambia con el que tiene', () => {
+      const { model, dragTo } = setup({ views });
+      const changes = vi.fn();
+      model.onDidChange(changes);
+
+      dragTo({ panelId: 'b' }, 550, 300);
+
+      expect(sketch(model.state)).toBe('H[(a* c) >(b*)]');
+      expect(changes).toHaveBeenCalledTimes(1);
+      expect(changes.mock.calls[0][0].command).toEqual({ type: 'swapPanels', panelId: 'b', withPanelId: 'c' });
+    });
+
+    it('en su centro, un grupo se intercambia con él y cada uno ocupa el hueco del otro', () => {
+      const { model, dragTo } = setup({ views });
+      const changes = vi.fn();
+      model.onDidChange(changes);
+
+      dragTo({ groupId: 'izq' }, 550, 300);
+
+      expect(sketch(model.state)).toBe('H[(c*) >(a* b)]');
+      expect(changes.mock.calls[0][0].command).toEqual({ type: 'swapGroups', groupId: 'izq', withGroupId: 'der' });
+    });
+
+    it('al intercambiar enseña el hueco entero del grupo', () => {
+      for (const source of [{ panelId: 'b' }, { groupId: 'izq' }]) {
+        const { press, move, shown } = setup({ views });
+        press(source, 40, 10);
+
+        move(550, 300);
+
+        expect(shown()).toEqual([300, 0, 500, 600]);
+      }
+    });
+
+    it('un panel nuevo no tiene con qué intercambiarse: gana el lado más cercano', () => {
       const { model, dragTo } = setup({ views });
 
-      dragTo({ panelId: 'b' }, 560, 300);
+      dragTo({ panel: { id: 'n' } }, 560, 300);
+
+      expect(sketch(model.state)).toBe('H[(a* b) (c*) >(n*)]');
+    });
+
+    it('soltar un panel en el centro de su propio grupo lo deja donde estaba', () => {
+      const { model, dragTo } = setup({ views });
+
+      dragTo({ panelId: 'c' }, 550, 300);
+
+      expect(sketch(model.state)).toBe('H[(a* b) >(c*)]');
+    });
+
+    it('a sus lados sigue abriendo un hueco nuevo', () => {
+      const { model, dragTo } = setup({ views });
+
+      dragTo({ panelId: 'b' }, 780, 300);
 
       expect(sketch(model.state)).toBe('H[(a*) (c*) >(b*)]');
     });
