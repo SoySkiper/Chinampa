@@ -126,12 +126,37 @@ revisar hasta el paso 8, cuando se congela la API pública.
 7. **El splitview no observa su contenedor.** Quien lo usa llama a `layout`.
    Así habrá un solo `ResizeObserver` en la raíz del dock.
 
+## Decisiones del modelo
+
+El modelo está en `packages/core/src/model/`.
+
+1. **El estado es inmutable.** Cada comando crea nodos nuevos para el camino
+   afectado y comparte el resto. La vista sabe qué ha cambiado comparando con
+   `===`, y deshacer es volver a un estado anterior.
+2. **Un comando es un objeto de datos planos** y `applyCommand(state, command)`
+   es una función pura. Así los comandos se pueden registrar o enviar a otra
+   ventana. Un comando que no cambia nada devuelve el mismo estado.
+3. **El árbol está siempre normalizado:** un grupo tiene al menos un panel,
+   una rama tiene al menos dos hijos y ninguna rama contiene otra con su
+   misma orientación.
+4. **Las ramas guardan pesos, no píxeles.** Solo importa la proporción entre
+   hermanos, así que un layout guardado sirve para cualquier tamaño de
+   ventana.
+5. **Los ids no se reutilizan.** Grupos y ramas reciben un id generado con un
+   contador que forma parte del estado. La vista los usa para saber qué nodo
+   es el mismo después de un cambio.
+6. **Cargar es estricto con la estructura y tolerante con lo deducible.**
+   `deserializeLayout` rechaza lo que no entiende y completa ids, pesos y
+   foco. Por eso un layout inicial se puede escribir a mano.
+7. **`LayoutModel` entrega los cambios en orden**, aunque un listener
+   despache otro comando.
+
 ## Orden de construcción
 
 - [x] 1. Herramientas: monorepo, build, tipos, tests unitarios y e2e
 - [x] 2. Base: `Emitter`, `Disposable` y bus de mensajes
 - [x] 3. Splitview en una dimensión
-- [ ] 4. Modelo del árbol
+- [x] 4. Modelo del árbol
 - [ ] 5. Grid
 - [ ] 6. Dock: grupos, cabeceras opcionales y paneles
 - [ ] 7. Drag & drop

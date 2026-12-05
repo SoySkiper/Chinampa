@@ -21,8 +21,12 @@ El diseño y sus motivos no van aquí, sino en [ARCHITECTURE.md](ARCHITECTURE.md
 Actualizado el 5 de diciembre de 2026.
 
 - **Hecho:** pasos 1 a 3 del plan (herramientas, base y bus, splitview),
-  fusionados en `main`.
-- **Siguiente:** paso 4, el modelo del árbol.
+  fusionados en `main`. El paso 3 entró con el pull request 1 de GitHub.
+- **Hecho:** paso 4 (modelo del árbol), en la rama `feature/layout-model`,
+  subida y pendiente de integrarse en `main` (ver D-03): 289 tests unitarios,
+  7 e2e y 7,22 KB gzip de 25.
+- **Siguiente:** paso 5, el grid. Tiene que suscribirse a
+  `LayoutModel.onDidChange` y comparar `previous` con `state` por id de nodo.
 - **Comprobar que todo pasa:** `npm run check` y, para los e2e,
   `PW_CHANNEL=msedge npm run e2e`.
 - **Ver qué hay sin subir:** `git status -sb` y `git log --oneline origin/main..main`.
@@ -31,9 +35,9 @@ Actualizado el 5 de diciembre de 2026.
 
 | Id | Decisión | Por qué importa |
 | --- | --- | --- |
-| D-01 | Reescribir el autor de los 10 commits subidos el 5 de diciembre de 2026 (de `8249bcc` a `ccb865d`). | Llevan el correo de empresa, que queda visible en GitHub, y no se asocian a la cuenta `SoySkiper`. Corregirlo cambia sus hashes y obliga a un `push --force`. Los commits nuevos ya salen con `soyskiper@gmail.com`, configurado solo en este repo. |
+| D-06 | Qué hacer con los commits originales que GitHub conserva en el pull request 1. | La reescritura de D-01 limpió las ramas, pero `refs/pull/1/head` sigue apuntando a los commits antiguos, con el correo de empresa a la vista en la pestaña de commits de ese PR. Un PR no se puede borrar: solo lo quita el soporte de GitHub, o borrar el repositorio y volver a crearlo. |
 | D-02 | Prefijo de las clases y variables CSS: `dock-` (actual) o `chinampa-`. | Cuanto más CSS haya, más cuesta cambiarlo. Conviene cerrarlo antes del paso 6. |
-| D-03 | Cómo se integra cada paso: fusión local con avance rápido (como el paso 3) o pull request en GitHub. | Define si hay revisión antes de llegar a `main`. |
+| D-03 | Cómo se integra cada paso: pull request en GitHub (como el paso 3) o fusión local. | Define si hay revisión antes de llegar a `main`. Mientras no se decida, cada paso se deja en su rama, subida y sin fusionar. |
 | D-04 | Publicación en npm: comprobar que el scope `@chinampa` está libre y decidir cuándo quitar `"private": true`. | Si el scope está ocupado hay que renombrar los paquetes. Conviene saberlo antes del paso 8. |
 | D-05 | Borrar la carpeta antigua `proyects\dock-engine` y la rama remota `feature/splitview`, ya fusionada. | Solo limpieza. |
 
@@ -47,10 +51,16 @@ Actualizado el 5 de diciembre de 2026.
 | T-02 | `Splitview.removeView` saca el elemento de la vista del DOM. Mover un grupo de un splitview a otro lo cambia de padre, y eso recarga los iframes. Se resuelve con el modo de render `always` (decisión 6 de R3). |
 | T-03 | El `ResizeObserver` único en la raíz del dock está decidido pero no hecho: hoy lo crea el playground. |
 
+| T-13 | El modelo guarda pesos, no píxeles. El grid tiene que despachar `setSizes` con los píxeles del splitview cuando el usuario arrastra un sash, y no al redimensionar la ventana. |
+
 ### Para el paso 6: dock
 
 | Id | Pendiente |
 | --- | --- |
+| T-14 | `GroupNode` no tiene opciones de cabecera (R3: pestañas, oculta, componente propio, sashes bloqueados). Faltan esas propiedades y un comando `updateGroup`. |
+| T-15 | El modelo no admite grupos vacíos: al quedarse sin paneles, el grupo desaparece. Decidir si un mosaico de cámaras necesita huecos vacíos que conserven su sitio. |
+| T-16 | Al añadir un panel a un lado no se puede pedir su tamaño inicial: recibe la mitad del destino o la media de los huecos. Hace falta para una barra lateral de ancho fijo. |
+| T-17 | Al cerrar el panel a la vista se activa el que ocupa su sitio. Valorar activar el último que se usó. |
 | T-04 | Probar cada reproductor de cámara (`<video>`, WebRTC, HLS, iframe) al cambiar de padre en el DOM, para decidir qué modo de render necesita. |
 | T-05 | `createDock` es un esqueleto: monta el elemento raíz y el bus, pero no usa `Splitview`. |
 
@@ -80,4 +90,4 @@ Actualizado el 5 de diciembre de 2026.
 
 | Id | Qué | Cuándo |
 | --- | --- | --- |
-| — | Todavía nada. | — |
+| D-01 | Autor de los commits antiguos. Los 10 commits subidos con el correo de empresa se reescribieron con `soyskiper@gmail.com` (ahora van de `5b832d4` a `7c91614`) y se subieron con `push --force`. El contenido, los mensajes y las fechas no cambiaron. Queda D-06. | 5 de diciembre de 2026 |
