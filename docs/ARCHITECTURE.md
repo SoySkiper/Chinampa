@@ -265,24 +265,31 @@ puras y `drag-controller.js` lleva el gesto.
    él, entre las pestañas si las hay), una franja de 16 px junto a cada borde
    del dock (un lado del layout entero), la cuarta parte de cada lado del
    contenido de un grupo (un hueco nuevo a ese lado) y el centro (entra en el
-   grupo). **Un grupo sin cabecera no tiene centro:** sin pestañas, los
-   paneles apilados no se podrían elegir, así que gana el lado más cercano.
-7. **El layout solo cambia al soltar, con un único comando.** Durante el
+   grupo).
+7. **Un grupo sin cabecera no apila: intercambia.** Sin pestañas, los paneles
+   apilados no se podrían elegir. En su centro, lo que se arrastra se
+   intercambia con lo que hay: un panel con el panel a la vista
+   (`swapPanels`) y un grupo con el grupo (`swapGroups`). Es lo que pide un
+   mosaico de cámaras: al soltar una sobre otra, la cuadrícula no cambia. El
+   intercambio es un comando del modelo, no un truco del arrastre, así que
+   también se puede pedir por código. Un panel nuevo no tiene con qué
+   intercambiarse y solo cabe a los lados.
+8. **El layout solo cambia al soltar, con un único comando.** Durante el
    arrastre solo se mueven dos elementos de la raíz, que no reciben eventos:
    el sitio de destino (`.dock-drop-overlay`) y la etiqueta que acompaña al
    puntero (`.dock-drag-ghost`). Un arrastre es un solo paso para deshacer.
-8. **Las cabeceras siguen una convención, no una API.** Arrastrar la cabecera
+9. **Las cabeceras siguen una convención, no una API.** Arrastrar la cabecera
    mueve el grupo; un elemento suyo con `data-panel-id` mueve ese panel; los
    botones, enlaces y campos no arrastran; y un `preventDefault()` en el
    `pointerdown` lo impide. Vale igual para las pestañas del core que para una
    cabecera propia, que no tiene que llamar a nada.
-9. **`dragAndDrop` es independiente de `locked`.** Un mosaico puede tener los
-   tamaños fijos y dejar reordenar las cámaras, o al revés.
-10. **Cancelar no deja nada a medias.** El arrastre termina sin cambios con
+10. **`dragAndDrop` es independiente de `locked`.** Un mosaico puede tener los
+    tamaños fijos y dejar reordenar las cámaras, o al revés.
+11. **Cancelar no deja nada a medias.** El arrastre termina sin cambios con
     Escape, si el navegador cancela el puntero o el dock pierde su captura,
     si el botón ya no está pulsado, si lo que se arrastra desaparece del
     layout, si se desactiva `dragAndDrop` y al destruir el dock.
-11. **No se limita a un cálculo por frame.** El plan lo preveía, pero cada
+12. **No se limita a un cálculo por frame.** El plan lo preveía, pero cada
     movimiento solo busca un punto entre unos pocos rectángulos; lo caro, la
     simulación, ya está acotado por el cambio de destino.
 
