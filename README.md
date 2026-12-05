@@ -3,9 +3,10 @@
 Motor de docking propio: paneles que se dividen, se agrupan en pestañas y se
 mueven con drag & drop.
 
-Estado: paso 3 de 10 (splitview). `Splitview` ya reparte un contenedor entre
-varias vistas con separadores arrastrables, pero el dock todavía no lo usa:
-solo monta su elemento raíz. El diseño y el orden de construcción están en
+Estado: paso 4 de 10 (modelo del árbol). `Splitview` reparte un contenedor
+entre varias vistas con separadores arrastrables y `LayoutModel` guarda el
+layout como un árbol de datos que se cambia con comandos. El dock todavía no
+los usa: solo monta su elemento raíz. El diseño y el orden de construcción están en
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Requisitos
