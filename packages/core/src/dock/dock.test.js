@@ -720,6 +720,113 @@ describe('createDock', () => {
     });
   });
 
+  describe('métodos y consultas', () => {
+    it('`addPanel` añade al grupo activo y devuelve el panel, con el id que se le genera', () => {
+      const { dock } = setup();
+
+      const added = dock.addPanel({ component: 'texto', title: 'Nuevo' });
+
+      expect(added).toEqual({ id: expect.any(String), component: 'texto', title: 'Nuevo' });
+      expect(dock.findPanel(added.id)).toEqual({ panel: added, group: dock.findGroup('izq'), index: 2 });
+      expect(dock.activePanel).toBe(added);
+      expect(visible(dock)).toEqual(['camara', added.id]);
+    });
+
+    it('`addPanel` admite un destino y no activar el panel', () => {
+      const { dock } = setup();
+
+      const added = dock.addPanel(
+        { id: 'nuevo', component: 'texto' },
+        { groupId: 'der', position: 'bottom', activate: false },
+      );
+
+      expect(added.id).toBe('nuevo');
+      expect(sketch(dock.model.state)).toBe('H[>(mapa* lista) V[(camara*) (nuevo*)]]');
+    });
+
+    it('cada método aplica su comando', () => {
+      const { dock } = setup();
+      const now = () => sketch(dock.model.state);
+
+      dock.setActivePanel('lista');
+      expect(now()).toBe('H[>(mapa lista*) (camara*)]');
+
+      dock.movePanel('lista', { groupId: 'der', index: 0 });
+      expect(now()).toBe('H[(mapa*) >(lista* camara)]');
+
+      dock.swapPanels('mapa', 'camara');
+      expect(now()).toBe('H[(camara*) >(lista mapa*)]');
+
+      dock.updatePanel('mapa', { title: 'Plano' });
+      expect(dock.findPanel('mapa')?.panel.title).toBe('Plano');
+
+      dock.setActiveGroup('izq');
+      expect(now()).toBe('H[>(camara*) (lista mapa*)]');
+
+      dock.moveGroup('der', { position: 'top' });
+      expect(now()).toBe('V[>(lista mapa*) (camara*)]');
+
+      dock.swapGroups('izq', 'der');
+      expect(now()).toBe('V[>(camara*) (lista mapa*)]');
+
+      dock.updateGroup('der', { header: 'none', maximumHeight: 200 });
+      expect(dock.findGroup('der')).toMatchObject({ header: 'none', maximumHeight: 200 });
+
+      dock.removePanel('lista');
+      expect(now()).toBe('V[>(camara*) (mapa*)]');
+
+      dock.removeGroup('izq');
+      expect(now()).toBe('>(mapa*)');
+    });
+
+    it('las consultas leen el layout del momento', () => {
+      const { dock } = setup();
+
+      expect(dock.panels.map((item) => item.id)).toEqual(['mapa', 'lista', 'camara']);
+      expect(dock.groups.map((item) => item.id)).toEqual(['izq', 'der']);
+      expect(dock.activeGroup).toBe(dock.groups[0]);
+      expect(dock.activePanel).toBe(dock.panels[0]);
+      expect(dock.findPanel('camara')).toEqual({ panel: dock.panels[2], group: dock.groups[1], index: 0 });
+      expect(dock.findGroup('der')).toBe(dock.groups[1]);
+      expect(dock.findPanel('z')).toBeUndefined();
+      expect(dock.findGroup('root')).toBeUndefined();
+
+      dock.removeGroup('izq');
+      dock.removeGroup('der');
+
+      expect(dock.panels).toEqual([]);
+      expect(dock.groups).toEqual([]);
+      expect(dock.activePanel).toBeUndefined();
+      expect(dock.activeGroup).toBeUndefined();
+    });
+
+    it('un método que no se puede aplicar lanza `LayoutError` y no cambia nada', () => {
+      const { dock } = setup();
+      const before = dock.model.state;
+
+      expect(() => dock.removePanel('z')).toThrow(LayoutError);
+      expect(() => dock.moveGroup('izq', { groupId: 'z' })).toThrow(expect.objectContaining({ code: 'unknown-group' }));
+      expect(() => dock.addPanel({ id: 'mapa' })).toThrow(expect.objectContaining({ code: 'duplicate-id' }));
+
+      expect(dock.model.state).toBe(before);
+    });
+
+    it('`JSON.stringify(dock)` guarda el layout y `fromJSON` lo recupera sin recargar los paneles que siguen', () => {
+      const { dock, texto } = setup();
+      const saved = JSON.parse(JSON.stringify(dock));
+      expect(saved).toMatchObject({ version: 1, activeGroupId: 'izq' });
+
+      dock.removePanel('lista');
+      dock.movePanel('camara', { groupId: 'izq' });
+      dock.fromJSON(saved);
+
+      expect(sketch(dock.model.state)).toBe('H[>(mapa* lista) (camara*)]');
+      expect(dock.toJSON()).toEqual(saved);
+      // Los contenidos de `mapa` y `camara` son los del principio.
+      expect(texto).toHaveBeenCalledTimes(2);
+    });
+  });
+
   describe('eventos', () => {
     /**
      * Apunta, en orden, todo lo que emite el dock: `+id` y `-id` para los

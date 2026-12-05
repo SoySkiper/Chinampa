@@ -11,6 +11,8 @@ export {
   findBranch,
   findGroup,
   findPanel,
+  getActiveGroup,
+  getActivePanel,
   getGroups,
   getPanels,
 } from './model/layout.js';
@@ -23,9 +25,12 @@ export { Splitview } from './splitview/splitview.js';
 /** @typedef {import('./bus/message-bus.js').RequestContext} RequestContext */
 /** @typedef {import('./bus/message-bus.js').RequestMap} RequestMap */
 /** @typedef {import('./bus/message-bus.js').RequestOptions} RequestOptions */
+/** @typedef {import('./dock/dock.js').ActivePanelEvent} ActivePanelEvent */
+/** @typedef {import('./dock/dock.js').AddPanelOptions} AddPanelOptions */
 /** @typedef {import('./dock/dock.js').Dock} Dock */
 /** @typedef {import('./dock/dock.js').DockLabels} DockLabels */
 /** @typedef {import('./dock/dock.js').DockOptions} DockOptions */
+/** @typedef {import('./dock/dock.js').PanelEvent} PanelEvent */
 /** @typedef {import('./dock/group-view.js').HeaderContext} HeaderContext */
 /** @typedef {import('./dock/group-view.js').HeaderFactory} HeaderFactory */
 /** @typedef {import('./dock/group-view.js').HeaderRenderer} HeaderRenderer */
