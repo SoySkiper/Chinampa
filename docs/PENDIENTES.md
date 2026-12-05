@@ -20,18 +20,20 @@ El diseño y sus motivos no van aquí, sino en [ARCHITECTURE.md](ARCHITECTURE.md
 
 Actualizado el 5 de diciembre de 2026.
 
-- **Hecho:** pasos 1 a 4 del plan (herramientas, base y bus, splitview,
-  modelo del árbol), fusionados en `main`. Los pasos 3 y 4 entraron con los
-  pull requests 1 y 2 de GitHub.
-- **Hecho:** paso 5 (grid), en la rama `feature/grid`, subida y pendiente de
-  integrarse en `main` con un pull request: 360 tests unitarios, 20 e2e y
-  8,95 KB gzip de 25.
-- **Siguiente:** paso 6, el dock: la vista de un grupo (cabecera opcional,
-  pestañas y panel a la vista) como `createGroupView` del grid, y
-  `createDock` montándolo todo.
+- **Hecho:** pasos 1 a 5 del plan (herramientas, base y bus, splitview,
+  modelo del árbol, grid), fusionados en `main`. Los pasos 3, 4 y 5 entraron
+  con los pull requests 1, 2 y 3 de GitHub.
+- **Hecho:** paso 6 (dock), en la rama `feature/dock`, sin subir todavía:
+  535 tests unitarios, 45 e2e y 11,86 KB gzip de 25.
+- **Siguiente:** paso 7, drag & drop: arrastrar pestañas y grupos, zonas
+  donde soltar y la capa que las enseña. Los movimientos ya existen como
+  comandos (`movePanel`, `moveGroup`); falta el gesto.
 - **Comprobar que todo pasa:** `npm run check` y, para los e2e,
-  `PW_CHANNEL=msedge npm run e2e`.
-- **Ver qué hay sin subir:** `git status -sb` y `git log --oneline origin/main..main`.
+  `PW_CHANNEL=msedge npm run e2e`. Si hay un servidor de desarrollo abierto
+  desde hace tiempo, añadir `PW_PORT=5274` para que los e2e levanten el suyo:
+  en este paso, uno que llevaba horas abierto servía una versión antigua de
+  un módulo.
+- **Ver qué hay sin subir:** `git status -sb` y `git log --oneline origin/main..HEAD`.
 
 ## Decisiones que esperan al usuario
 
