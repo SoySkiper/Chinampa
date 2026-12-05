@@ -25,8 +25,11 @@ export { Splitview } from './splitview/splitview.js';
 /** @typedef {import('./bus/message-bus.js').RequestOptions} RequestOptions */
 /** @typedef {import('./dock/dock.js').Dock} Dock */
 /** @typedef {import('./dock/dock.js').DockOptions} DockOptions */
+/** @typedef {import('./grid/geometry.js').GridLayout} GridLayout */
+/** @typedef {import('./grid/geometry.js').Rect} Rect */
 /** @typedef {import('./grid/grid.js').GridGroupView} GridGroupView */
 /** @typedef {import('./grid/grid.js').GridOptions} GridOptions */
+/** @typedef {import('./grid/grid.js').GridRender} GridRender */
 /** @typedef {import('./lifecycle/disposable.js').Disposable} Disposable */
 /** @typedef {import('./lifecycle/emitter.js').EmitterOptions} EmitterOptions */
 /**
