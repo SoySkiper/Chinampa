@@ -101,11 +101,36 @@ revisar hasta el paso 8, cuando se congela la API pública.
    de su hueco. Cada reproductor de cámara se prueba en el paso 6 para decidir
    qué modo necesita.
 
+## Decisiones del splitview
+
+1. **El cálculo de tamaños no toca el DOM.** Está en
+   `packages/core/src/splitview/sizing.js`, como funciones puras, y la clase
+   `Splitview` solo lleva el resultado al DOM.
+2. **Reparto proporcional.** Al cambiar el tamaño del contenedor, las vistas
+   mantienen sus proporciones dentro de sus mínimos y máximos. Los tamaños
+   son píxeles enteros que suman exactamente el total.
+3. **Arrastre en cascada y sin deriva.** Cuando una vista llega a su límite,
+   sigue cediendo la siguiente. Cada movimiento se calcula desde el estado
+   inicial del arrastre, así que volver al punto de partida restaura los
+   tamaños exactos.
+4. **Los límites se leen en cada cálculo.** `minimumSize` y `maximumSize`
+   pueden ser getters. El grid lo usará para que los límites de una rama
+   salgan de los de sus hijos.
+5. **Los sashes no ocupan espacio.** Son zonas de agarre superpuestas a la
+   frontera entre dos vistas. La línea visible y su grosor son solo CSS, así
+   que cambiarlos no altera el reparto.
+6. **Reordenar no mueve nodos del DOM.** Las vistas se posicionan en absoluto
+   y `moveView` solo cambia sus coordenadas, para no recargar los iframes que
+   contengan. El coste es que el orden de tabulación no sigue al visual;
+   queda pendiente para el paso de accesibilidad.
+7. **El splitview no observa su contenedor.** Quien lo usa llama a `layout`.
+   Así habrá un solo `ResizeObserver` en la raíz del dock.
+
 ## Orden de construcción
 
 - [x] 1. Herramientas: monorepo, build, tipos, tests unitarios y e2e
 - [x] 2. Base: `Emitter`, `Disposable` y bus de mensajes
-- [ ] 3. Splitview en una dimensión
+- [x] 3. Splitview en una dimensión
 - [ ] 4. Modelo del árbol
 - [ ] 5. Grid
 - [ ] 6. Dock: grupos, cabeceras opcionales y paneles
