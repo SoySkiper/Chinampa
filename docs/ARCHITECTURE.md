@@ -1,0 +1,122 @@
+# Arquitectura
+
+Motor de docking propio: paneles que se dividen, se agrupan en pestañas y se
+mueven con drag & drop. El core es JS con JSDoc, sin dependencias y agnóstico
+al framework.
+
+## Requisitos de producto
+
+Estos tres requisitos condicionan el diseño desde el primer paso.
+
+| Id | Requisito | Ejemplo |
+| --- | --- | --- |
+| R1 | Paquete ligero y escalable | Core por debajo de 25 KB gzip; lo avanzado se carga como plugin. |
+| R2 | Compartir estado y eventos entre ventanas | El usuario hace pick en un mapa que está en otra ventana y la ventana original recibe el punto para rellenar el campo de dirección. |
+| R3 | Cabeceras y pestañas personalizables | Ocultar pestañas o cabeceras, o cambiarles el tamaño, para un mosaico de cámaras. |
+
+"Ventana" cubre dos casos: otro panel del mismo documento y una ventana popout
+del navegador (por ejemplo, en un segundo monitor). El diseño tiene que servir
+para los dos.
+
+## Capas
+
+Cada capa solo usa las que tiene debajo.
+
+| Capa | Contenido | Toca el DOM |
+| --- | --- | --- |
+| Adaptadores | React y Vue, cada uno en su paquete | Sí |
+| API pública | `createDock()`, eventos, `toJSON()` y `fromJSON()` | Sí |
+| Plugins | Floating, popout, maximize, teclado, deshacer y rehacer | Sí |
+| Dock y drag & drop | Grupos, cabeceras, paneles, drop targets y overlay | Sí |
+| Grid | Árbol de splitviews anidados, en dos dimensiones | Sí |
+| Splitview | Una dimensión: sashes, tamaños, mínimos y máximos | Sí |
+| Modelo | Árbol del layout, comandos y JSON serializable | No |
+| Base | `Emitter`, `Disposable`, bus de mensajes | No |
+
+## Principios
+
+1. **El modelo está separado de la vista.** El árbol del layout es JS puro y
+   serializable; el DOM solo lo refleja.
+2. **Todos los cambios pasan por comandos** (`split`, `move`, `close`,
+   `resize`). Deshacer y rehacer se apoyan en esto.
+3. **El core es agnóstico al framework.** El contenido entra por el contrato
+   `PanelRenderer` (`element`, `init`, `update`, `dispose`).
+4. **Cero dependencias en el core.** Solo ESM y CSS en un archivo aparte.
+5. **Lo avanzado es un plugin**, para que quien no lo use no cargue esos bytes.
+6. **Temas con variables CSS** `--dock-*`, sin estilos inline.
+
+## Decisiones derivadas de R2: estado entre ventanas
+
+1. **Las ventanas popout las dirige el JS de la ventana principal.** El nodo
+   DOM del panel se mueve al documento del popout, pero su código sigue
+   ejecutándose en la ventana principal. Todos los paneles comparten memoria,
+   estén en la ventana que estén, y pasar un valor de uno a otro no necesita
+   serialización ni `postMessage`.
+2. **El core nunca usa `document` ni `window` globales.** Usa
+   `element.ownerDocument` y `ownerDocument.defaultView`. Tampoco usa
+   `instanceof HTMLElement`, que falla con nodos de otra ventana. Esta regla
+   aplica desde el paso 1 y tiene un test en `dock.test.js`.
+3. **Un bus de mensajes en la capa base** (`MessageBus`), construido sobre
+   `Emitter`. Cada dock tiene el suyo en `dock.bus`, y también se puede crear
+   uno independiente con `new MessageBus()`. Cubre dos patrones:
+   - Aviso: `bus.emit('map:moved', payload)` y `bus.on('map:moved', listener)`.
+   - Petición con respuesta, que es el caso del pick: el panel del mapa
+     registra `bus.handle('map:pick', handler)` y el formulario llama a
+     `await bus.request('map:pick')`. La promesa se resuelve cuando el usuario
+     elige el punto.
+4. **Un solo handler por tema.** Así quien pide sabe quién responde. Con
+   varios mapas, cada uno usa su propio tema (por ejemplo,
+   `map:pick:<id del panel>`).
+5. **Una petición nunca queda colgada.** Se rechaza si no hay handler, si el
+   handler se retira (por ejemplo, al cerrar la ventana del mapa) o si el dock
+   se destruye. Quien pide puede cancelarla con un `AbortSignal`, y el handler
+   recibe ese aviso para salir del modo pick.
+6. **Los mensajes son datos planos** (compatibles con structured clone). Así
+   el mismo bus puede usar más adelante un transporte `BroadcastChannel` para
+   ventanas que son cargas de página independientes, sin cambiar la API. Hoy
+   es una convención: el bus no lo comprueba.
+7. **El estado de negocio vive en la aplicación**, no en el dock. El dock
+   aporta el canal y los parámetros de cada panel.
+
+El bus está en `packages/core/src/bus/message-bus.js`. Sus nombres se pueden
+revisar hasta el paso 8, cuando se congela la API pública.
+
+## Decisiones derivadas de R3: personalización
+
+1. **La cabecera de un grupo es opcional y reemplazable.** Se configura de
+   forma global y por grupo: pestañas, oculta o un componente propio.
+2. **Un grupo sin cabecera es una tesela.** El grid tiene que funcionar sin
+   pestañas: un mosaico de cámaras es un grid de grupos de un solo panel.
+3. **Los tamaños son variables CSS**: alto de cabecera, alto de pestaña,
+   grosor del sash y separación entre paneles. Se pueden cambiar en todo el
+   dock o en un grupo concreto. El cálculo del layout lee el alto real de la
+   cabecera (0 si está oculta), nunca una constante.
+4. **El drag & drop no depende de las pestañas.** Cualquier elemento del
+   contenido puede ser asa de arrastre, y la API permite iniciar un arrastre
+   desde un evento de puntero.
+5. **Los sashes se pueden bloquear u ocultar** por grupo, para mosaicos fijos.
+6. **El contenido que no tolera moverse en el DOM no se mueve.** Un `<iframe>`
+   se recarga al cambiar de padre. Para esos paneles el modo de render
+   `always` deja el contenido en un contenedor estable y lo posiciona encima
+   de su hueco. Cada reproductor de cámara se prueba en el paso 6 para decidir
+   qué modo necesita.
+
+## Orden de construcción
+
+- [x] 1. Herramientas: monorepo, build, tipos, tests unitarios y e2e
+- [x] 2. Base: `Emitter`, `Disposable` y bus de mensajes
+- [ ] 3. Splitview en una dimensión
+- [ ] 4. Modelo del árbol
+- [ ] 5. Grid
+- [ ] 6. Dock: grupos, cabeceras opcionales y paneles
+- [ ] 7. Drag & drop
+- [ ] 8. API pública, serialización y eventos
+- [ ] 9. Adaptador de React
+- [ ] 10. Plugins: floating, maximize, accesibilidad y teclado, popout
+
+## Licencias
+
+Este código es propio y se publica bajo licencia MIT (ver `LICENSE`). No se
+copia código de dockview ni de otras librerías de docking. `dockview-enterprise` es software propietario: su código fuente no
+se consulta al implementar funciones equivalentes (deshacer y rehacer,
+pestañas fijadas, overflow avanzado, auto-hide, docking por teclado).
