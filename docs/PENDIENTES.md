@@ -20,19 +20,19 @@ El diseño y sus motivos no van aquí, sino en [ARCHITECTURE.md](ARCHITECTURE.md
 
 Actualizado el 5 de diciembre de 2026.
 
-- **Hecho:** pasos 1 a 5 del plan (herramientas, base y bus, splitview,
-  modelo del árbol, grid), fusionados en `main`. Los pasos 3, 4 y 5 entraron
-  con los pull requests 1, 2 y 3 de GitHub.
-- **Hecho:** paso 6 (dock), en la rama `feature/dock`, subida a GitHub y a
-  la espera de que el usuario abra y fusione su pull request: 535 tests
-  unitarios, 45 e2e y 11,86 KB gzip de 25.
-- **Siguiente:** paso 7, drag & drop: arrastrar pestañas y grupos, zonas
-  donde soltar y la capa que las enseña. Los movimientos ya existen como
-  comandos (`movePanel`, `moveGroup`); falta el gesto.
+- **Hecho:** pasos 1 a 6 del plan (herramientas, base y bus, splitview,
+  modelo del árbol, grid, dock), fusionados en `main`. Los pasos 3 a 6
+  entraron con los pull requests 1 a 4 de GitHub.
+- **Hecho:** paso 7 (drag & drop), en la rama `feature/dnd`, sin subir: 652
+  tests unitarios, 70 e2e y 14,00 KB gzip de 25.
+- **Siguiente:** paso 8, API pública, serialización y eventos: revisar los
+  nombres antes de congelarlos y resolver los pendientes de su tabla. Antes
+  conviene que el usuario decida D-07, porque cambia lo que el arrastre
+  tiene que ofrecer en un mosaico.
 - **Comprobar que todo pasa:** `npm run check` y, para los e2e,
   `PW_CHANNEL=msedge npm run e2e`. Si hay un servidor de desarrollo abierto
   desde hace tiempo, añadir `PW_PORT=5274` para que los e2e levanten el suyo:
-  en este paso, uno que llevaba horas abierto servía una versión antigua de
+  en el paso 6, uno que llevaba horas abierto servía una versión antigua de
   un módulo.
 - **Ver qué hay sin subir:** `git status -sb` y `git log --oneline origin/main..HEAD`.
 
@@ -40,22 +40,20 @@ Actualizado el 5 de diciembre de 2026.
 
 | Id | Decisión | Por qué importa |
 | --- | --- | --- |
+| D-07 | Qué pasa al soltar una cámara sobre otra en un mosaico: intercambiarlas, sustituir la que estaba, o tener huecos vacíos que conservan su sitio (T-15). | Hoy el panel se coloca al lado de la cámara sobre la que se suelta y parte su hueco en dos: el mosaico deja de ser una cuadrícula regular. Un grupo sin cabecera no admite soltar en su centro. Cualquiera de las tres opciones cabe como un modo del grupo o del dock, pero hay que saber cuál pide el producto antes de congelar la API en el paso 8. |
 | D-06 | Qué hacer con los commits originales que GitHub conserva en el pull request 1. | La reescritura de D-01 limpió las ramas, pero `refs/pull/1/head` sigue apuntando a los commits antiguos, con el correo de empresa a la vista en la pestaña de commits de ese PR. Un PR no se puede borrar: solo lo quita el soporte de GitHub, o borrar el repositorio y volver a crearlo. |
 | D-04 | Publicación en npm: comprobar que el scope `@chinampa` está libre y decidir cuándo quitar `"private": true`. | Si el scope está ocupado hay que renombrar los paquetes. Conviene saberlo antes del paso 8. |
 | D-05 | Borrar la carpeta antigua `proyects\dock-engine` y la rama remota `feature/splitview`, ya fusionada. | Solo limpieza. |
 
 ## Pendientes técnicos
 
-### Para el paso 7: drag & drop
-
-| Id | Pendiente |
-| --- | --- |
-| T-15 | El modelo no admite grupos vacíos: al quedarse sin paneles, el grupo desaparece. Decidir si un mosaico de cámaras necesita huecos vacíos que conserven su sitio, por ejemplo para soltar en ellos una cámara. |
-
 ### Para el paso 8: API pública
 
 | Id | Pendiente |
 | --- | --- |
+| T-15 | El modelo no admite grupos vacíos: al quedarse sin paneles, el grupo desaparece. Un mosaico con huecos vacíos que conservan su sitio lo necesitaría. Depende de D-07. |
+| T-31 | El arrastre no avisa ni deja intervenir. No hay eventos (empieza, termina, se cancela) ni forma de vetar o cambiar un destino antes de soltar, por ejemplo para que un grupo no admita ciertos paneles. |
+| T-32 | El borde superior del dock no se alcanza arrastrando si los grupos de arriba tienen cabecera: ahí manda la cabecera. Los otros tres bordes sí. Valorar una franja fina por encima de la cabecera. |
 | T-06 | Revisar los nombres del bus (`emit`, `on`, `handle`, `request`) antes de congelar la API. |
 | T-07 | El bus no comprueba que los mensajes sean datos planos; es solo una convención. Decidir si se valida en desarrollo. |
 | T-16 | Al añadir un panel a un lado no se puede pedir su tamaño inicial: recibe la mitad del destino o la media de los huecos. Hace falta para una barra lateral de ancho fijo. |
@@ -74,6 +72,9 @@ Actualizado el 5 de diciembre de 2026.
 | T-09 | El orden de tabulación no sigue al orden visual: en el grid es el orden en que se crearon los grupos, y en el splitview no cambia con `moveView`. No se pueden reordenar los nodos porque eso recarga los iframes. En el dock, además, el contenido de los paneles va en una capa aparte: el tabulador recorre primero todas las cabeceras y después todos los contenidos. |
 | T-26 | Las pestañas se eligen con Enter o espacio, pero cada una es una parada del tabulador. Falta la navegación con flechas (un solo `tabindex="0"` por tira), `aria-controls` y `role="tabpanel"` en el contenido. |
 | T-27 | Con muchas pestañas, encogen hasta 48 px y las que no caben quedan recortadas: no hay desplazamiento ni menú con las que no se ven. |
+| T-33 | Un grupo con pestañas se arrastra por el hueco libre de su tira. Si las pestañas la llenan, no hay de dónde cogerlo. Se resuelve junto con T-27, o con un asa de grupo. |
+| T-37 | El arrastre es solo de puntero. Falta mover paneles y grupos con el teclado. Los comandos ya existen: falta el gesto y anunciarlo a los lectores de pantalla. |
+| T-38 | El arrastre acaba en el borde del dock: no se puede soltar en otro dock, ni fuera para sacar el panel a una ventana flotante o popout. El controlador del arrastre tendrá que avisar de que se soltó fuera, en lugar de cancelar. |
 | T-04 | Probar cada reproductor de cámara (`<video>`, WebRTC, HLS, iframe) en los dos casos que quedan: oculto con `display: none` al cambiar de pestaña (el renderer recibe `setVisible`) y al pasar a una ventana popout, que cambia el nodo de documento. Dentro del dock ya no cambia de padre. |
 | T-20 | Cada movimiento del arrastre de un sash despacha un `setSizes`. Para deshacer, todo el arrastre tiene que contar como un solo paso: hace falta marcar su principio y su final. |
 | T-10 | Transporte `BroadcastChannel` para que el bus cruce páginas cargadas por separado. |
@@ -83,7 +84,10 @@ Actualizado el 5 de diciembre de 2026.
 | Id | Pendiente |
 | --- | --- |
 | T-11 | No hay integración continua. `npm run check` y los e2e solo corren en local. En CI hará falta `npx playwright install chromium`. |
-| T-12 | Los e2e solo arrastran con ratón. Falta probar táctil y lápiz, aunque el código usa pointer events. |
+| T-12 | El arrastre de paneles se prueba con ratón y con el dedo (dos e2e con eventos táctiles). Los sashes, solo con ratón. Falta el lápiz en los dos, aunque el código usa pointer events. |
+| T-34 | Escape no cancela un arrastre si el foco está dentro de un iframe: la tecla no llega al documento del dock. Soltar fuera del dock sí lo cancela. |
+| T-35 | El hueco que se enseña al arrastrar no cuenta el tamaño mínimo de un grupo que todavía no existe: no hay vista de la que leerlo. Si los mínimos aprietan, el hueco real puede diferir unos píxeles del que se enseñó. Va con T-25. |
+| T-36 | El arrastre supone que un píxel de CSS del dock es un píxel de la ventana. Dentro de un ancestro con `transform: scale()`, el destino se calcularía desplazado. |
 | T-28 | Solo hay tema claro. Un tema oscuro es otro juego de valores para las variables `--dock-*`; falta decidir si el paquete lo incluye o solo lo documenta. |
 | T-30 | `.dock-root` no admite `padding`: la capa de paneles se coloca desde el borde de relleno y el grid desde el de contenido, así que el contenido quedaría desplazado. Hoy está documentado (el relleno va en el contenedor). Si hiciera falta, el dock tendría que medir dónde empieza el grid. |
 

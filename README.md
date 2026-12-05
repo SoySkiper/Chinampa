@@ -3,12 +3,12 @@
 Motor de docking propio: paneles que se dividen, se agrupan en pestañas y se
 mueven con drag & drop.
 
-Estado: paso 6 de 10 (dock). `createDock` monta un dock completo: reparte el
-espacio entre grupos con separadores arrastrables, pone a cada grupo sus
-pestañas (o la cabecera que elijas, o ninguna) y pinta cada panel con tu
-componente. El layout es un árbol de datos que se cambia con comandos y se
-guarda como JSON. Todavía no hay drag & drop: los paneles se mueven con
-comandos. El diseño y el orden de construcción están en
+Estado: paso 7 de 10 (drag & drop). `createDock` monta un dock completo:
+reparte el espacio entre grupos con separadores arrastrables, pone a cada
+grupo sus pestañas (o la cabecera que elijas, o ninguna) y pinta cada panel
+con tu componente. Los paneles y los grupos se mueven arrastrándolos, con
+ratón o con el dedo. El layout es un árbol de datos que se cambia con comandos
+y se guarda como JSON. El diseño y el orden de construcción están en
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Requisitos
@@ -159,6 +159,83 @@ dock.model.dispatch({ type: 'updateGroup', groupId, changes: { header: 'camera' 
   decírselo.
 - La cabecera de un grupo se guarda con el layout.
 
+### Arrastrar y soltar
+
+Los paneles y los grupos se mueven arrastrándolos, con ratón o con el dedo.
+Mientras dura el arrastre, el dock enseña el hueco exacto que ocuparía lo que
+se arrastra. El layout solo cambia al soltar, con un único comando.
+
+| Se arrastra | Qué se mueve |
+| --- | --- |
+| Una pestaña | Su panel. |
+| El resto de la cabecera | El grupo entero, con todos sus paneles. |
+| Un elemento tuyo, con `dock.startDrag` | Lo que le digas: un panel, un grupo o un panel nuevo. |
+
+| Se suelta | Qué pasa |
+| --- | --- |
+| Sobre una cabecera | Entra en ese grupo. Entre dos pestañas, en esa posición. |
+| En el centro de un grupo | Entra en ese grupo, detrás de sus paneles. |
+| Cerca de un lado de un grupo (la cuarta parte de su ancho o de su alto) | Ocupa un hueco nuevo a ese lado. |
+| A menos de 16 px de un borde del dock | Ocupa un hueco nuevo a ese lado del layout entero. |
+| Fuera del dock, o después de pulsar Escape | Nada: el arrastre se cancela. |
+
+- Un grupo sin cabecera no tiene centro: solo admite soltar a sus lados. Sin
+  pestañas no habría forma de elegir entre sus paneles.
+- Sobre una cabecera manda la cabecera, también junto al borde del dock.
+- El contenido no se recarga al soltarlo, y el arrastre pasa por encima de
+  los iframes sin perderse.
+- Una pulsación sin movimiento sigue siendo una pulsación: el arrastre
+  empieza cuando el puntero se aleja 4 px.
+
+`dock.startDrag(event, source)` empieza un arrastre desde el `pointerdown` de
+cualquier elemento, esté o no dentro del dock. Es lo que necesita un mosaico
+sin cabeceras, o una lista de la que se arrastran paneles nuevos:
+
+```js
+const dock = createDock(container, {
+  header: 'none',
+  components: {
+    camera: ({ panel, dock }) => {
+      const element = document.createElement('div');
+      const grip = document.createElement('div');
+      grip.className = 'camera-grip';
+      // El asa mueve el panel en el que está.
+      grip.addEventListener('pointerdown', (event) => dock.startDrag(event, { panelId: panel.id }));
+      element.append(createPlayer(panel.params.cameraId), grip);
+      return { element };
+    },
+  },
+});
+
+// Un elemento de fuera del dock: al soltarlo, añade un panel nuevo.
+cameraList.addEventListener('pointerdown', (event) => {
+  const item = event.target.closest('[data-camera-id]');
+  if (!item) return;
+  const cameraId = Number(item.dataset.cameraId);
+  dock.startDrag(event, { panel: { component: 'camera', title: item.textContent, params: { cameraId } } });
+});
+```
+
+| `source` | Qué hace al soltar |
+| --- | --- |
+| `{ panelId }` | Mueve ese panel (`movePanel`). |
+| `{ groupId }` | Mueve ese grupo (`moveGroup`). |
+| `{ panel }` | Añade un panel nuevo (`addPanel`). También sirve con el layout vacío. |
+
+- `startDrag` devuelve `false` si no hay nada que arrastrar: el arrastre está
+  desactivado, ya hay otro en curso, no es el botón principal o lo que se
+  pide mover no está en el layout.
+- Un asa propia necesita dos reglas CSS: `touch-action: none`, para que el
+  dedo arrastre en lugar de desplazar la página, y `user-select: none`.
+- En una cabecera propia no hay que llamar a `startDrag`: arrastrarla mueve
+  el grupo, y un elemento suyo con `data-panel-id` mueve ese panel. Los
+  botones, enlaces y campos de formulario no empiezan un arrastre. Para que
+  otro elemento tampoco lo haga, llama a `event.preventDefault()` en su
+  `pointerdown`.
+- `dragAndDrop: false` desactiva todo el arrastre, también `startDrag`. Se
+  puede cambiar después con `dock.dragAndDrop`. No depende de `locked`, que
+  solo bloquea los sashes.
+
 ### Opciones del dock
 
 | Opción | Qué hace | Por defecto |
@@ -168,14 +245,15 @@ dock.model.dispatch({ type: 'updateGroup', groupId, changes: { header: 'camera' 
 | `header` | Cabecera de los grupos que no piden otra. | `'tabs'` |
 | `headers` | Cabeceras propias, por nombre. | `{}` |
 | `locked` | Impide arrastrar los sashes. También es `dock.locked`. | `false` |
+| `dragAndDrop` | Permite arrastrar paneles y grupos. También es `dock.dragAndDrop`. | `true` |
 | `minimumGroupWidth`, `minimumGroupHeight` | Tamaño mínimo de un grupo, en píxeles. | `100`, `80` |
 | `labels` | Textos del dock. Hoy, `{ close }`. | `{ close: 'Cerrar' }` |
 | `className` | Clases CSS adicionales para el elemento raíz. | Ninguna |
 | `onError` | Recibe los errores de componentes y cabeceras propias. | Se relanzan como errores no capturados |
 
-El dock devuelto tiene `element`, `model`, `bus`, `labels`, `locked` y
-`dispose()`. Donde no hay `ResizeObserver`, su tamaño se da con
-`dock.layout(width, height)`.
+El dock devuelto tiene `element`, `model`, `bus`, `labels`, `locked`,
+`dragAndDrop`, `startDrag()` y `dispose()`. Donde no hay `ResizeObserver`, su
+tamaño se da con `dock.layout(width, height)`.
 
 ### Comunicación entre paneles
 
@@ -371,7 +449,10 @@ new ResizeObserver(() => {
   `setActiveGroup`.
 - `grid.locked = true` impide arrastrar los sashes, para layouts fijos.
 - `grid.onDidRender(listener)` avisa después de cada pintado, con el estado
-  pintado y el rectángulo de cada grupo.
+  pintado, el rectángulo de cada grupo y el tamaño del grid.
+- `grid.layoutOf(state)` calcula los rectángulos que tendría otro estado con
+  el tamaño actual, sin pintarlo. El arrastre lo usa para enseñar dónde
+  caería un panel.
 
 ## Personalización visual
 
@@ -394,7 +475,8 @@ dock o en un elemento concreto (un grupo, un splitview):
 | `--dock-tab-fg` | Texto de las pestañas que no están a la vista | `#59636e` |
 | `--dock-tab-hover-bg` | Fondo de una pestaña al pasar el ratón | Gris translúcido |
 | `--dock-tab-active-bg` | Fondo de la pestaña del panel a la vista | El de `--dock-bg` |
-| `--dock-accent` | Marca de la pestaña a la vista en el grupo con el foco, y contorno del foco de teclado | `#0969da` |
+| `--dock-accent` | Marca de la pestaña a la vista en el grupo con el foco, contorno del foco de teclado y borde del sitio donde caería lo que se arrastra | `#0969da` |
+| `--dock-drop-bg` | Fondo del sitio donde caería lo que se arrastra | Azul translúcido |
 
 Para un mosaico con las cámaras separadas y sin líneas:
 `--dock-gap: 8px; --dock-separator-size: 0px`. Lo que se ve entre los grupos
@@ -421,3 +503,6 @@ Clases CSS, por si las variables no bastan:
 | `dock-panels` | Capa con el contenido de todos los paneles. |
 | `dock-panel` | Envoltorio del contenido de un panel. Lleva el id en `data-panel-id`. Con `dock-panel-hidden` mientras no se ve. |
 | `dock-panel-missing` | Contenido de un panel cuyo componente no está registrado. |
+| `dock-dragging` | En `dock-root`, mientras se arrastra un panel o un grupo. |
+| `dock-drop-overlay` | Sitio donde caería lo que se arrastra. Con `dock-drop-overlay-insert` cuando es la marca entre dos pestañas. |
+| `dock-drag-ghost` | Etiqueta que acompaña al puntero, con el título de lo que se arrastra. |
