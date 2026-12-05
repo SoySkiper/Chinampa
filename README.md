@@ -3,11 +3,11 @@
 Motor de docking propio: paneles que se dividen, se agrupan en pestañas y se
 mueven con drag & drop.
 
-Estado: paso 4 de 10 (modelo del árbol). `Splitview` reparte un contenedor
-entre varias vistas con separadores arrastrables y `LayoutModel` guarda el
-layout como un árbol de datos que se cambia con comandos. El dock todavía no
-los usa: solo monta su elemento raíz. El diseño y el orden de construcción están en
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Estado: paso 5 de 10 (grid). `LayoutModel` guarda el layout como un árbol de
+datos que se cambia con comandos, y `Grid` lo pinta: da a cada grupo su hueco
+y pone un separador arrastrable en cada frontera. Todavía no hay pestañas ni
+drag & drop: el contenido de cada grupo lo pone quien usa el grid. El diseño y
+el orden de construcción están en [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Requisitos
 
@@ -19,7 +19,7 @@ los usa: solo monta su elemento raíz. El diseño y el orden de construcción es
 | Comando | Qué hace |
 | --- | --- |
 | `npm install` | Instala las dependencias de todo el monorepo. |
-| `npm run dev` | Abre el playground en `http://localhost:5273`. |
+| `npm run dev` | Abre el playground en `http://localhost:5273`: el grid en `/` y el splitview en `/splitview.html`. |
 | `npm run typecheck` | Comprueba los tipos JSDoc del core con `tsc`. |
 | `npm run test` | Tests unitarios del core con Vitest y jsdom. |
 | `npm run build` | Genera `packages/core/dist`: JS, CSS y tipos `.d.ts`. |
@@ -196,13 +196,71 @@ const mosaic = new LayoutModel({
 });
 ```
 
-El modelo todavía no pinta nada: el grid (paso 5) lo conectará con
-`Splitview`.
+El modelo no pinta nada. De eso se encarga el grid.
+
+### Grid
+
+`Grid` pinta un `LayoutModel`: da a cada grupo un hueco y pone un sash entre
+cada par de huecos vecinos. Qué hay dentro de cada grupo lo decides tú, con
+`createGroupView`.
+
+```js
+import { createDock, Grid, LayoutModel } from '@chinampa/core';
+import '@chinampa/core/styles.css';
+
+const dock = createDock(document.getElementById('app'));
+const model = new LayoutModel({ layout: mosaic.toJSON() }); // o uno escrito a mano
+
+const grid = new Grid(dock.element, {
+  model,
+  // Se llama una vez por grupo, cuando aparece.
+  createGroupView(group) {
+    const element = document.createElement('div');
+    const render = (current) => {
+      element.textContent = current.panels.map((panel) => panel.id).join(' · ');
+    };
+    render(group);
+
+    return {
+      element,
+      minimumWidth: 120,
+      minimumHeight: 80,
+      update: render, // cambian los paneles del grupo o el que está a la vista
+      layout: (width, height) => {}, // cambia el tamaño del hueco
+      dispose: () => {}, // el grupo desaparece
+    };
+  },
+});
+
+// El grid no observa su contenedor: hay que avisarle de su tamaño.
+new ResizeObserver(() => {
+  grid.layout(dock.element.clientWidth, dock.element.clientHeight);
+}).observe(dock.element);
+```
+
+- El grid refleja el modelo. Cualquier comando (`addPanel`, `moveGroup`,
+  `load`...) se pinta solo.
+- Arrastrar un sash despacha `setSizes`. Cambiar el tamaño del contenedor
+  mantiene las proporciones y no cambia el modelo.
+- Mover un grupo cambia sus coordenadas, pero no lo cambia de sitio en el DOM.
+  Un `<iframe>` o un vídeo que esté dentro no se recarga.
+- Pulsar dentro de un grupo, o llevarle el foco con el teclado, despacha
+  `setActiveGroup`.
+- `grid.locked = true` impide arrastrar los sashes, para layouts fijos.
+
+Clases CSS que pone el grid:
+
+| Clase | Dónde |
+| --- | --- |
+| `dock-grid` | Elemento raíz del grid. Con `dock-grid-locked` si está bloqueado. |
+| `dock-grid-cell` | Hueco de un grupo. Lleva el id en `data-group-id`. |
+| `dock-grid-cell-active` | Hueco del grupo que tiene el foco. |
+| `dock-sash` | Zona de agarre. Con `dock-sash-horizontal` o `dock-sash-vertical`, `dock-sash-active` mientras se arrastra y `dock-sash-disabled` si no se puede mover. |
 
 ## Personalización visual
 
 El aspecto se cambia con variables CSS, definidas en cualquier ancestro del
-dock o en un splitview concreto:
+dock o en un elemento concreto (un grid, un splitview):
 
 | Variable | Qué controla | Por defecto |
 | --- | --- | --- |
