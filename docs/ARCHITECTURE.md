@@ -43,7 +43,8 @@ Cada capa solo usa las que tiene debajo.
    `PanelRenderer` (`element`, `init`, `update`, `dispose`).
 4. **Cero dependencias en el core.** Solo ESM y CSS en un archivo aparte.
 5. **Lo avanzado es un plugin**, para que quien no lo use no cargue esos bytes.
-6. **Temas con variables CSS** `--dock-*`, sin estilos inline.
+6. **Temas con variables CSS** `--dock-*`, sin estilos inline. El prefijo
+   `dock-` de clases y variables es definitivo.
 
 ## Decisiones derivadas de R2: estado entre ventanas
 

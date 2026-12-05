@@ -28,7 +28,7 @@ Actualizado el 5 de diciembre de 2026.
   8,95 KB gzip de 25.
 - **Siguiente:** paso 6, el dock: la vista de un grupo (cabecera opcional,
   pestañas y panel a la vista) como `createGroupView` del grid, y
-  `createDock` montándolo todo. Antes conviene cerrar D-02.
+  `createDock` montándolo todo.
 - **Comprobar que todo pasa:** `npm run check` y, para los e2e,
   `PW_CHANNEL=msedge npm run e2e`.
 - **Ver qué hay sin subir:** `git status -sb` y `git log --oneline origin/main..main`.
@@ -38,7 +38,6 @@ Actualizado el 5 de diciembre de 2026.
 | Id | Decisión | Por qué importa |
 | --- | --- | --- |
 | D-06 | Qué hacer con los commits originales que GitHub conserva en el pull request 1. | La reescritura de D-01 limpió las ramas, pero `refs/pull/1/head` sigue apuntando a los commits antiguos, con el correo de empresa a la vista en la pestaña de commits de ese PR. Un PR no se puede borrar: solo lo quita el soporte de GitHub, o borrar el repositorio y volver a crearlo. |
-| D-02 | Prefijo de las clases y variables CSS: `dock-` (actual) o `chinampa-`. | Cuanto más CSS haya, más cuesta cambiarlo. Conviene cerrarlo antes del paso 6. |
 | D-04 | Publicación en npm: comprobar que el scope `@chinampa` está libre y decidir cuándo quitar `"private": true`. | Si el scope está ocupado hay que renombrar los paquetes. Conviene saberlo antes del paso 8. |
 | D-05 | Borrar la carpeta antigua `proyects\dock-engine` y la rama remota `feature/splitview`, ya fusionada. | Solo limpieza. |
 
@@ -88,6 +87,7 @@ Actualizado el 5 de diciembre de 2026.
 
 | Id | Qué | Cuándo |
 | --- | --- | --- |
+| D-02 | El prefijo de las clases y variables CSS se queda en `dock-`. Lo decidió el usuario antes de empezar el paso 6. | 5 de diciembre de 2026 |
 | T-13 | El grid despacha `setSizes` con píxeles al arrastrar un sash, y nada al cambiar el tamaño del contenedor. | 5 de diciembre de 2026 |
 | T-02 | Mover un grupo ya no lo cambia de padre en el DOM: el grid es plano y solo cambia coordenadas. Hay un e2e que lo comprueba con un iframe. Lo que falta, el panel que cambia de grupo, es T-18. | 5 de diciembre de 2026 |
 | T-01 | Descartado: el grid no usa `Splitview`, calcula los tamaños con `geometry.js` a partir de los pesos del modelo. | 5 de diciembre de 2026 |
