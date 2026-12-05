@@ -23,9 +23,9 @@ Actualizado el 5 de diciembre de 2026.
 - **Hecho:** pasos 1 a 4 del plan (herramientas, base y bus, splitview,
   modelo del árbol), fusionados en `main`. Los pasos 3 y 4 entraron con los
   pull requests 1 y 2 de GitHub.
-- **Hecho:** paso 5 (grid), en la rama `feature/grid`, pendiente de subir y
-  de integrarse con un pull request: 360 tests unitarios, 20 e2e y 8,95 KB
-  gzip de 25.
+- **Hecho:** paso 5 (grid), en la rama `feature/grid`, subida y pendiente de
+  integrarse en `main` con un pull request: 360 tests unitarios, 20 e2e y
+  8,95 KB gzip de 25.
 - **Siguiente:** paso 6, el dock: la vista de un grupo (cabecera opcional,
   pestañas y panel a la vista) como `createGroupView` del grid, y
   `createDock` montándolo todo. Antes conviene cerrar D-02.
