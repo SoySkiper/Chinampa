@@ -23,8 +23,9 @@ Actualizado el 5 de diciembre de 2026.
 - **Hecho:** pasos 1 a 6 del plan (herramientas, base y bus, splitview,
   modelo del árbol, grid, dock), fusionados en `main`. Los pasos 3 a 6
   entraron con los pull requests 1 a 4 de GitHub.
-- **Hecho:** paso 7 (drag & drop), en la rama `feature/dnd`, sin subir: 652
-  tests unitarios, 70 e2e y 14,00 KB gzip de 25.
+- **Hecho:** paso 7 (drag & drop), en la rama `feature/dnd`, subida a GitHub
+  y a la espera de que el usuario abra y fusione su pull request: 652 tests
+  unitarios, 70 e2e y 14,00 KB gzip de 25.
 - **Siguiente:** paso 8, API pública, serialización y eventos: revisar los
   nombres antes de congelarlos y resolver los pendientes de su tabla. Antes
   conviene que el usuario decida D-07, porque cambia lo que el arrastre
