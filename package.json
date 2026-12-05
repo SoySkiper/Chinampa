@@ -1,0 +1,31 @@
+{
+  "name": "chinampa",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Motor de docking propio: paneles con divisiones, pestañas y drag & drop.",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "packages/*",
+    "playground"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w playground",
+    "build": "npm run build -w @chinampa/core",
+    "typecheck": "npm run typecheck -w @chinampa/core",
+    "test": "npm run test -w @chinampa/core",
+    "size": "npm run size -w @chinampa/core",
+    "e2e": "playwright test",
+    "check": "npm run typecheck && npm run test && npm run build && npm run size"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "jsdom": "^31.0.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

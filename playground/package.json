@@ -1,0 +1,13 @@
+{
+  "name": "playground",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Página de pruebas manuales y destino de los tests e2e.",
+  "scripts": {
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@chinampa/core": "*"
+  }
+}
