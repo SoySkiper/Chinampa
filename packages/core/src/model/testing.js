@@ -108,7 +108,7 @@ export function randomCommand(state, random, run) {
   });
 
   // Con pocos paneles se añade más; con muchos, se quita más.
-  const kind = panels.length === 0 ? 0 : panels.length > 14 ? 2 + random(1) : random(9);
+  const kind = panels.length === 0 ? 0 : panels.length > 14 ? 2 + random(1) : random(10);
 
   if (kind <= 1) {
     const id = `n${run}`;
@@ -147,6 +147,12 @@ export function randomCommand(state, random, run) {
   if (kind === 8) {
     return {
       command: { type: 'updatePanel', panelId: pick(panels).id, changes: { title: `Título ${run}` } },
+      panelIds,
+    };
+  }
+  if (kind === 9) {
+    return {
+      command: { type: 'updateGroup', groupId: pick(groups).id, changes: { header: pick([undefined, 'none', 'tabs']) } },
       panelIds,
     };
   }
@@ -191,6 +197,10 @@ export function problems(state) {
       check(
         node.panels.some((panel) => panel.id === node.activePanelId),
         `${node.id}: el panel a la vista no está en el grupo`,
+      );
+      check(
+        !('header' in node) || (typeof node.header === 'string' && node.header !== ''),
+        `${node.id}: la cabecera no es un texto no vacío`,
       );
       for (const panel of node.panels) {
         check(Object.isFrozen(panel), `${panel.id}: el panel no es inmutable`);

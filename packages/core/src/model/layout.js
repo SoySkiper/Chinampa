@@ -62,6 +62,15 @@ export class LayoutError extends Error {
  */
 
 /**
+ * Opciones de un grupo. La que falta toma el valor por defecto de quien pinta
+ * el layout.
+ *
+ * @typedef {Object} GroupOptions
+ * @property {string} [header] Cabecera del grupo: `tabs` para pestañas,
+ *   `none` para no tener ninguna, o el nombre de una cabecera propia.
+ */
+
+/**
  * Hoja del árbol: paneles que comparten un mismo hueco, con uno a la vista.
  *
  * @typedef {Object} GroupNode
@@ -69,6 +78,7 @@ export class LayoutError extends Error {
  * @property {string} id Único entre los nodos del layout.
  * @property {readonly PanelState[]} panels Al menos uno.
  * @property {string} activePanelId Panel a la vista.
+ * @property {string} [header] Cabecera del grupo. Ver `GroupOptions`.
  */
 
 /**
@@ -117,6 +127,9 @@ export class LayoutError extends Error {
  */
 
 const PANEL_KEYS = ['id', 'component', 'title', 'params'];
+
+/** Nombres de las opciones de un grupo. */
+export const GROUP_OPTION_KEYS = /** @type {const} */ (['header']);
 
 /**
  * @param {unknown} value
@@ -174,18 +187,40 @@ export function createPanel(data, generateId, code) {
 }
 
 /**
+ * Valida las opciones de un grupo y devuelve solo las que vienen definidas.
+ *
+ * @param {Record<string, unknown>} data Objeto del que se leen las opciones.
+ *   Sus demás propiedades se ignoran.
+ * @param {LayoutErrorCode} code Código del error si alguna no es válida.
+ * @returns {GroupOptions}
+ */
+export function readGroupOptions(data, code) {
+  const { header } = data;
+  if (header === undefined) return {};
+  if (typeof header !== 'string' || header === '') {
+    throw new LayoutError(code, 'La cabecera de un grupo (`header`) tiene que ser un texto no vacío');
+  }
+  return { header };
+}
+
+/**
  * @param {string} id
  * @param {readonly PanelState[]} panels Al menos uno.
  * @param {string} activePanelId Tiene que ser uno de `panels`.
+ * @param {GroupOptions} [options] Ya validadas. Sirve otro grupo, para
+ *   conservar las suyas.
  * @returns {GroupNode}
  */
-export function createGroup(id, panels, activePanelId) {
-  return Object.freeze({
+export function createGroup(id, panels, activePanelId, options = {}) {
+  /** @type {GroupNode} */
+  const group = {
     type: 'group',
     id,
     panels: Object.isFrozen(panels) ? panels : Object.freeze([...panels]),
     activePanelId,
-  });
+  };
+  if (options.header !== undefined) group.header = options.header;
+  return Object.freeze(group);
 }
 
 /**

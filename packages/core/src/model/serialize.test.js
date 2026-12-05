@@ -214,6 +214,27 @@ describe('deserializeLayout', () => {
     expect(sketch(state)).toBe('H[(a*) >(b*)]');
   });
 
+  it('conserva la cabecera de cada grupo', () => {
+    const start = sample();
+    const state = applyCommand(start, {
+      type: 'updateGroup',
+      groupId: getGroups(start)[1].id,
+      changes: { header: 'none' },
+    });
+
+    const loaded = roundTrip(state);
+
+    expect(getGroups(loaded).map((item) => item.header)).toEqual([undefined, 'none', undefined]);
+    expect(loaded).toEqual(state);
+  });
+
+  it('acepta la cabecera en un grupo escrito a mano', () => {
+    const state = deserializeLayout({ version: 1, root: { ...group('a'), header: 'none' } });
+
+    expect(getGroups(state)[0].header).toBe('none');
+    expect(problems(state)).toEqual([]);
+  });
+
   it('el resultado es inmutable aunque los datos de entrada no lo sean', () => {
     const data = { version: 1, root: { type: 'group', id: 'g1', panels: [{ id: 'a' }] } };
 
@@ -233,6 +254,7 @@ describe('deserializeLayout', () => {
     ['un nodo que no es un objeto', { version: 1, root: 'g1' }, 'invalid-layout'],
     ['un tipo de nodo desconocido', { version: 1, root: { type: 'tabs', panels: [] } }, 'invalid-layout'],
     ['un id de nodo que no es texto', { version: 1, root: { ...group('a'), id: 7 } }, 'invalid-layout'],
+    ['una cabecera que no es texto', { version: 1, root: { ...group('a'), header: false } }, 'invalid-layout'],
     ['un id de nodo vacío', { version: 1, root: { ...group('a'), id: '' } }, 'invalid-layout'],
     ['un grupo sin lista de paneles', { version: 1, root: { type: 'group' } }, 'invalid-layout'],
     ['un panel mal formado', { version: 1, root: { type: 'group', panels: [{ id: 'a', title: 3 }] } }, 'invalid-layout'],

@@ -33,6 +33,7 @@ export { Splitview } from './splitview/splitview.js';
  * @template T
  * @typedef {import('./lifecycle/emitter.js').Subscribe<T>} Subscribe
  */
+/** @typedef {import('./model/commands.js').GroupChanges} GroupChanges */
 /** @typedef {import('./model/commands.js').LayoutCommand} LayoutCommand */
 /** @typedef {import('./model/commands.js').LayoutPosition} LayoutPosition */
 /** @typedef {import('./model/commands.js').LayoutTarget} LayoutTarget */
@@ -41,6 +42,7 @@ export { Splitview } from './splitview/splitview.js';
 /** @typedef {import('./model/layout-model.js').LayoutModelOptions} LayoutModelOptions */
 /** @typedef {import('./model/layout.js').BranchNode} BranchNode */
 /** @typedef {import('./model/layout.js').GroupNode} GroupNode */
+/** @typedef {import('./model/layout.js').GroupOptions} GroupOptions */
 /** @typedef {import('./model/layout.js').LayoutErrorCode} LayoutErrorCode */
 /** @typedef {import('./model/layout.js').LayoutNode} LayoutNode */
 /** @typedef {import('./model/layout.js').LayoutState} LayoutState */
