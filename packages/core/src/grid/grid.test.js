@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { LayoutModel } from '../model/layout-model.js';
-import { findGroup, findPanel } from '../model/layout.js';
+import { applyCommand } from '../model/commands.js';
+import { EMPTY_LAYOUT, findGroup, findPanel } from '../model/layout.js';
 import { rootBranch } from '../model/testing.js';
 import { computeLayout } from './geometry.js';
 import { Grid } from './grid.js';
@@ -422,7 +423,17 @@ describe('onDidRender', () => {
     model.dispatch({ type: 'setActiveGroup', groupId: 'c' });
 
     expect(renders).toHaveBeenCalledTimes(1);
-    expect(renders.mock.calls[0][0]).toEqual({ state: model.state, layout: null });
+    expect(renders.mock.calls[0][0]).toEqual({ state: model.state, layout: null, width: 0, height: 0 });
+  });
+
+  it('avisa con el tamaño del grid', () => {
+    const { grid } = setup();
+    const renders = vi.fn();
+    grid.onDidRender(renders);
+
+    grid.layout(400, 300);
+
+    expect(renders.mock.calls[0][0]).toMatchObject({ width: 400, height: 300 });
   });
 
   it('si quien escucha despacha un comando, recibe después el pintado de ese cambio', () => {
@@ -449,6 +460,54 @@ describe('onDidRender', () => {
     model.dispatch({ type: 'setActiveGroup', groupId: 'c' });
 
     expect(renders).not.toHaveBeenCalled();
+  });
+});
+
+describe('layoutOf', () => {
+  it('calcula la geometría de otro estado con el tamaño actual, sin pintarlo', () => {
+    const { grid, model } = setup();
+    const before = box(cell(grid, 'a'));
+    const moved = applyCommand(model.state, { type: 'moveGroup', groupId: 'a', target: { position: 'bottom' } });
+
+    const layout = grid.layoutOf(moved);
+
+    // `V[b c a]` con pesos 400, 200 y 300, que es la media de los otros dos.
+    expect(layout?.groups.get('a')).toEqual({ x: 0, y: 400, width: 800, height: 200 });
+    expect(layout?.groups.get('b')).toMatchObject({ x: 0, y: 0, width: 800 });
+    expect(box(cell(grid, 'a'))).toEqual(before);
+    expect(cellIds(grid)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('respeta los límites de los grupos que ya tienen vista', () => {
+    const { grid, model } = setup({ limits: { a: { minimumWidth: 500 } } });
+    const state = applyCommand(model.state, { type: 'setSizes', branchId: 'root', sizes: [100, 700] });
+
+    expect(grid.layoutOf(state)?.groups.get('a')?.width).toBe(500);
+  });
+
+  it('un grupo que aún no existe se calcula sin límites', () => {
+    const { grid, model } = setup();
+    const state = applyCommand(model.state, {
+      type: 'addPanel',
+      panel: { id: 'nuevo' },
+      target: { groupId: 'a', position: 'left' },
+    });
+
+    expect(grid.layoutOf(state)?.groups.get(/** @type {string} */ (state.activeGroupId))).toEqual({
+      x: 0,
+      y: 0,
+      width: 120,
+      height: 600,
+    });
+  });
+
+  it('es null mientras el grid no tiene tamaño y con un estado vacío', () => {
+    const { grid, model } = setup({ size: null });
+    expect(grid.layoutOf(model.state)).toBeNull();
+
+    grid.layout(800, 600);
+    expect(grid.layoutOf(model.state)).not.toBeNull();
+    expect(grid.layoutOf(EMPTY_LAYOUT)).toBeNull();
   });
 });
 

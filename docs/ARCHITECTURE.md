@@ -95,7 +95,8 @@ revisar hasta el paso 8, cuando se congela la API pública.
    [Decisiones del dock](#decisiones-del-dock)): nunca usa una constante.
 4. **El drag & drop no depende de las pestañas.** Cualquier elemento del
    contenido puede ser asa de arrastre, y la API permite iniciar un arrastre
-   desde un evento de puntero.
+   desde un evento de puntero: `dock.startDrag` (ver
+   [Decisiones del drag & drop](#decisiones-del-drag--drop)).
 5. **Los sashes se pueden bloquear u ocultar**, para mosaicos fijos. Hoy se
    bloquean en todo el dock (`locked`) y se ocultan con CSS; bloquearlos por
    grupo está pendiente.
@@ -231,6 +232,60 @@ El dock está en `packages/core/src/dock/`.
    que mientras la ventana no recupera el foco se mira el elemento activo
    cada 150 ms.
 
+## Decisiones del drag & drop
+
+El arrastre está en `packages/core/src/dnd/`: `drop-zones.js` son funciones
+puras y `drag-controller.js` lleva el gesto.
+
+1. **El gesto son pointer events, no el drag & drop de HTML.** El de HTML no
+   funciona con el dedo, entrega sus eventos al documento del iframe cuando
+   el puntero pasa sobre uno y deja al navegador decidir qué se enseña. Con
+   pointer events el mismo código sirve para ratón y dedo. Mientras dura un
+   arrastre, el del navegador se impide (`dragstart`).
+2. **Una pulsación no es un arrastre hasta que el puntero se aleja 4 px.**
+   Hasta entonces no se toca nada, así que pulsar una pestaña o un botón
+   sigue funcionando. Al pasar a arrastre, el dock captura el puntero: sus
+   eventos siguen llegando aunque pase sobre un iframe o salga de la ventana.
+3. **Lo que se arrastra es un dato** (`DragSource`): un panel, un grupo o un
+   panel nuevo. `dock.startDrag(event, source)` es la única entrada, y las
+   cabeceras del core la usan igual que el código de la aplicación. Por eso
+   un asa puede estar en una pestaña, dentro del contenido o fuera del dock.
+4. **El destino sale de la geometría, no del DOM.** No se pregunta qué
+   elemento hay bajo el puntero: se busca el punto en los rectángulos del
+   último pintado del grid. No depende de `pointer-events`, de los iframes ni
+   de la capa de paneles. Solo las pestañas se miden en el DOM, porque su
+   ancho es CSS.
+5. **Lo que se enseña es el resultado de simular el comando.** El comando del
+   destino se aplica a una copia del estado (`applyCommand`) y el grid
+   calcula sus rectángulos sin pintarlos (`grid.layoutOf`). El hueco que se
+   ve es el que resultará, contando el sitio que deja libre lo que se
+   arrastra. La simulación solo se repite cuando cambia el destino o cuando
+   el dock se vuelve a pintar.
+6. **Zonas, de mayor a menor preferencia:** la cabecera de un grupo (entra en
+   él, entre las pestañas si las hay), una franja de 16 px junto a cada borde
+   del dock (un lado del layout entero), la cuarta parte de cada lado del
+   contenido de un grupo (un hueco nuevo a ese lado) y el centro (entra en el
+   grupo). **Un grupo sin cabecera no tiene centro:** sin pestañas, los
+   paneles apilados no se podrían elegir, así que gana el lado más cercano.
+7. **El layout solo cambia al soltar, con un único comando.** Durante el
+   arrastre solo se mueven dos elementos de la raíz, que no reciben eventos:
+   el sitio de destino (`.dock-drop-overlay`) y la etiqueta que acompaña al
+   puntero (`.dock-drag-ghost`). Un arrastre es un solo paso para deshacer.
+8. **Las cabeceras siguen una convención, no una API.** Arrastrar la cabecera
+   mueve el grupo; un elemento suyo con `data-panel-id` mueve ese panel; los
+   botones, enlaces y campos no arrastran; y un `preventDefault()` en el
+   `pointerdown` lo impide. Vale igual para las pestañas del core que para una
+   cabecera propia, que no tiene que llamar a nada.
+9. **`dragAndDrop` es independiente de `locked`.** Un mosaico puede tener los
+   tamaños fijos y dejar reordenar las cámaras, o al revés.
+10. **Cancelar no deja nada a medias.** El arrastre termina sin cambios con
+    Escape, si el navegador cancela el puntero o el dock pierde su captura,
+    si el botón ya no está pulsado, si lo que se arrastra desaparece del
+    layout, si se desactiva `dragAndDrop` y al destruir el dock.
+11. **No se limita a un cálculo por frame.** El plan lo preveía, pero cada
+    movimiento solo busca un punto entre unos pocos rectángulos; lo caro, la
+    simulación, ya está acotado por el cambio de destino.
+
 ## Orden de construcción
 
 - [x] 1. Herramientas: monorepo, build, tipos, tests unitarios y e2e
@@ -239,7 +294,7 @@ El dock está en `packages/core/src/dock/`.
 - [x] 4. Modelo del árbol
 - [x] 5. Grid
 - [x] 6. Dock: grupos, cabeceras opcionales y paneles
-- [ ] 7. Drag & drop
+- [x] 7. Drag & drop
 - [ ] 8. API pública, serialización y eventos
 - [ ] 9. Adaptador de React
 - [ ] 10. Plugins: floating, maximize, accesibilidad y teclado, popout

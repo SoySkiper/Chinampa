@@ -4,6 +4,7 @@ import { findGroup } from '../model/layout.js';
 import { GroupView } from './group-view.js';
 
 /** @typedef {import('../model/layout.js').GroupNode} GroupNode */
+/** @typedef {import('../dnd/drag-controller.js').DragSource} DragSource */
 /** @typedef {import('./dock.js').Dock} Dock */
 /** @typedef {import('./group-view.js').HeaderFactory} HeaderFactory */
 
@@ -40,7 +41,10 @@ function setup({ groupHeader, header = 'tabs', headers = {} } = {}) {
   });
   const root = document.createElement('div');
   document.body.appendChild(root);
-  const dock = /** @type {Dock} */ (/** @type {unknown} */ ({ element: root, model, labels: { close: 'Cerrar' } }));
+  const startDrag = vi.fn((/** @type {PointerEvent} */ _event, /** @type {DragSource} */ _source) => true);
+  const dock = /** @type {Dock} */ (
+    /** @type {unknown} */ ({ element: root, model, labels: { close: 'Cerrar' }, startDrag })
+  );
   const onError = vi.fn();
 
   const view = new GroupView(group(model), { dock, header, headers, onError });
@@ -49,7 +53,20 @@ function setup({ groupHeader, header = 'tabs', headers = {} } = {}) {
   cell.appendChild(view.element);
   root.appendChild(cell);
 
-  return { model, dock, view, cell, onError };
+  return { model, dock, view, cell, root, startDrag, onError };
+}
+
+/**
+ * Pulsa con el puntero sobre un elemento.
+ *
+ * @param {Element | null | undefined} target
+ * @param {PointerEventInit} [init]
+ */
+function press(target, init = {}) {
+  if (!target) throw new Error('No hay elemento sobre el que pulsar');
+  const event = new PointerEvent('pointerdown', { pointerId: 1, button: 0, bubbles: true, cancelable: true, ...init });
+  target.dispatchEvent(event);
+  return event;
 }
 
 /**
@@ -362,6 +379,150 @@ describe('GroupView', () => {
       setHeader(context, 'none');
 
       expect(view.insets).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+    });
+  });
+
+  describe('pestañas', () => {
+    it('`tabs` devuelve las pestañas de la cabecera, en orden', () => {
+      const { view } = setup();
+
+      expect(view.tabs.map((tab) => tab.dataset.panelId)).toEqual(['a', 'b']);
+      expect(view.tabs.every((tab) => tab.classList.contains('dock-tab'))).toBe(true);
+    });
+
+    it('en una cabecera propia, son sus elementos con `data-panel-id`', () => {
+      const camera = createHeader('camara');
+      camera.renderer.element.innerHTML = '<span data-panel-id="b"></span><i></i><span data-panel-id="a"></span>';
+      const { view } = setup({ groupHeader: 'camera', headers: { camera: camera.factory } });
+
+      expect(view.tabs.map((tab) => tab.dataset.panelId)).toEqual(['b', 'a']);
+    });
+
+    it('sin cabecera no hay pestañas', () => {
+      const { view } = setup({ groupHeader: 'none' });
+
+      expect(view.tabs).toEqual([]);
+    });
+
+    it('`hasHeader` dice si el grupo tiene cabecera', () => {
+      const context = setup();
+      expect(context.view.hasHeader).toBe(true);
+
+      setHeader(context, 'none');
+      expect(context.view.hasHeader).toBe(false);
+
+      setHeader(context, 'tabs');
+      expect(context.view.hasHeader).toBe(true);
+    });
+
+    it('una cabecera propia que falla al crearse no cuenta como cabecera', () => {
+      const { view } = setup({
+        groupHeader: 'rota',
+        headers: {
+          rota: () => {
+            throw new Error('no se puede crear');
+          },
+        },
+      });
+
+      expect(view.hasHeader).toBe(false);
+    });
+  });
+
+  describe('arrastre', () => {
+    it('pulsar en una pestaña prepara el arrastre de su panel', () => {
+      const { view, startDrag } = setup();
+
+      const event = press(view.tabs[1].querySelector('.dock-tab-title'));
+
+      expect(startDrag).toHaveBeenCalledTimes(1);
+      expect(startDrag).toHaveBeenCalledWith(event, { panelId: 'b' });
+    });
+
+    it('pulsar en la cabecera, fuera de las pestañas, prepara el arrastre del grupo', () => {
+      const { view, startDrag } = setup();
+
+      const event = press(view.element.querySelector('.dock-tabs'));
+
+      expect(startDrag).toHaveBeenCalledWith(event, { groupId: 'g' });
+    });
+
+    it('pulsar en el botón de cerrar no prepara ningún arrastre', () => {
+      const { view, startDrag } = setup();
+
+      press(view.tabs[0].querySelector('.dock-tab-close'));
+
+      expect(startDrag).not.toHaveBeenCalled();
+    });
+
+    it('pulsar en la zona de contenido tampoco', () => {
+      const { view, startDrag } = setup();
+
+      press(view.body);
+
+      expect(startDrag).not.toHaveBeenCalled();
+    });
+
+    it('una cabecera propia arrastra el grupo desde cualquier punto', () => {
+      const camera = createHeader('camara');
+      camera.renderer.element.innerHTML = '<span class="titulo">Cámara</span>';
+      const { startDrag } = setup({ groupHeader: 'camera', headers: { camera: camera.factory } });
+
+      const event = press(camera.renderer.element.querySelector('.titulo'));
+
+      expect(startDrag).toHaveBeenCalledWith(event, { groupId: 'g' });
+    });
+
+    it('en una cabecera propia, un elemento con `data-panel-id` arrastra ese panel', () => {
+      const camera = createHeader('camara');
+      camera.renderer.element.innerHTML = '<span data-panel-id="b"><b>Lista</b></span>';
+      const { startDrag } = setup({ groupHeader: 'camera', headers: { camera: camera.factory } });
+
+      const event = press(camera.renderer.element.querySelector('b'));
+
+      expect(startDrag).toHaveBeenCalledWith(event, { panelId: 'b' });
+    });
+
+    it('sus botones, enlaces y campos no arrastran', () => {
+      const camera = createHeader('camara');
+      camera.renderer.element.innerHTML =
+        '<button><i></i></button><a href="#">x</a><input /><select></select><textarea></textarea>';
+      const { startDrag } = setup({ groupHeader: 'camera', headers: { camera: camera.factory } });
+
+      for (const control of camera.renderer.element.querySelectorAll('i, a, input, select, textarea')) press(control);
+
+      expect(startDrag).not.toHaveBeenCalled();
+    });
+
+    it('la cabecera puede evitar el arrastre con `preventDefault`', () => {
+      const camera = createHeader('camara');
+      camera.renderer.element.addEventListener('pointerdown', (event) => event.preventDefault());
+      const { startDrag } = setup({ groupHeader: 'camera', headers: { camera: camera.factory } });
+
+      press(camera.renderer.element);
+
+      expect(startDrag).not.toHaveBeenCalled();
+    });
+
+    it('si el dock está dentro de un panel de otro dock, ese panel no cuenta como pestaña', () => {
+      const { view, root, startDrag } = setup({ groupHeader: 'camera', headers: { camera: createHeader('c').factory } });
+      const outer = document.createElement('div');
+      outer.dataset.panelId = 'de-otro-dock';
+      document.body.appendChild(outer).appendChild(root);
+
+      const event = press(view.element.querySelector('.c'));
+
+      expect(startDrag).toHaveBeenCalledWith(event, { groupId: 'g' });
+    });
+
+    it('al cambiar de cabecera, la nueva también arrastra', () => {
+      const camera = createHeader('camara');
+      const context = setup({ headers: { camera: camera.factory } });
+
+      setHeader(context, 'camera');
+      const event = press(camera.renderer.element);
+
+      expect(context.startDrag).toHaveBeenCalledWith(event, { groupId: 'g' });
     });
   });
 

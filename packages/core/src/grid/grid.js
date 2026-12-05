@@ -54,6 +54,9 @@ import { computeLayout } from './geometry.js';
  * @property {GridLayout | null} layout Rectángulo de cada grupo y posición de
  *   cada sash. Es `null` mientras no se haya llamado a `layout` y cuando el
  *   layout está vacío.
+ * @property {number} width Tamaño del grid. Es 0 mientras no se haya llamado
+ *   a `layout`.
+ * @property {number} height
  */
 
 /**
@@ -180,6 +183,21 @@ export class Grid {
     this.#render();
   }
 
+  /**
+   * Geometría que tendría `state` con el tamaño actual del grid, sin
+   * pintarlo. Sirve para enseñar dónde quedaría algo antes de moverlo.
+   *
+   * Un grupo que aún no tiene vista se calcula sin límites de tamaño.
+   *
+   * @param {LayoutState} state
+   * @returns {GridLayout | null} `null` mientras no se haya llamado a
+   *   `layout` y cuando `state` está vacío.
+   */
+  layoutOf(state) {
+    if (!this.#laidOut || !state.root) return null;
+    return computeLayout(state.root, this.#width, this.#height, (group) => this.#cells.get(group.id)?.view ?? {});
+  }
+
   /** Quita el grid del DOM y destruye las vistas de los grupos. */
   dispose() {
     if (this.#disposed) return;
@@ -220,16 +238,12 @@ export class Grid {
     const { state } = this.#model;
     this.#syncCells(state);
 
-    /** @type {GridLayout | null} */
-    let layout = null;
+    const layout = this.layoutOf(state);
     if (this.#laidOut) {
-      if (state.root) {
-        layout = computeLayout(state.root, this.#width, this.#height, (group) => this.#cells.get(group.id)?.view ?? {});
-      }
       this.#placeCells(layout);
       this.#syncSashes(layout);
     }
-    this.#onDidRender.emit({ state, layout });
+    this.#onDidRender.emit({ state, layout, width: this.#width, height: this.#height });
   }
 
   /**
