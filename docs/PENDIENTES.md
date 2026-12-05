@@ -21,11 +21,10 @@ El diseño y sus motivos no van aquí, sino en [ARCHITECTURE.md](ARCHITECTURE.md
 Actualizado el 5 de diciembre de 2026.
 
 - **Hecho:** pasos 1 a 3 del plan (herramientas, base y bus, splitview),
-  fusionados en `main`. Paso 4 (modelo del árbol) en la rama
-  `feature/layout-model`, sin fusionar ni subir: 289 tests unitarios y
-  7,22 KB gzip de 25.
-- **A medias del paso 4:** falta la sección "Modelo del layout" en el README
-  y actualizar el documento del plan fuera del repo.
+  fusionados en `main`. El paso 3 entró con el pull request 1 de GitHub.
+- **Hecho:** paso 4 (modelo del árbol), en la rama `feature/layout-model`,
+  subida y pendiente de integrarse en `main` (ver D-03): 289 tests unitarios,
+  7 e2e y 7,22 KB gzip de 25.
 - **Siguiente:** paso 5, el grid. Tiene que suscribirse a
   `LayoutModel.onDidChange` y comparar `previous` con `state` por id de nodo.
 - **Comprobar que todo pasa:** `npm run check` y, para los e2e,
@@ -36,9 +35,9 @@ Actualizado el 5 de diciembre de 2026.
 
 | Id | Decisión | Por qué importa |
 | --- | --- | --- |
-| D-01 | Reescribir el autor de los 10 commits subidos el 5 de diciembre de 2026 (de `8249bcc` a `ccb865d`). | Llevan el correo de empresa, que queda visible en GitHub, y no se asocian a la cuenta `SoySkiper`. Corregirlo cambia sus hashes y obliga a un `push --force`. Los commits nuevos ya salen con `soyskiper@gmail.com`, configurado solo en este repo. |
+| D-06 | Qué hacer con los commits originales que GitHub conserva en el pull request 1. | La reescritura de D-01 limpió las ramas, pero `refs/pull/1/head` sigue apuntando a los commits antiguos, con el correo de empresa a la vista en la pestaña de commits de ese PR. Un PR no se puede borrar: solo lo quita el soporte de GitHub, o borrar el repositorio y volver a crearlo. |
 | D-02 | Prefijo de las clases y variables CSS: `dock-` (actual) o `chinampa-`. | Cuanto más CSS haya, más cuesta cambiarlo. Conviene cerrarlo antes del paso 6. |
-| D-03 | Cómo se integra cada paso: fusión local con avance rápido (como el paso 3) o pull request en GitHub. | Define si hay revisión antes de llegar a `main`. |
+| D-03 | Cómo se integra cada paso: pull request en GitHub (como el paso 3) o fusión local. | Define si hay revisión antes de llegar a `main`. Mientras no se decida, cada paso se deja en su rama, subida y sin fusionar. |
 | D-04 | Publicación en npm: comprobar que el scope `@chinampa` está libre y decidir cuándo quitar `"private": true`. | Si el scope está ocupado hay que renombrar los paquetes. Conviene saberlo antes del paso 8. |
 | D-05 | Borrar la carpeta antigua `proyects\dock-engine` y la rama remota `feature/splitview`, ya fusionada. | Solo limpieza. |
 
@@ -91,4 +90,4 @@ Actualizado el 5 de diciembre de 2026.
 
 | Id | Qué | Cuándo |
 | --- | --- | --- |
-| — | Todavía nada. | — |
+| D-01 | Autor de los commits antiguos. Los 10 commits subidos con el correo de empresa se reescribieron con `soyskiper@gmail.com` (ahora van de `5b832d4` a `7c91614`) y se subieron con `push --force`. El contenido, los mensajes y las fechas no cambiaron. Queda D-06. | 5 de diciembre de 2026 |
