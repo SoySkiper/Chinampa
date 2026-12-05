@@ -21,8 +21,13 @@ El diseño y sus motivos no van aquí, sino en [ARCHITECTURE.md](ARCHITECTURE.md
 Actualizado el 5 de diciembre de 2026.
 
 - **Hecho:** pasos 1 a 3 del plan (herramientas, base y bus, splitview),
-  fusionados en `main`.
-- **Siguiente:** paso 4, el modelo del árbol.
+  fusionados en `main`. Paso 4 (modelo del árbol) en la rama
+  `feature/layout-model`, sin fusionar ni subir: 289 tests unitarios y
+  7,22 KB gzip de 25.
+- **A medias del paso 4:** falta la sección "Modelo del layout" en el README
+  y actualizar el documento del plan fuera del repo.
+- **Siguiente:** paso 5, el grid. Tiene que suscribirse a
+  `LayoutModel.onDidChange` y comparar `previous` con `state` por id de nodo.
 - **Comprobar que todo pasa:** `npm run check` y, para los e2e,
   `PW_CHANNEL=msedge npm run e2e`.
 - **Ver qué hay sin subir:** `git status -sb` y `git log --oneline origin/main..main`.
@@ -47,10 +52,16 @@ Actualizado el 5 de diciembre de 2026.
 | T-02 | `Splitview.removeView` saca el elemento de la vista del DOM. Mover un grupo de un splitview a otro lo cambia de padre, y eso recarga los iframes. Se resuelve con el modo de render `always` (decisión 6 de R3). |
 | T-03 | El `ResizeObserver` único en la raíz del dock está decidido pero no hecho: hoy lo crea el playground. |
 
+| T-13 | El modelo guarda pesos, no píxeles. El grid tiene que despachar `setSizes` con los píxeles del splitview cuando el usuario arrastra un sash, y no al redimensionar la ventana. |
+
 ### Para el paso 6: dock
 
 | Id | Pendiente |
 | --- | --- |
+| T-14 | `GroupNode` no tiene opciones de cabecera (R3: pestañas, oculta, componente propio, sashes bloqueados). Faltan esas propiedades y un comando `updateGroup`. |
+| T-15 | El modelo no admite grupos vacíos: al quedarse sin paneles, el grupo desaparece. Decidir si un mosaico de cámaras necesita huecos vacíos que conserven su sitio. |
+| T-16 | Al añadir un panel a un lado no se puede pedir su tamaño inicial: recibe la mitad del destino o la media de los huecos. Hace falta para una barra lateral de ancho fijo. |
+| T-17 | Al cerrar el panel a la vista se activa el que ocupa su sitio. Valorar activar el último que se usó. |
 | T-04 | Probar cada reproductor de cámara (`<video>`, WebRTC, HLS, iframe) al cambiar de padre en el DOM, para decidir qué modo de render necesita. |
 | T-05 | `createDock` es un esqueleto: monta el elemento raíz y el bus, pero no usa `Splitview`. |
 
