@@ -548,12 +548,22 @@ describe('createDock', () => {
       expect(sketch(dock.model.state)).toBe('H[(mapa*) >(lista* camara)]');
     });
 
-    it('un grupo sin cabecera solo admite soltar a sus lados', () => {
+    it('en el centro de un grupo sin cabecera, el panel se intercambia con el que tiene', () => {
       const { dock } = setup();
       dock.model.dispatch({ type: 'updateGroup', groupId: 'der', changes: { header: 'none' } });
 
-      // En el centro de `der`, un poco a la derecha.
-      dragTo(tab(dock, 'lista'), [560, 300]);
+      dragTo(tab(dock, 'lista'), [560, 300], { drop: false });
+      expect(box(find(dock, '.dock-drop-overlay'))).toEqual([300, 0, 500, 600]);
+
+      pointer(document.body, 'pointerup', { clientX: 560, clientY: 300 });
+      expect(sketch(dock.model.state)).toBe('H[(mapa camara*) >(lista*)]');
+    });
+
+    it('a los lados de un grupo sin cabecera, el panel abre un hueco nuevo', () => {
+      const { dock } = setup();
+      dock.model.dispatch({ type: 'updateGroup', groupId: 'der', changes: { header: 'none' } });
+
+      dragTo(tab(dock, 'lista'), [700, 300]);
 
       expect(sketch(dock.model.state)).toBe('H[(mapa*) (camara*) >(lista*)]');
     });
