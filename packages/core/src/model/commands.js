@@ -566,7 +566,7 @@ function updateGroup(state, command) {
     }
   }
 
-  const options = readGroupOptions({ header: group.header, ...changes }, 'invalid-command');
+  const options = readGroupOptions({ ...group, ...changes }, 'invalid-command');
   if (GROUP_OPTION_KEYS.every((key) => options[key] === group[key])) return state;
 
   const updated = createGroup(group.id, group.panels, group.activePanelId, options);

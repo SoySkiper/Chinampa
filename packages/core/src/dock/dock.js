@@ -2,21 +2,44 @@ import { MessageBus } from '../bus/message-bus.js';
 import { DragController } from '../dnd/drag-controller.js';
 import { Grid } from '../grid/grid.js';
 import { DisposableStore, toDisposable } from '../lifecycle/disposable.js';
+import { Emitter } from '../lifecycle/emitter.js';
 import { rethrowLater, safely } from '../lifecycle/safely.js';
 import { LayoutModel } from '../model/layout-model.js';
+import {
+  diffPanels,
+  findGroup,
+  findPanel,
+  getActiveGroup,
+  getActivePanel,
+  getGroups,
+  getPanels,
+} from '../model/layout.js';
 import { GroupView } from './group-view.js';
 import { PanelLayer } from './panel-layer.js';
 
 /** @typedef {import('../dnd/drag-controller.js').DragSource} DragSource */
+/** @typedef {import('../dnd/drag-controller.js').DropCandidate} DropCandidate */
 /** @typedef {import('../grid/grid.js').GridGroupView} GridGroupView */
 /** @typedef {import('../grid/grid.js').GridRender} GridRender */
+/** @typedef {import('../model/commands.js').GroupChanges} GroupChanges */
+/** @typedef {import('../model/commands.js').LayoutCommand} LayoutCommand */
+/** @typedef {import('../model/commands.js').LayoutTarget} LayoutTarget */
+/** @typedef {import('../model/commands.js').PanelChanges} PanelChanges */
+/** @typedef {import('../model/layout-model.js').LayoutChange} LayoutChange */
 /** @typedef {import('../model/layout.js').GroupNode} GroupNode */
+/** @typedef {import('../model/layout.js').NewPanel} NewPanel */
+/** @typedef {import('../model/layout.js').PanelLocation} PanelLocation */
 /** @typedef {import('../model/layout.js').PanelState} PanelState */
 /** @typedef {import('../model/serialize.js').LayoutInput} LayoutInput */
+/** @typedef {import('../model/serialize.js').SerializedLayout} SerializedLayout */
 /** @typedef {import('./group-view.js').HeaderFactory} HeaderFactory */
 /** @typedef {import('./group-view.js').Insets} Insets */
 /** @typedef {import('./panel-layer.js').PanelFactory} PanelFactory */
 /** @typedef {import('./panel-layer.js').PanelRenderer} PanelRenderer */
+/**
+ * @template T
+ * @typedef {import('../lifecycle/emitter.js').Subscribe<T>} Subscribe
+ */
 
 /**
  * Textos que el dock pone en su interfaz.
@@ -40,23 +63,95 @@ import { PanelLayer } from './panel-layer.js';
  *   arrastrar.
  * @property {boolean} [dragAndDrop] Con `false`, los paneles y los grupos no
  *   se pueden arrastrar. Por defecto, `true`.
+ * @property {(candidate: DropCandidate) => boolean} [canDrop] Decide dónde se
+ *   puede soltar lo que se arrastra. Recibe lo que se arrastra y el comando
+ *   que se despacharía; si no devuelve `true`, ese destino ni se enseña ni
+ *   admite soltar. Se consulta cuando cambia el destino, no con cada
+ *   movimiento del puntero. Sin ella se puede soltar en cualquier sitio.
  * @property {number} [minimumGroupWidth] Ancho mínimo de un grupo, en
  *   píxeles. Por defecto, 100.
  * @property {number} [minimumGroupHeight] Alto mínimo de un grupo. Por
  *   defecto, 80.
  * @property {Partial<DockLabels>} [labels]
  * @property {(error: unknown) => void} [onError] Recibe los errores que
- *   lanzan los renderers y las cabeceras propias. Por defecto se relanzan
- *   fuera del pintado, como errores no capturados.
+ *   lanzan los renderers, las cabeceras propias y los listeners de los
+ *   eventos. Por defecto se relanzan fuera del pintado, como errores no
+ *   capturados.
  */
 
 /**
+ * @typedef {Object} PanelEvent
+ * @property {PanelState} panel
+ */
+
+/**
+ * @typedef {Object} ActivePanelEvent
+ * @property {PanelState | undefined} panel Panel que pasa a ser el activo.
+ *   Falta si el dock se ha quedado vacío.
+ * @property {PanelState | undefined} previous El que lo era hasta ahora, siga
+ *   o no en el dock.
+ */
+
+/**
+ * Dónde va un panel nuevo: un destino como el de los demás comandos y, con
+ * `activate: false`, sin ponerlo a la vista ni darle el foco a su grupo.
+ *
+ * @typedef {LayoutTarget & { activate?: boolean }} AddPanelOptions
+ */
+
+/**
+ * Los métodos que cambian el layout despachan cada uno un comando del
+ * modelo. Lanzan `LayoutError` si no se puede aplicar, por ejemplo porque el
+ * panel no existe; en ese caso no cambia nada.
+ *
  * @typedef {Object} Dock
  * @property {HTMLElement} element Elemento raíz, hijo de `container`.
  * @property {MessageBus} bus Canal de comunicación entre los paneles de este
  *   dock. Se destruye con él.
- * @property {LayoutModel} model Layout del dock. Se cambia con
- *   `model.dispatch` y se guarda con `model.toJSON`.
+ * @property {LayoutModel} model Modelo del layout, por debajo de los métodos
+ *   del dock: el estado inmutable (`model.state`), los comandos como datos
+ *   (`model.dispatch`) y sus cambios (`model.onDidChange`).
+ * @property {(panel: NewPanel, options?: AddPanelOptions) => PanelState} addPanel
+ *   Añade un panel y lo devuelve tal como queda en el layout, con el id que
+ *   se le haya generado si no traía uno. Sin opciones va al grupo activo.
+ * @property {(panelId: string) => void} removePanel Quita un panel. Si era
+ *   el único de su grupo, el grupo desaparece.
+ * @property {(panelId: string, target?: LayoutTarget) => void} movePanel
+ *   Mueve un panel a otro grupo, a otra posición entre las pestañas del suyo
+ *   o a un hueco nuevo. Queda a la vista y con el foco.
+ * @property {(panelId: string, withPanelId: string) => void} swapPanels
+ *   Intercambia dos paneles: cada uno ocupa el sitio del otro.
+ * @property {(panelId: string, changes: PanelChanges) => void} updatePanel
+ *   Cambia propiedades de un panel, como el título o los parámetros. Una
+ *   propiedad con valor `undefined` se quita.
+ * @property {(panelId: string) => void} setActivePanel Pone un panel a la
+ *   vista y le da el foco a su grupo.
+ * @property {(groupId: string, target?: LayoutTarget) => void} moveGroup
+ *   Mueve un grupo con todos sus paneles.
+ * @property {(groupId: string, withGroupId: string) => void} swapGroups
+ *   Intercambia dos grupos de sitio, cada uno con todos sus paneles.
+ * @property {(groupId: string, changes: GroupChanges) => void} updateGroup
+ *   Cambia opciones de un grupo: su cabecera o sus límites de tamaño. Una
+ *   opción con valor `undefined` vuelve a su valor por defecto.
+ * @property {(groupId: string) => void} removeGroup Quita un grupo con todos
+ *   sus paneles.
+ * @property {(groupId: string) => void} setActiveGroup Le da el foco a un
+ *   grupo.
+ * @property {(panelId: string) => PanelLocation | undefined} findPanel Busca
+ *   un panel y dice en qué grupo y en qué posición está.
+ * @property {(groupId: string) => GroupNode | undefined} findGroup
+ * @property {readonly PanelState[]} panels Todos los paneles, en el orden de
+ *   sus grupos.
+ * @property {readonly GroupNode[]} groups Los grupos, de izquierda a derecha
+ *   y de arriba abajo.
+ * @property {PanelState | undefined} activePanel Panel a la vista en el
+ *   grupo con el foco. Solo falta si el dock está vacío.
+ * @property {GroupNode | undefined} activeGroup Grupo con el foco.
+ * @property {() => SerializedLayout} toJSON Layout listo para guardar.
+ *   `JSON.stringify(dock)` usa este método.
+ * @property {(layout: LayoutInput) => void} fromJSON Sustituye el layout
+ *   entero por uno guardado o escrito a mano. Los paneles que siguen, por
+ *   su id, conservan su contenido.
  * @property {Readonly<DockLabels>} labels
  * @property {boolean} locked Si es `true`, los sashes no se pueden arrastrar.
  * @property {boolean} dragAndDrop Con `false`, los paneles y los grupos no
@@ -68,6 +163,17 @@ import { PanelLayer } from './panel-layer.js';
  *   una lista de fuera, tenga su propia asa. El arrastre empieza cuando el
  *   puntero se aleja unos píxeles: hasta entonces sigue siendo una pulsación.
  *   Devuelve `false` si no hay nada que arrastrar.
+ * @property {Subscribe<PanelEvent>} onDidAddPanel Un panel ha entrado en el
+ *   dock, con cualquier comando: añadirlo, soltarlo desde fuera o cargar un
+ *   layout que lo trae. Los eventos se emiten con el cambio ya pintado.
+ * @property {Subscribe<PanelEvent>} onDidRemovePanel Un panel ha salido del
+ *   dock. Moverlo de un grupo a otro no lo saca, y desmontar el dock tampoco
+ *   avisa.
+ * @property {Subscribe<ActivePanelEvent>} onDidActivePanelChange El panel
+ *   activo, el que está a la vista en el grupo con el foco, es otro.
+ * @property {Subscribe<LayoutChange>} onDidLayoutChange Ha cambiado algo del
+ *   layout: es el momento de guardarlo. Se emite después de los otros eventos
+ *   del mismo cambio.
  * @property {(width: number, height: number) => void} layout Ajusta el dock a
  *   ese tamaño. Solo hace falta donde no hay `ResizeObserver`: donde lo hay,
  *   el dock sigue por su cuenta el tamaño de su elemento raíz.
@@ -95,11 +201,12 @@ export function createDock(container, options = {}) {
     minimumGroupWidth = 100,
     minimumGroupHeight = 80,
     onError = rethrowLater,
+    canDrop,
   } = options;
   const disposables = new DisposableStore();
   // Antes de tocar el DOM: si el layout no es válido, lanza y no queda nada
   // montado.
-  const model = disposables.add(new LayoutModel({ layout: options.layout }));
+  const model = disposables.add(new LayoutModel({ layout: options.layout, onListenerError: onError }));
 
   // `ownerDocument` y no el `document` global: el contenedor puede vivir en una
   // ventana popout, que tiene su propio documento.
@@ -110,6 +217,15 @@ export function createDock(container, options = {}) {
   disposables.add(toDisposable(() => element.remove()));
 
   const bus = disposables.add(new MessageBus());
+
+  /** @type {Emitter<PanelEvent>} */
+  const onDidAddPanel = disposables.add(new Emitter({ onListenerError: onError }));
+  /** @type {Emitter<PanelEvent>} */
+  const onDidRemovePanel = disposables.add(new Emitter({ onListenerError: onError }));
+  /** @type {Emitter<ActivePanelEvent>} */
+  const onDidActivePanelChange = disposables.add(new Emitter({ onListenerError: onError }));
+  /** @type {Emitter<LayoutChange>} */
+  const onDidLayoutChange = disposables.add(new Emitter({ onListenerError: onError }));
 
   /** Id de grupo → su vista. @type {Map<string, GroupView>} */
   const views = new Map();
@@ -133,14 +249,54 @@ export function createDock(container, options = {}) {
       getRender: () => lastRender,
       layoutOf: (state) => grid?.layoutOf(state) ?? null,
       getGroupView: (groupId) => views.get(groupId),
+      // Si falla, no se puede soltar: es lo que menos sorprende.
+      canDrop: canDrop && ((candidate) => safely(() => canDrop(candidate), onError) === true),
     }),
   );
   drag.enabled = options.dragAndDrop ?? true;
+
+  /** @param {LayoutCommand} command */
+  const run = (command) => {
+    model.dispatch(command);
+  };
+
   /** @type {Dock} */
   const dock = {
     element,
     bus,
     model,
+    addPanel: (panel, { activate, ...target } = {}) => {
+      const previous = model.state;
+      const state = model.dispatch({ type: 'addPanel', panel, target, activate });
+      // El que no estaba: es la forma de dar con él si su id es generado.
+      return diffPanels(previous, state).added[0];
+    },
+    removePanel: (panelId) => run({ type: 'removePanel', panelId }),
+    movePanel: (panelId, target) => run({ type: 'movePanel', panelId, target }),
+    swapPanels: (panelId, withPanelId) => run({ type: 'swapPanels', panelId, withPanelId }),
+    updatePanel: (panelId, changes) => run({ type: 'updatePanel', panelId, changes }),
+    setActivePanel: (panelId) => run({ type: 'setActivePanel', panelId }),
+    moveGroup: (groupId, target) => run({ type: 'moveGroup', groupId, target }),
+    swapGroups: (groupId, withGroupId) => run({ type: 'swapGroups', groupId, withGroupId }),
+    updateGroup: (groupId, changes) => run({ type: 'updateGroup', groupId, changes }),
+    removeGroup: (groupId) => run({ type: 'removeGroup', groupId }),
+    setActiveGroup: (groupId) => run({ type: 'setActiveGroup', groupId }),
+    findPanel: (panelId) => findPanel(model.state, panelId),
+    findGroup: (groupId) => findGroup(model.state, groupId),
+    get panels() {
+      return getPanels(model.state);
+    },
+    get groups() {
+      return getGroups(model.state);
+    },
+    get activePanel() {
+      return getActivePanel(model.state);
+    },
+    get activeGroup() {
+      return getActiveGroup(model.state);
+    },
+    toJSON: () => model.toJSON(),
+    fromJSON: (layout) => model.fromJSON(layout),
     labels: Object.freeze({ close: 'Cerrar', ...options.labels }),
     get locked() {
       return locked;
@@ -156,6 +312,10 @@ export function createDock(container, options = {}) {
       drag.enabled = Boolean(value);
     },
     startDrag: (event, source) => drag.start(event, source),
+    onDidAddPanel: onDidAddPanel.on,
+    onDidRemovePanel: onDidRemovePanel.on,
+    onDidActivePanelChange: onDidActivePanelChange.on,
+    onDidLayoutChange: onDidLayoutChange.on,
     // Hacia abajo: con medio píxel de más, el layout se saldría del contenedor.
     layout: (width, height) => grid?.layout(Math.floor(width), Math.floor(height)),
     dispose: () => disposables.dispose(),
@@ -207,11 +367,29 @@ export function createDock(container, options = {}) {
     bodies.set(view.body, view);
     observer?.observe(view.body);
 
+    // El grid lee los límites en cada cálculo: salen del grupo tal como está
+    // en ese momento y, si no los trae, de los del dock. Un máximo propio por
+    // debajo del mínimo del dock manda sobre él. El grid trabaja con píxeles
+    // enteros.
+    let current = group;
     return {
       element: view.element,
-      minimumWidth: minimumGroupWidth,
-      minimumHeight: minimumGroupHeight,
-      update: (current) => view.update(current),
+      get minimumWidth() {
+        return Math.round(Math.min(current.minimumWidth ?? minimumGroupWidth, current.maximumWidth ?? Infinity));
+      },
+      get maximumWidth() {
+        return Math.round(current.maximumWidth ?? Infinity);
+      },
+      get minimumHeight() {
+        return Math.round(Math.min(current.minimumHeight ?? minimumGroupHeight, current.maximumHeight ?? Infinity));
+      },
+      get maximumHeight() {
+        return Math.round(current.maximumHeight ?? Infinity);
+      },
+      update: (next) => {
+        current = next;
+        view.update(next);
+      },
       dispose: () => {
         views.delete(group.id);
         bodies.delete(view.body);
@@ -261,6 +439,21 @@ export function createDock(container, options = {}) {
     layer?.render(render);
     // Si el layout cambia a mitad de un arrastre, su destino también.
     drag.refresh();
+  });
+
+  // Después del grid, para que cada evento llegue con su cambio ya pintado.
+  // Se calculan con los estados del cambio y no con el del modelo: si un
+  // listener despacha otro comando, el modelo ya va por delante.
+  model.onDidChange((change) => {
+    const { added, removed } = diffPanels(change.previous, change.state);
+    for (const panel of removed) onDidRemovePanel.emit({ panel });
+    for (const panel of added) onDidAddPanel.emit({ panel });
+
+    const previous = getActivePanel(change.previous);
+    const panel = getActivePanel(change.state);
+    if (panel?.id !== previous?.id) onDidActivePanelChange.emit({ panel, previous });
+
+    onDidLayoutChange.emit(change);
   });
 
   observer?.observe(element);

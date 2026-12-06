@@ -25,9 +25,19 @@ import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
  *
  * @typedef {Object} DragGroupView
  * @property {boolean} hasHeader
+ * @property {boolean} swaps `true` si el grupo intercambia en lugar de
+ *   apilar: no tiene cabecera, o la que tiene lo pide.
  * @property {Insets} insets Márgenes del contenido dentro del hueco del grupo.
  * @property {HTMLElement[]} tabs Pestañas de la cabecera, en el orden en que
  *   se ven. Cada una lleva en `data-panel-id` el id de su panel.
+ */
+
+/**
+ * Lo que pasaría si lo que se arrastra se soltara donde está el puntero.
+ *
+ * @typedef {Object} DropCandidate
+ * @property {DragSource} source Lo que se arrastra.
+ * @property {LayoutCommand} command Comando que se despacharía al soltar.
  */
 
 /**
@@ -40,14 +50,15 @@ import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
  * @property {(state: LayoutState) => GridLayout | null} layoutOf Geometría que
  *   tendría ese estado con el tamaño actual del dock.
  * @property {(groupId: string) => DragGroupView | undefined} getGroupView
+ * @property {(candidate: DropCandidate) => boolean} [canDrop] Con `false`,
+ *   ese destino no admite soltar. Se consulta cuando cambia el destino, no
+ *   con cada movimiento del puntero.
  */
 
 /**
  * Dónde caería lo que se arrastra si se soltara ahora.
  *
  * @typedef {Object} Drop
- * @property {string} key Identifica el destino.
- * @property {GridRender} render Pintado con el que se calculó.
  * @property {LayoutCommand} command Comando que se despacha al soltar.
  * @property {Rect} rect Sitio que se enseña, en coordenadas del dock.
  * @property {boolean} insert Si es `true`, `rect` es la marca entre dos
@@ -65,6 +76,9 @@ import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
  * @property {boolean} active Es `false` mientras el puntero no se ha movido lo
  *   bastante: hasta entonces es una pulsación, no un arrastre.
  * @property {Drop | null} drop
+ * @property {{ key: string, render: GridRender, drop: Drop | null } | null} memo
+ *   Último destino calculado: mientras el puntero sigue sobre él y el dock
+ *   no se vuelve a pintar, vale el mismo resultado, sea un sitio o ninguno.
  */
 
 /** Píxeles que tiene que moverse el puntero para que la pulsación pase a ser un arrastre. */
@@ -181,6 +195,7 @@ export class DragController {
       y: event.clientY,
       active: false,
       drop: null,
+      memo: null,
     };
 
     const { element } = this.#host;
@@ -346,7 +361,9 @@ export class DragController {
       if (!group || !view || !rect) return null;
 
       const header = view.hasHeader ? view.insets.top : 0;
-      if (y < rect.y + header) {
+      const overHeader = y < rect.y + header;
+      const edge = overHeader ? undefined : edgeAt(width, height, x, y, ROOT_EDGE);
+      if (overHeader && !view.swaps) {
         // Sobre la cabecera: entra en el grupo, entre las pestañas si las hay.
         target = { groupId: group.id, position: 'center' };
 
@@ -366,20 +383,20 @@ export class DragController {
           const box = boxes[neighbor];
           mark = { x: (before ? box.left : box.right) - left - 1, y: box.top - top, width: 2, height: box.height };
         }
+      } else if (edge) {
+        target = { position: edge };
       } else {
-        const edge = edgeAt(width, height, x, y, ROOT_EDGE);
-        if (edge) {
-          target = { position: edge };
-        } else {
-          // Sin cabecera no hay forma de elegir entre varios paneles, así que
-          // un grupo así no apila: en su centro, lo que se arrastra se
-          // intercambia con lo que tiene. Un panel nuevo no tiene con qué, y
-          // solo cabe a sus lados.
-          const body = { x: rect.x, y: rect.y + header, width: rect.width, height: rect.height - header };
-          const position = zoneAt(body, x, y, view.hasHeader || !('panel' in source));
-          target = { groupId: group.id, position };
-          if (position === 'center' && !view.hasHeader) swap = swapFor(source, group);
-        }
+        // Un grupo que intercambia no apila, porque no deja elegir entre
+        // varios paneles: en su centro, y sobre su cabecera si la tiene, lo
+        // que se arrastra cambia de sitio con lo que el grupo tiene. Un
+        // panel nuevo no tiene con qué, y solo cabe a sus lados.
+        const center = !view.swaps || !('panel' in source);
+        const area = overHeader
+          ? rect
+          : { x: rect.x, y: rect.y + header, width: rect.width, height: rect.height - header };
+        const position = overHeader && center ? 'center' : zoneAt(area, x, y, center);
+        target = { groupId: group.id, position };
+        if (position === 'center' && view.swaps) swap = swapFor(source, group);
       }
 
       if (target.position === 'center' && 'panelId' in source) {
@@ -396,11 +413,26 @@ export class DragController {
       return null;
     }
 
-    const key = `${target.groupId ?? ''}:${target.position ?? ''}:${target.index ?? ''}`;
-    const previous = session.drop;
-    if (previous && previous.key === key && previous.render === render) return previous;
+    // La marca cuenta: dos huecos entre pestañas pueden dar el mismo índice.
+    const key = `${target.groupId ?? ''}:${target.position ?? ''}:${target.index ?? ''}:${mark?.x ?? ''}`;
+    const { memo } = session;
+    if (memo && memo.key === key && memo.render === render) return memo.drop;
 
-    const command = swap ?? commandFor(source, target);
+    const drop = this.#dropFor(source, state, swap ?? commandFor(source, target), mark);
+    session.memo = { key, render, drop };
+    return drop;
+  }
+
+  /**
+   * Lo que supone soltar con ese comando, si se puede.
+   *
+   * @param {DragSource} source
+   * @param {LayoutState} state
+   * @param {LayoutCommand} command
+   * @param {Rect | null} mark Marca entre dos pestañas, si la hay.
+   * @returns {Drop | null}
+   */
+  #dropFor(source, state, command, mark) {
     /** @type {LayoutState} */
     let next;
     try {
@@ -409,11 +441,12 @@ export class DragController {
       // Por ejemplo, un panel nuevo con un id que ya está en el layout.
       return null;
     }
+    if (this.#host.canDrop && !this.#host.canDrop({ source, command })) return null;
 
     // El grupo en el que cae lo que se arrastra es el que recibe el foco.
     const landing = next.activeGroupId === null ? undefined : this.#host.layoutOf(next)?.groups.get(next.activeGroupId);
     const rect = mark ?? landing;
-    return rect ? { key, render, command, rect, insert: mark !== null } : null;
+    return rect ? { command, rect, insert: mark !== null } : null;
   }
 
   /** Recoge el arrastre: suelta el puntero y quita del DOM lo que se enseñaba. */

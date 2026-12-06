@@ -899,6 +899,72 @@ describe('updateGroup', () => {
     expect(findPanel(state, 'a')?.group).not.toHaveProperty('header');
   });
 
+  it('cambia los límites de tamaño y conserva las demás opciones', () => {
+    const start = headless();
+
+    const state = applyCommand(start, {
+      type: 'updateGroup',
+      groupId: 'g1',
+      changes: { minimumWidth: 200, maximumWidth: 200, maximumHeight: 400.5 },
+    });
+
+    expect(findPanel(state, 'a')?.group).toMatchObject({
+      header: 'none',
+      minimumWidth: 200,
+      maximumWidth: 200,
+      maximumHeight: 400.5,
+    });
+    expect(findPanel(state, 'a')?.group).not.toHaveProperty('minimumHeight');
+    expect(sketch(state)).toBe(sketch(start));
+    expect(problems(state)).toEqual([]);
+  });
+
+  it('un límite con valor undefined se quita, y con el que ya tenía no cambia nada', () => {
+    const start = applyCommand(headless(), {
+      type: 'updateGroup',
+      groupId: 'g1',
+      changes: { minimumWidth: 200, maximumWidth: 300 },
+    });
+
+    const state = applyCommand(start, { type: 'updateGroup', groupId: 'g1', changes: { maximumWidth: undefined } });
+
+    expect(findPanel(state, 'a')?.group).toMatchObject({ header: 'none', minimumWidth: 200 });
+    expect(findPanel(state, 'a')?.group).not.toHaveProperty('maximumWidth');
+    expect(applyCommand(start, { type: 'updateGroup', groupId: 'g1', changes: { minimumWidth: 200 } })).toBe(start);
+  });
+
+  it('los límites acompañan al grupo cuando se mueve o se intercambia', () => {
+    const start = applyCommand(twoTabs(), {
+      type: 'updateGroup',
+      groupId: 'g1',
+      changes: { minimumWidth: 200, maximumHeight: 300 },
+    });
+
+    const moved = applyCommand(start, { type: 'moveGroup', groupId: 'g1', target: { position: 'bottom' } });
+    const swapped = applyCommand(start, { type: 'swapGroups', groupId: 'g1', withGroupId: 'g2' });
+
+    for (const state of [moved, swapped]) {
+      expect(state).not.toBe(start);
+      expect(findPanel(state, 'a')?.group).toMatchObject({ minimumWidth: 200, maximumHeight: 300 });
+      expect(findPanel(state, 'c')?.group).not.toHaveProperty('minimumWidth');
+    }
+  });
+
+  it.each([
+    ['un límite negativo', { minimumWidth: -1 }],
+    ['un límite que no es finito', { maximumHeight: Infinity }],
+    ['un límite que no es un número', { minimumHeight: '80' }],
+    ['un mínimo mayor que su máximo', { minimumWidth: 300, maximumWidth: 200 }],
+    ['un máximo por debajo del mínimo que el grupo ya tenía', { maximumHeight: 100 }],
+  ])('rechaza %s', (_, changes) => {
+    const start = applyCommand(twoTabs(), { type: 'updateGroup', groupId: 'g1', changes: { minimumHeight: 150 } });
+
+    expectError(
+      () => applyCommand(start, { type: 'updateGroup', groupId: 'g1', changes: /** @type {any} */ (changes) }),
+      'invalid-command',
+    );
+  });
+
   it('rechaza opciones desconocidas o mal formadas y grupos que no existen', () => {
     const start = twoTabs();
     const groupId = groupOf(start, 'a');

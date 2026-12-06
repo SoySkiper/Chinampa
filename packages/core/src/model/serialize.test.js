@@ -235,6 +235,28 @@ describe('deserializeLayout', () => {
     expect(problems(state)).toEqual([]);
   });
 
+  it('conserva los límites de tamaño de cada grupo', () => {
+    const start = sample();
+    const state = applyCommand(start, {
+      type: 'updateGroup',
+      groupId: getGroups(start)[1].id,
+      changes: { minimumWidth: 120, maximumWidth: 120, minimumHeight: 0 },
+    });
+
+    const loaded = roundTrip(state);
+
+    expect(getGroups(loaded)[1]).toMatchObject({ minimumWidth: 120, maximumWidth: 120, minimumHeight: 0 });
+    expect(getGroups(loaded)[0]).not.toHaveProperty('minimumWidth');
+    expect(loaded).toEqual(state);
+  });
+
+  it('acepta los límites de tamaño en un grupo escrito a mano', () => {
+    const state = deserializeLayout({ version: 1, root: { ...group('a'), minimumWidth: 200, maximumHeight: 300 } });
+
+    expect(getGroups(state)[0]).toMatchObject({ minimumWidth: 200, maximumHeight: 300 });
+    expect(problems(state)).toEqual([]);
+  });
+
   it('el resultado es inmutable aunque los datos de entrada no lo sean', () => {
     const data = { version: 1, root: { type: 'group', id: 'g1', panels: [{ id: 'a' }] } };
 
@@ -255,6 +277,12 @@ describe('deserializeLayout', () => {
     ['un tipo de nodo desconocido', { version: 1, root: { type: 'tabs', panels: [] } }, 'invalid-layout'],
     ['un id de nodo que no es texto', { version: 1, root: { ...group('a'), id: 7 } }, 'invalid-layout'],
     ['una cabecera que no es texto', { version: 1, root: { ...group('a'), header: false } }, 'invalid-layout'],
+    ['un límite de tamaño negativo', { version: 1, root: { ...group('a'), minimumWidth: -5 } }, 'invalid-layout'],
+    [
+      'un tamaño mínimo mayor que su máximo',
+      { version: 1, root: { ...group('a'), minimumHeight: 300, maximumHeight: 100 } },
+      'invalid-layout',
+    ],
     ['un id de nodo vacío', { version: 1, root: { ...group('a'), id: '' } }, 'invalid-layout'],
     ['un grupo sin lista de paneles', { version: 1, root: { type: 'group' } }, 'invalid-layout'],
     ['un panel mal formado', { version: 1, root: { type: 'group', panels: [{ id: 'a', title: 3 }] } }, 'invalid-layout'],

@@ -1,5 +1,16 @@
 import { expect, test } from '@playwright/test';
-import { body, boxOf, cameraFrame, cell, cellBox, cells, dragSash, focusGroup, savedLayout } from './helpers.js';
+import {
+  body,
+  boxOf,
+  cameraFrame,
+  cell,
+  cellBox,
+  cells,
+  dragSash,
+  focusGroup,
+  openPlayground,
+  savedLayout,
+} from './helpers.js';
 
 /** @typedef {import('@playwright/test').Page} Page */
 
@@ -7,8 +18,7 @@ import { body, boxOf, cameraFrame, cell, cellBox, cells, dragSash, focusGroup, s
 const firstColumnSash = (page) => page.locator('.dock-sash-horizontal').first();
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/');
-  await expect(cell(page, 'lista')).toBeVisible();
+  await openPlayground(page);
 });
 
 test('los grupos ocupan todo el dock, sin huecos', async ({ page }) => {
@@ -164,6 +174,37 @@ test('guardar y restaurar devuelve el layout que había', async ({ page }) => {
   await expect(cells(page)).toHaveCount(4);
   expect(await cellBox(page, 'lista')).toEqual(lista);
   expect(await cellBox(page, 'detalle')).toEqual(detalle);
+});
+
+test('un grupo con ancho fijo no cambia al arrastrar su sash ni al cambiar el tamaño de la ventana', async ({ page }) => {
+  await focusGroup(page, 'lista');
+  await page.getByTestId('fixed').check();
+
+  await expect(firstColumnSash(page)).toHaveClass(/dock-sash-disabled/);
+  expect((await cellBox(page, 'lista')).width).toBe(240);
+
+  await dragSash(page, firstColumnSash(page), 100, 0);
+  expect((await cellBox(page, 'lista')).width).toBe(240);
+
+  await page.setViewportSize({ width: 900, height: 600 });
+  await expect(async () => {
+    const dock = await boxOf(page.locator('.dock-root'));
+    const widths = await Promise.all(['lista', 'mapa', 'camaras'].map(async (id) => (await cellBox(page, id)).width));
+    expect(widths[0]).toBe(240);
+    expect(widths[0] + widths[1] + widths[2]).toBe(dock.width);
+  }).toPass({ timeout: 2000 });
+
+  // Pulsar sobre un sash que no se mueve le da el foco al grupo de debajo, y
+  // la casilla refleja el grupo activo.
+  await focusGroup(page, 'lista');
+  await expect(page.getByTestId('fixed')).toBeChecked();
+
+  // Sin el límite, el grupo vuelve a repartirse el ancho y su sash se mueve.
+  await page.getByTestId('fixed').uncheck();
+  await expect(firstColumnSash(page)).not.toHaveClass(/dock-sash-disabled/);
+  const free = await cellBox(page, 'lista');
+  await dragSash(page, firstColumnSash(page), 60, 0);
+  expect((await cellBox(page, 'lista')).width).toBe(free.width + 60);
 });
 
 test('con el dock bloqueado los sashes no se arrastran', async ({ page }) => {

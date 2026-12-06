@@ -568,6 +568,57 @@ describe('createDock', () => {
       expect(sketch(dock.model.state)).toBe('H[(mapa*) (camara*) >(lista*)]');
     });
 
+    it('sobre una cabecera propia con `swap`, el panel se intercambia con el del grupo', () => {
+      fakeHeaderHeight(() => 32);
+      const { dock, content } = setup({
+        headers: { camara: () => ({ element: document.createElement('div'), swap: true }) },
+      });
+      dock.updateGroup('der', { header: 'camara' });
+      const element = panel(dock, 'camara');
+
+      dragTo(tab(dock, 'lista'), [560, 16], { drop: false });
+      expect(box(find(dock, '.dock-drop-overlay'))).toEqual([300, 0, 500, 600]);
+
+      pointer(document.body, 'pointerup', { clientX: 560, clientY: 16 });
+      expect(sketch(dock.model.state)).toBe('H[(mapa camara*) >(lista*)]');
+      // Ninguno de los dos se ha recargado.
+      expect(panel(dock, 'camara')).toBe(element);
+      expect(content('camara').dispose).not.toHaveBeenCalled();
+    });
+
+    it('`canDrop` decide dónde se puede soltar', () => {
+      const canDrop = vi.fn(({ command }) => command.target?.position !== 'center');
+      const { dock } = setup({ canDrop });
+
+      dragTo(tab(dock, 'lista'), [550, 300], { drop: false });
+      expect(dock.element.querySelector('.dock-drop-overlay')).toHaveProperty('hidden', true);
+      expect(canDrop).toHaveBeenCalledWith({
+        source: { panelId: 'lista' },
+        command: { type: 'movePanel', panelId: 'lista', target: { groupId: 'der', position: 'center' } },
+      });
+
+      pointer(document.body, 'pointerup', { clientX: 550, clientY: 300 });
+      // Pulsar la pestaña la ha puesto a la vista; el panel no se ha movido.
+      expect(sketch(dock.model.state)).toBe('H[>(mapa lista*) (camara*)]');
+
+      dragTo(tab(dock, 'lista'), [550, 560]);
+      expect(sketch(dock.model.state)).toBe('H[(mapa*) V[(camara*) >(lista*)]]');
+    });
+
+    it('si `canDrop` falla, avisa a `onError` y ahí no se puede soltar', () => {
+      const error = new Error('canDrop roto');
+      const { dock, onError } = setup({
+        canDrop: () => {
+          throw error;
+        },
+      });
+
+      dragTo(tab(dock, 'lista'), [550, 300]);
+
+      expect(onError).toHaveBeenCalledWith(error);
+      expect(sketch(dock.model.state)).toBe('H[>(mapa lista*) (camara*)]');
+    });
+
     it('`startDrag` arrastra un panel desde cualquier elemento de su contenido', () => {
       const { dock, content } = setup();
       const handle = content('camara').element;
@@ -720,6 +771,249 @@ describe('createDock', () => {
     });
   });
 
+  describe('métodos y consultas', () => {
+    it('`addPanel` añade al grupo activo y devuelve el panel, con el id que se le genera', () => {
+      const { dock } = setup();
+
+      const added = dock.addPanel({ component: 'texto', title: 'Nuevo' });
+
+      expect(added).toEqual({ id: expect.any(String), component: 'texto', title: 'Nuevo' });
+      expect(dock.findPanel(added.id)).toEqual({ panel: added, group: dock.findGroup('izq'), index: 2 });
+      expect(dock.activePanel).toBe(added);
+      expect(visible(dock)).toEqual(['camara', added.id]);
+    });
+
+    it('`addPanel` admite un destino y no activar el panel', () => {
+      const { dock } = setup();
+
+      const added = dock.addPanel(
+        { id: 'nuevo', component: 'texto' },
+        { groupId: 'der', position: 'bottom', activate: false },
+      );
+
+      expect(added.id).toBe('nuevo');
+      expect(sketch(dock.model.state)).toBe('H[>(mapa* lista) V[(camara*) (nuevo*)]]');
+    });
+
+    it('cada método aplica su comando', () => {
+      const { dock } = setup();
+      const now = () => sketch(dock.model.state);
+
+      dock.setActivePanel('lista');
+      expect(now()).toBe('H[>(mapa lista*) (camara*)]');
+
+      dock.movePanel('lista', { groupId: 'der', index: 0 });
+      expect(now()).toBe('H[(mapa*) >(lista* camara)]');
+
+      dock.swapPanels('mapa', 'camara');
+      expect(now()).toBe('H[(camara*) >(lista mapa*)]');
+
+      dock.updatePanel('mapa', { title: 'Plano' });
+      expect(dock.findPanel('mapa')?.panel.title).toBe('Plano');
+
+      dock.setActiveGroup('izq');
+      expect(now()).toBe('H[>(camara*) (lista mapa*)]');
+
+      dock.moveGroup('der', { position: 'top' });
+      expect(now()).toBe('V[>(lista mapa*) (camara*)]');
+
+      dock.swapGroups('izq', 'der');
+      expect(now()).toBe('V[>(camara*) (lista mapa*)]');
+
+      dock.updateGroup('der', { header: 'none', maximumHeight: 200 });
+      expect(dock.findGroup('der')).toMatchObject({ header: 'none', maximumHeight: 200 });
+
+      dock.removePanel('lista');
+      expect(now()).toBe('V[>(camara*) (mapa*)]');
+
+      dock.removeGroup('izq');
+      expect(now()).toBe('>(mapa*)');
+    });
+
+    it('las consultas leen el layout del momento', () => {
+      const { dock } = setup();
+
+      expect(dock.panels.map((item) => item.id)).toEqual(['mapa', 'lista', 'camara']);
+      expect(dock.groups.map((item) => item.id)).toEqual(['izq', 'der']);
+      expect(dock.activeGroup).toBe(dock.groups[0]);
+      expect(dock.activePanel).toBe(dock.panels[0]);
+      expect(dock.findPanel('camara')).toEqual({ panel: dock.panels[2], group: dock.groups[1], index: 0 });
+      expect(dock.findGroup('der')).toBe(dock.groups[1]);
+      expect(dock.findPanel('z')).toBeUndefined();
+      expect(dock.findGroup('root')).toBeUndefined();
+
+      dock.removeGroup('izq');
+      dock.removeGroup('der');
+
+      expect(dock.panels).toEqual([]);
+      expect(dock.groups).toEqual([]);
+      expect(dock.activePanel).toBeUndefined();
+      expect(dock.activeGroup).toBeUndefined();
+    });
+
+    it('un método que no se puede aplicar lanza `LayoutError` y no cambia nada', () => {
+      const { dock } = setup();
+      const before = dock.model.state;
+
+      expect(() => dock.removePanel('z')).toThrow(LayoutError);
+      expect(() => dock.moveGroup('izq', { groupId: 'z' })).toThrow(expect.objectContaining({ code: 'unknown-group' }));
+      expect(() => dock.addPanel({ id: 'mapa' })).toThrow(expect.objectContaining({ code: 'duplicate-id' }));
+
+      expect(dock.model.state).toBe(before);
+    });
+
+    it('`JSON.stringify(dock)` guarda el layout y `fromJSON` lo recupera sin recargar los paneles que siguen', () => {
+      const { dock, texto } = setup();
+      const saved = JSON.parse(JSON.stringify(dock));
+      expect(saved).toMatchObject({ version: 1, activeGroupId: 'izq' });
+
+      dock.removePanel('lista');
+      dock.movePanel('camara', { groupId: 'izq' });
+      dock.fromJSON(saved);
+
+      expect(sketch(dock.model.state)).toBe('H[>(mapa* lista) (camara*)]');
+      expect(dock.toJSON()).toEqual(saved);
+      // Los contenidos de `mapa` y `camara` son los del principio.
+      expect(texto).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('eventos', () => {
+    /**
+     * Apunta, en orden, todo lo que emite el dock: `+id` y `-id` para los
+     * paneles que entran y salen, `antes→después` para el panel activo y el
+     * tipo del comando para el cambio de layout.
+     *
+     * @param {Dock} dock
+     */
+    const record = (dock) => {
+      /** @type {string[]} */
+      const log = [];
+      dock.onDidAddPanel(({ panel }) => log.push(`+${panel.id}`));
+      dock.onDidRemovePanel(({ panel }) => log.push(`-${panel.id}`));
+      dock.onDidActivePanelChange(({ panel, previous }) => log.push(`${previous?.id ?? '∅'}→${panel?.id ?? '∅'}`));
+      dock.onDidLayoutChange(({ command }) => log.push(command.type));
+      return log;
+    };
+
+    it('avisa de cada panel que entra, con el cambio ya pintado', () => {
+      const { dock } = setup();
+      /** @type {unknown[]} */
+      const seen = [];
+      dock.onDidAddPanel(({ panel }) => seen.push([panel.id, panel.title, visible(dock)]));
+
+      dock.model.dispatch({
+        type: 'addPanel',
+        panel: { id: 'nuevo', component: 'texto', title: 'Nuevo' },
+        target: { groupId: 'der' },
+      });
+
+      expect(seen).toEqual([['nuevo', 'Nuevo', ['mapa', 'nuevo']]]);
+    });
+
+    it('avisa de cada panel que sale, y después del nuevo panel activo y del cambio', () => {
+      const { dock } = setup();
+      const log = record(dock);
+
+      dock.model.dispatch({ type: 'removeGroup', groupId: 'izq' });
+
+      expect(log).toEqual(['-mapa', '-lista', 'mapa→camara', 'removeGroup']);
+    });
+
+    it('mover un panel de grupo no lo saca ni lo mete', () => {
+      const { dock } = setup();
+      const log = record(dock);
+
+      dock.model.dispatch({ type: 'movePanel', panelId: 'lista', target: { groupId: 'der' } });
+
+      expect(log).toEqual(['mapa→lista', 'movePanel']);
+    });
+
+    it('el panel activo cambia con la pestaña a la vista y con el foco, no con sus datos', () => {
+      const { dock } = setup();
+      const log = record(dock);
+
+      dock.model.dispatch({ type: 'setActivePanel', panelId: 'lista' });
+      dock.model.dispatch({ type: 'setActiveGroup', groupId: 'der' });
+      dock.model.dispatch({ type: 'setActiveGroup', groupId: 'der' });
+      dock.model.dispatch({ type: 'updatePanel', panelId: 'camara', changes: { title: 'Patio' } });
+
+      expect(log).toEqual(['mapa→lista', 'setActivePanel', 'lista→camara', 'setActiveGroup', 'updatePanel']);
+    });
+
+    it('al cargar otro layout avisa de los que salen y de los que entran, no de los que siguen', () => {
+      const { dock } = setup();
+      const log = record(dock);
+
+      dock.model.fromJSON({
+        version: 1,
+        root: {
+          type: 'group',
+          panels: [
+            { id: 'camara', component: 'texto' },
+            { id: 'otro', component: 'texto' },
+          ],
+        },
+      });
+
+      expect(log).toEqual(['-mapa', '-lista', '+otro', 'mapa→camara', 'load']);
+    });
+
+    it('al quedarse vacío deja de haber panel activo', () => {
+      const { dock } = setup();
+      dock.model.dispatch({ type: 'removeGroup', groupId: 'izq' });
+      const log = record(dock);
+
+      dock.model.dispatch({ type: 'removePanel', panelId: 'camara' });
+
+      expect(log).toEqual(['-camara', 'camara→∅', 'removePanel']);
+    });
+
+    it('si un listener despacha otro comando, los avisos de cada cambio llegan juntos y en orden', () => {
+      const { dock } = setup();
+      const log = record(dock);
+      dock.onDidAddPanel(({ panel }) => {
+        if (panel.id === 'a') dock.model.dispatch({ type: 'addPanel', panel: { id: 'b', component: 'texto' } });
+      });
+
+      dock.model.dispatch({ type: 'addPanel', panel: { id: 'a', component: 'texto' } });
+
+      expect(log).toEqual(['+a', 'mapa→a', 'addPanel', '+b', 'a→b', 'addPanel']);
+    });
+
+    it('el error de un listener va a `onError` y no corta a los demás ni al dock', () => {
+      const { dock, onError } = setup();
+      const error = new Error('listener roto');
+      const after = vi.fn();
+      dock.onDidLayoutChange(() => {
+        throw error;
+      });
+      dock.onDidLayoutChange(after);
+
+      dock.model.dispatch({ type: 'setActivePanel', panelId: 'lista' });
+
+      expect(onError).toHaveBeenCalledWith(error);
+      expect(after).toHaveBeenCalledTimes(1);
+      // El contenido de `lista` se crea al enseñarla: va detrás en el DOM.
+      expect(visible(dock)).toEqual(['camara', 'lista']);
+    });
+
+    it('se pueden dejar de escuchar, y desmontar el dock no avisa de nada', () => {
+      const { dock } = setup();
+      const dropped = vi.fn();
+      const kept = vi.fn();
+      const subscription = dock.onDidLayoutChange(dropped);
+      dock.onDidRemovePanel(kept);
+
+      subscription.dispose();
+      dock.model.dispatch({ type: 'setActivePanel', panelId: 'lista' });
+      dock.dispose();
+
+      expect(dropped).not.toHaveBeenCalled();
+      expect(kept).not.toHaveBeenCalled();
+    });
+  });
+
   describe('opciones', () => {
     it('los grupos miden al menos 100 de ancho y 80 de alto', () => {
       const { dock } = setup();
@@ -814,6 +1108,68 @@ describe('createDock', () => {
 
       expect(find(dock, '.dock-tab-close').title).toBe('Close');
       expect(Object.isFrozen(dock.labels)).toBe(true);
+    });
+  });
+
+  describe('límites de tamaño de un grupo', () => {
+    /**
+     * El layout de dos grupos, con opciones en el de la izquierda.
+     *
+     * @param {import('../model/layout.js').GroupOptions} options
+     */
+    const withLimits = (options) => {
+      const layout = twoGroups();
+      Object.assign(/** @type {any} */ (layout.root).children[0], options);
+      return layout;
+    };
+
+    it('mandan sobre los mínimos del dock', () => {
+      const { dock } = setup({ layout: withLimits({ minimumWidth: 250 }) });
+
+      dock.model.dispatch({ type: 'setSizes', branchId: 'root', sizes: [1, 999] });
+
+      expect(box(cell(dock, 'izq'))[2]).toBe(250);
+    });
+
+    it('un máximo por debajo del mínimo del dock también manda', () => {
+      const { dock } = setup({ layout: withLimits({ maximumWidth: 60 }) });
+
+      expect(box(cell(dock, 'izq'))).toEqual([0, 0, 60, 600]);
+      expect(box(cell(dock, 'der'))).toEqual([60, 0, 740, 600]);
+    });
+
+    it('con el mínimo igual al máximo, el grupo no cambia de ancho ni se puede arrastrar su sash', () => {
+      const { dock } = setup({ layout: withLimits({ minimumWidth: 200, maximumWidth: 200 }) });
+
+      expect(box(cell(dock, 'izq'))[2]).toBe(200);
+      expect(find(dock, '.dock-sash').classList.contains('dock-sash-disabled')).toBe(true);
+
+      dock.layout(1200, 600);
+
+      expect(box(cell(dock, 'izq'))[2]).toBe(200);
+      expect(box(cell(dock, 'der'))).toEqual([200, 0, 1000, 600]);
+    });
+
+    it('también limitan el alto', () => {
+      const layout = twoGroups();
+      Object.assign(/** @type {any} */ (layout.root), { orientation: 'vertical' });
+      Object.assign(/** @type {any} */ (layout.root).children[1], { maximumHeight: 150.4 });
+      const { dock } = setup({ layout });
+
+      expect(box(cell(dock, 'izq'))).toEqual([0, 0, 800, 450]);
+      expect(box(cell(dock, 'der'))).toEqual([0, 450, 800, 150]);
+    });
+
+    it('`updateGroup` los cambia sin recargar nada', () => {
+      const { dock, texto } = setup();
+
+      dock.model.dispatch({ type: 'updateGroup', groupId: 'izq', changes: { minimumWidth: 400 } });
+      expect(box(cell(dock, 'izq'))[2]).toBe(400);
+      expect(box(panel(dock, 'camara'))[2]).toBe(400);
+
+      dock.model.dispatch({ type: 'updateGroup', groupId: 'izq', changes: { minimumWidth: undefined } });
+      expect(box(cell(dock, 'izq'))[2]).toBe(300);
+      expect(texto).toHaveBeenCalledTimes(2);
     });
   });
 

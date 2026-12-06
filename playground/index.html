@@ -72,6 +72,14 @@
         white-space: nowrap;
       }
 
+      .demo-status-next {
+        margin-left: 0;
+      }
+
+      .demo-status-next::before {
+        content: '· ';
+      }
+
       .demo-toolbar a {
         color: #0969da;
       }
@@ -254,6 +262,9 @@
           <option value="camara">Cámara</option>
         </select>
       </label>
+      <label title="El grupo activo mide siempre 240 px de ancho">
+        <input type="checkbox" data-testid="fixed" />Ancho fijo
+      </label>
       <span class="demo-gap"></span>
       <button type="button" data-testid="mosaic" data-action="mosaic">Mosaico 2×2</button>
       <button type="button" data-testid="reset" data-action="reset" title="Volver al layout inicial">Inicial</button>
@@ -261,9 +272,13 @@
       <button type="button" data-testid="save" data-action="save">Guardar</button>
       <button type="button" data-testid="restore" data-action="restore">Restaurar</button>
       <label title="Arrastrar pestañas, cabeceras y cámaras"><input type="checkbox" data-testid="dnd" checked />Arrastrar</label>
+      <label title="Lo que se arrastra solo puede cambiarse de sitio con otra cosa, no abrir huecos ni apilarse">
+        <input type="checkbox" data-testid="swap-only" />Solo intercambiar
+      </label>
       <label title="Bloquear los sashes"><input type="checkbox" data-testid="lock" />Bloquear</label>
       <label><input type="checkbox" data-testid="spaced" />Separar</label>
-      <output class="demo-status" data-testid="status"></output>
+      <output class="demo-status" data-testid="events" title="Eventos del dock"></output>
+      <output class="demo-status demo-status-next" data-testid="status"></output>
       <a href="/splitview.html">Splitview</a>
     </div>
     <div id="app"></div>
