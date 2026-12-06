@@ -31,7 +31,8 @@ Actualizado el 6 de diciembre de 2026.
   (10.3) y popout (10.4). Son cuatro trabajos distintos, y juntos no se
   podrían revisar.
 - **Hecho:** paso 10.2, maximizar un grupo, en la rama `feature/maximize`,
-  todavía sin subir a GitHub. Qué grupo está maximizado es parte del modelo
+  subida a GitHub y a la espera de que el usuario abra y fusione su pull
+  request. Qué grupo está maximizado es parte del modelo
   (`state.maximizedGroupId`, los comandos `maximizeGroup` y `restoreGroup`,
   y la clave `maximizedGroupId` del JSON). El grupo maximizado es siempre el
   que tiene el foco, y moverlo lo restaura. El core lo pinta: ocupa todo el
