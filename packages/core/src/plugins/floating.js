@@ -102,7 +102,9 @@ function track(event, target, onMove) {
  *
  * Las ventanas se mueven dentro del dock y no bajan del tamaño mínimo de sus
  * grupos. Con `dock.locked` no se les cambia el tamaño, y con
- * `dock.dragAndDrop` en `false` no se mueven.
+ * `dock.dragAndDrop` en `false` no se mueven. La que tiene el grupo
+ * maximizado ocupa todo el dock: ni se mueve ni cambia de tamaño hasta que
+ * vuelve a su sitio.
  *
  * Sin el plugin, las ventanas se abren y se mueven con el API:
  * `dock.movePanel(id, { position: 'window' })` y `dock.updateWindow`.
