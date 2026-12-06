@@ -119,9 +119,10 @@ describe('el grupo maximizado y el foco', () => {
       ['cambiar su cabecera', (state) => ({ type: 'updateGroup', groupId: groupOf(state, 'a'), changes: { header: 'none' } }), 'H[>>(a*) (b c*)]'],
       ['cambiar el reparto', (state) => ({ type: 'setSizes', branchId: rootBranch(state).id, sizes: [3, 1] }), 'H[>>(a*) (b c*)]'],
       ['traerle un panel de otro grupo', (state) => ({ type: 'movePanel', panelId: 'b', target: { groupId: groupOf(state, 'a') } }), 'H[>>(a b*) (c*)]'],
-      ['moverlo entero a otro lado', (state) => ({ type: 'moveGroup', groupId: groupOf(state, 'a'), target: { position: 'right' } }), 'H[(b c*) >>(a*)]'],
-      ['sacarlo a una ventana', (state) => ({ type: 'moveGroup', groupId: groupOf(state, 'a'), target: { position: 'window' } }), '(b c*) w4{>>(a*)}'],
-      ['intercambiarlo con otro, si es el que se nombra primero', (state) => ({ type: 'swapGroups', groupId: groupOf(state, 'a'), withGroupId: groupOf(state, 'b') }), 'H[(b c*) >>(a*)]'],
+      ['cambiar el orden de sus pestañas', () => ({ type: 'movePanel', panelId: 'a', target: { index: 0 } }), 'H[>>(a*) (b c*)]'],
+      ['moverlo a donde ya está', (state) => ({ type: 'moveGroup', groupId: groupOf(state, 'a'), target: { position: 'left' } }), 'H[>>(a*) (b c*)]'],
+      ['soltarlo sobre sí mismo', (state) => ({ type: 'moveGroup', groupId: groupOf(state, 'a'), target: { groupId: groupOf(state, 'a') } }), 'H[>>(a*) (b c*)]'],
+      ['intercambiarlo consigo mismo', (state) => ({ type: 'swapGroups', groupId: groupOf(state, 'a'), withGroupId: groupOf(state, 'a') }), 'H[>>(a*) (b c*)]'],
     ]),
   )('sigue maximizado al %s', (_name, command, expected) => {
     const state = maximized();
@@ -143,7 +144,11 @@ describe('el grupo maximizado y el foco', () => {
       ['pasar sus paneles a otro grupo', (state) => ({ type: 'moveGroup', groupId: groupOf(state, 'a'), target: { groupId: groupOf(state, 'b') } }), '>(b c a*)'],
       ['quitarlo', (state) => ({ type: 'removeGroup', groupId: groupOf(state, 'a') }), '>(b c*)'],
       ['quitar su único panel', () => ({ type: 'removePanel', panelId: 'a' }), '>(b c*)'],
-      ['intercambiarlo con otro, si es el otro el que se nombra primero', (state) => ({ type: 'swapGroups', groupId: groupOf(state, 'b'), withGroupId: groupOf(state, 'a') }), 'H[>(b c*) (a*)]'],
+      ['moverlo entero a otro lado', (state) => ({ type: 'moveGroup', groupId: groupOf(state, 'a'), target: { position: 'right' } }), 'H[(b c*) >(a*)]'],
+      ['mover a otro lado su único panel', () => ({ type: 'movePanel', panelId: 'a', target: { position: 'right' } }), 'H[(b c*) >(a*)]'],
+      ['sacarlo a una ventana', (state) => ({ type: 'moveGroup', groupId: groupOf(state, 'a'), target: { position: 'window' } }), '(b c*) w4{>(a*)}'],
+      ['intercambiarlo con otro', (state) => ({ type: 'swapGroups', groupId: groupOf(state, 'a'), withGroupId: groupOf(state, 'b') }), 'H[(b c*) >(a*)]'],
+      ['intercambiar otro con él', (state) => ({ type: 'swapGroups', groupId: groupOf(state, 'b'), withGroupId: groupOf(state, 'a') }), 'H[>(b c*) (a*)]'],
     ]),
   )('deja de estarlo al %s', (_name, command, expected) => {
     const state = maximized();
@@ -165,6 +170,16 @@ describe('el grupo maximizado y el foco', () => {
     });
 
     expect(sketch(next)).toBe('H[(a*) V[(b*) >(c*)]]');
+  });
+
+  it('un grupo maximizado que ya flota deja de estarlo al pedirle otra vez que flote', () => {
+    const state = maximize(build(add('a'), add('b', { position: 'window' })), 'b');
+    expect(sketch(state)).toBe('(a*) w3{>>(b*)}');
+
+    const next = applyCommand(state, { type: 'moveGroup', groupId: groupOf(state, 'b'), target: { position: 'window' } });
+
+    expect(sketch(next)).toBe('(a*) w3{>(b*)}');
+    expect(next.windows).toBe(state.windows);
   });
 
   it('cargar otro layout no conserva el maximizado', () => {

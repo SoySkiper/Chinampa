@@ -209,7 +209,8 @@ import { deserializeLayout } from './serialize.js';
 /**
  * Maximiza un grupo: le da el foco y lo deja como el único a la vista, con
  * todo el sitio. El layout no cambia, y vuelve a verse entero con
- * `restoreGroup` o en cuanto el foco pasa a otro grupo.
+ * `restoreGroup`, en cuanto el foco pasa a otro grupo o cuando el grupo se
+ * mueve o se intercambia con otro: lo que se recoloca, se ve en su sitio.
  *
  * @typedef {Object} MaximizeGroupCommand
  * @property {'maximizeGroup'} type
@@ -593,6 +594,9 @@ function removeGroupNode(state, group) {
 }
 
 /**
+ * Mueve un grupo entero. Si estaba maximizado y cambia de sitio, deja de
+ * estarlo: el layout se ve con el grupo donde ha quedado.
+ *
  * @param {LayoutState} state
  * @param {GroupNode} source
  * @param {ResolvedTarget} target
@@ -604,12 +608,12 @@ function moveGroupNode(state, source, target) {
     // Si el grupo ya es todo lo que hay en su ventana, se queda en ella.
     const own = getWindowOf(state, source.id);
     if (own?.root === source) {
-      return finish(state, withWindow(state, resizeWindow(own, target.bounds)), source.id, state.nextId);
+      return finish(state, withWindow(state, resizeWindow(own, target.bounds)), source.id, state.nextId, null);
     }
 
     const ids = idsFor(state);
     const forest = replaceNode(state, source.id, () => null);
-    return finish(state, openWindow(forest, source, target.bounds, ids), source.id, ids.next());
+    return finish(state, openWindow(forest, source, target.bounds, ids), source.id, ids.next(), null);
   }
 
   if (position === 'center') {
@@ -629,7 +633,7 @@ function moveGroupNode(state, source, target) {
 
   const ids = idsFor(state);
   const forest = replaceNode(state, source.id, () => null);
-  return finish(state, place(forest, source, target, ids), source.id, ids.next());
+  return finish(state, place(forest, source, target, ids), source.id, ids.next(), null);
 }
 
 /**
@@ -819,7 +823,8 @@ function swapGroups(state, command) {
   });
   const moved = windows.some((item, index) => item !== state.windows[index]);
   const forest = { root: state.root && swapIn(state.root), windows: moved ? windows : state.windows };
-  return finish(state, forest, first.id, state.nextId);
+  // Dos grupos que cambian de sitio se ven en su sitio, no maximizados.
+  return finish(state, forest, first.id, state.nextId, first === second ? undefined : null);
 }
 
 /**
