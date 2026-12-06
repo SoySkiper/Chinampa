@@ -5,6 +5,7 @@ import { createDock } from './dock.js';
 
 /** @typedef {import('../model/layout.js').PanelState} PanelState */
 /** @typedef {import('../model/serialize.js').LayoutInput} LayoutInput */
+/** @typedef {import('../model/serialize.js').WindowInput} WindowInput */
 /** @typedef {import('./dock.js').Dock} Dock */
 /** @typedef {import('./dock.js').DockOptions} DockOptions */
 /** @typedef {import('./panel-layer.js').PanelContext} PanelContext */
@@ -1244,6 +1245,285 @@ describe('createDock', () => {
 
       expect(observer().targets.has(body)).toBe(false);
       expect(observer().targets.size).toBe(2);
+    });
+  });
+
+  describe('ventanas', () => {
+    /**
+     * Ventana con un grupo de un solo panel.
+     *
+     * @param {string} id
+     * @param {string} groupId
+     * @param {string} panelId
+     * @param {[number, number, number, number]} bounds
+     * @returns {WindowInput}
+     */
+    const floating = (id, groupId, panelId, [x, y, width, height]) => ({
+      id,
+      x,
+      y,
+      width,
+      height,
+      root: { type: 'group', id: groupId, panels: [{ id: panelId, component: 'texto', title: panelId }] },
+    });
+
+    /**
+     * El layout de dos grupos y, flotando encima, la ventana `w1` con el
+     * grupo `flota` y el panel `plano`.
+     *
+     * @param {...WindowInput} more Más ventanas, encima de esa.
+     * @returns {LayoutInput}
+     */
+    const withWindow = (...more) => ({
+      ...twoGroups(),
+      windows: [floating('w1', 'flota', 'plano', [100, 50, 400, 300]), ...more],
+    });
+
+    /**
+     * @param {Dock} dock
+     * @param {string} windowId
+     */
+    const frame = (dock, windowId) => find(dock, `.dock-window[data-window-id="${windowId}"]`);
+
+    /** Nivel al que está apilado un marco. @param {HTMLElement} element */
+    const level = (element) => element.style.getPropertyValue('--dock-window-z');
+
+    it('pinta un marco por ventana, con sus grupos dentro, en el sitio que dicen sus medidas', () => {
+      const { dock } = setup({ layout: withWindow() });
+
+      expect(frame(dock, 'w1').parentElement).toBe(dock.element);
+      expect(box(frame(dock, 'w1'))).toEqual([100, 50, 400, 300]);
+      expect(frame(dock, 'w1').contains(cell(dock, 'flota'))).toBe(true);
+      expect(box(cell(dock, 'flota'))).toEqual([0, 0, 400, 300]);
+      expect(frame(dock, 'w1').contains(tab(dock, 'plano'))).toBe(true);
+    });
+
+    it('el layout principal sigue ocupando todo el dock, sin los grupos de las ventanas', () => {
+      const { dock } = setup({ layout: withWindow() });
+      const grid = find(dock, ':scope > .dock-grid');
+
+      expect(grid.querySelectorAll('.dock-grid-cell')).toHaveLength(2);
+      expect(box(cell(dock, 'izq'))).toEqual([0, 0, 300, 600]);
+      expect(box(cell(dock, 'der'))).toEqual([300, 0, 500, 600]);
+    });
+
+    it('el contenido de sus paneles va con el de los demás, colocado un nivel por encima del marco', () => {
+      fakeHeaderHeight(() => 32);
+      const { dock } = setup({ layout: withWindow() });
+      const element = panel(dock, 'plano');
+
+      expect(element.parentElement).toBe(panel(dock, 'mapa').parentElement);
+      expect(box(element)).toEqual([100, 82, 400, 268]);
+      expect(level(frame(dock, 'w1'))).toBe('10');
+      expect(element.style.zIndex).toBe('11');
+      expect(panel(dock, 'mapa').style.zIndex).toBe('');
+      expect(visible(dock)).toEqual(['mapa', 'camara', 'plano']);
+    });
+
+    it('al pasar un panel a una ventana, su contenido sigue siendo el mismo nodo en el mismo sitio del DOM', () => {
+      const { dock, content, texto } = setup();
+      const element = panel(dock, 'camara');
+      const parent = element.parentElement;
+
+      dock.movePanel('camara', { position: 'window', bounds: { x: 20, y: 30, width: 300, height: 200 } });
+
+      expect(panel(dock, 'camara')).toBe(element);
+      expect(element.parentElement).toBe(parent);
+      expect(box(element)).toEqual([20, 30, 300, 200]);
+      expect(element.style.zIndex).toBe('11');
+      expect(content('camara').dispose).not.toHaveBeenCalled();
+      expect(texto).toHaveBeenCalledTimes(2);
+      // El layout principal se queda con el otro grupo.
+      expect(box(cell(dock, 'izq'))).toEqual([0, 0, 800, 600]);
+    });
+
+    it('y al volver al layout principal, también', () => {
+      const { dock, content, texto } = setup({ layout: withWindow() });
+      const element = panel(dock, 'plano');
+
+      dock.movePanel('plano', { groupId: 'der' });
+
+      expect(dock.element.querySelector('.dock-window')).toBeNull();
+      expect(dock.windows).toEqual([]);
+      expect(panel(dock, 'plano')).toBe(element);
+      expect(box(element)).toEqual([300, 0, 500, 600]);
+      expect(element.style.zIndex).toBe('');
+      expect(content('plano').dispose).not.toHaveBeenCalled();
+      expect(texto).toHaveBeenCalledTimes(3);
+    });
+
+    it('un grupo que pasa a una ventana, o que vuelve, sigue con su cabecera y con su contenido en su sitio', () => {
+      fakeHeaderHeight(() => 32);
+      const { dock } = setup();
+      const element = panel(dock, 'camara');
+
+      dock.moveGroup('der', { position: 'window', bounds: { x: 50, y: 60, width: 300, height: 200 } });
+
+      expect(frame(dock, dock.windows[0].id).contains(tab(dock, 'camara'))).toBe(true);
+      expect(box(panel(dock, 'camara'))).toEqual([50, 92, 300, 168]);
+
+      dock.moveGroup('der', { groupId: 'izq', position: 'right' });
+
+      expect(dock.element.querySelector('.dock-window')).toBeNull();
+      expect(find(dock, ':scope > .dock-grid').contains(tab(dock, 'camara'))).toBe(true);
+      expect(box(panel(dock, 'camara'))).toEqual([400, 32, 400, 568]);
+      expect(panel(dock, 'camara')).toBe(element);
+    });
+
+    it('la última ventana queda encima, y dar el foco a un grupo sube la suya', () => {
+      const { dock } = setup({ layout: withWindow(floating('w2', 'otra', 'notas', [300, 200, 300, 200])) });
+
+      expect([level(frame(dock, 'w1')), level(frame(dock, 'w2'))]).toEqual(['10', '13']);
+      expect([panel(dock, 'plano').style.zIndex, panel(dock, 'notas').style.zIndex]).toEqual(['11', '14']);
+
+      dock.setActiveGroup('flota');
+
+      expect([level(frame(dock, 'w1')), level(frame(dock, 'w2'))]).toEqual(['13', '10']);
+      expect([panel(dock, 'plano').style.zIndex, panel(dock, 'notas').style.zIndex]).toEqual(['14', '11']);
+      expect(frame(dock, 'w1').classList.contains('dock-window-active')).toBe(true);
+      expect(frame(dock, 'w2').classList.contains('dock-window-active')).toBe(false);
+      expect(dock.windows.map((item) => item.id)).toEqual(['w2', 'w1']);
+    });
+
+    it('pulsar en una ventana, en su cabecera o en su contenido, la sube', () => {
+      const { dock, content } = setup({ layout: withWindow(floating('w2', 'otra', 'notas', [300, 200, 300, 200])) });
+
+      pointer(tab(dock, 'plano'), 'pointerdown');
+      expect(dock.windows.map((item) => item.id)).toEqual(['w2', 'w1']);
+
+      pointer(content('notas').element, 'pointerdown');
+      expect(dock.windows.map((item) => item.id)).toEqual(['w1', 'w2']);
+      expect(level(frame(dock, 'w2'))).toBe('13');
+    });
+
+    it('una ventana que no cabe se pinta dentro del dock, sin cambiar sus medidas', () => {
+      const { dock } = setup({ layout: withWindow() });
+
+      dock.updateWindow('w1', { x: 700, y: 500 });
+
+      expect(box(frame(dock, 'w1'))).toEqual([400, 300, 400, 300]);
+      expect(box(panel(dock, 'plano'))).toEqual([400, 300, 400, 300]);
+      expect(dock.findWindow('w1')).toMatchObject({ x: 700, y: 500, width: 400, height: 300 });
+
+      dock.layout(1200, 900);
+
+      expect(box(frame(dock, 'w1'))).toEqual([700, 500, 400, 300]);
+      expect(box(panel(dock, 'plano'))).toEqual([700, 500, 400, 300]);
+    });
+
+    it('si el dock encoge, la ventana encoge con él, pero no por debajo del mínimo de sus grupos', () => {
+      const { dock, content } = setup({ layout: withWindow() });
+
+      dock.layout(300, 200);
+      expect(box(frame(dock, 'w1'))).toEqual([0, 0, 300, 200]);
+      expect(content('plano').layout).toHaveBeenLastCalledWith(300, 200);
+
+      dock.layout(60, 40);
+      expect(box(frame(dock, 'w1'))).toEqual([0, 0, 100, 80]);
+    });
+
+    it('`updateWindow` la mueve y le cambia el tamaño, y su contenido la sigue', () => {
+      const { dock, content } = setup({ layout: withWindow() });
+
+      dock.updateWindow('w1', { x: 10, y: 20, width: 500, height: 400 });
+
+      expect(box(frame(dock, 'w1'))).toEqual([10, 20, 500, 400]);
+      expect(box(cell(dock, 'flota'))).toEqual([0, 0, 500, 400]);
+      expect(box(panel(dock, 'plano'))).toEqual([10, 20, 500, 400]);
+      expect(content('plano').layout).toHaveBeenLastCalledWith(500, 400);
+    });
+
+    it('se puede partir: sus grupos se reparten el marco y el sash que los separa se arrastra', () => {
+      const { dock } = setup({ layout: withWindow() });
+
+      dock.movePanel('camara', { groupId: 'flota', position: 'right' });
+
+      expect(dock.element.querySelectorAll('.dock-window')).toHaveLength(1);
+      expect(box(cell(dock, 'flota'))).toEqual([0, 0, 200, 300]);
+      expect(box(panel(dock, 'camara'))).toEqual([300, 50, 200, 300]);
+
+      const sash = find(dock, '.dock-window .dock-sash');
+      pointer(sash, 'pointerdown', { clientX: 200, clientY: 0 });
+      pointer(sash, 'pointermove', { clientX: 250, clientY: 0 });
+      pointer(sash, 'pointerup', { clientX: 250, clientY: 0 });
+
+      expect(box(cell(dock, 'flota'))).toEqual([0, 0, 250, 300]);
+      expect(box(panel(dock, 'camara'))).toEqual([350, 50, 150, 300]);
+    });
+
+    it('`locked` también bloquea los sashes de las ventanas', () => {
+      const { dock } = setup({ layout: withWindow() });
+      dock.movePanel('camara', { groupId: 'flota', position: 'right' });
+      const sash = find(dock, '.dock-window .dock-sash');
+
+      dock.locked = true;
+      expect(sash.classList.contains('dock-sash-disabled')).toBe(true);
+
+      dock.locked = false;
+      expect(sash.classList.contains('dock-sash-disabled')).toBe(false);
+    });
+
+    it('al cerrar su último panel, la ventana desaparece', () => {
+      const { dock, content } = setup({ layout: withWindow() });
+      const plano = content('plano');
+
+      dock.removePanel('plano');
+
+      expect(dock.element.querySelector('.dock-window')).toBeNull();
+      expect(plano.dispose).toHaveBeenCalledTimes(1);
+      expect(visible(dock)).toEqual(['mapa', 'camara']);
+    });
+
+    it('con el layout principal vacío también se pintan', () => {
+      const { dock } = setup({ layout: { version: 1, root: null, windows: withWindow().windows } });
+
+      expect(box(frame(dock, 'w1'))).toEqual([100, 50, 400, 300]);
+      expect(visible(dock)).toEqual(['plano']);
+      expect(box(panel(dock, 'plano'))).toEqual([100, 50, 400, 300]);
+    });
+
+    it('`fromJSON` cambia las ventanas por las del layout que carga', () => {
+      const { dock } = setup({ layout: withWindow() });
+
+      dock.fromJSON(twoGroups());
+      expect(dock.element.querySelector('.dock-window')).toBeNull();
+
+      dock.fromJSON(withWindow());
+      expect(box(frame(dock, 'w1'))).toEqual([100, 50, 400, 300]);
+      expect(box(panel(dock, 'plano'))).toEqual([100, 50, 400, 300]);
+      expect(dock.toJSON().windows).toHaveLength(1);
+    });
+
+    it('`windows` y `findWindow` las consultan, y `groups` cuenta también sus grupos', () => {
+      const { dock } = setup({ layout: withWindow() });
+
+      expect(dock.windows.map((item) => item.id)).toEqual(['w1']);
+      expect(dock.findWindow('w1')).toMatchObject({ x: 100, y: 50, width: 400, height: 300, root: { id: 'flota' } });
+      expect(dock.findWindow('no-existe')).toBeUndefined();
+      expect(dock.groups.map((item) => item.id)).toEqual(['izq', 'der', 'flota']);
+    });
+
+    it('si el tamaño lo da un `ResizeObserver`, las ventanas se ajustan con el dock', () => {
+      const observer = fakeResizeObserver();
+      const { dock } = setup({ layout: withWindow(), size: null });
+
+      observer().notify([dock.element, 800, 600]);
+      expect(box(frame(dock, 'w1'))).toEqual([100, 50, 400, 300]);
+      expect(box(panel(dock, 'plano'))).toEqual([100, 50, 400, 300]);
+
+      observer().notify([dock.element, 450, 600]);
+      expect(box(frame(dock, 'w1'))).toEqual([50, 50, 400, 300]);
+      expect(box(panel(dock, 'plano'))).toEqual([50, 50, 400, 300]);
+    });
+
+    it('`dispose` retira los marcos y destruye el contenido de sus paneles', () => {
+      const { dock, container, content } = setup({ layout: withWindow() });
+      const plano = content('plano');
+
+      dock.dispose();
+
+      expect(container.querySelector('.dock-window')).toBeNull();
+      expect(plano.dispose).toHaveBeenCalledTimes(1);
     });
   });
 

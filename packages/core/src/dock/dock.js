@@ -9,6 +9,7 @@ import {
   diffPanels,
   findGroup,
   findPanel,
+  findWindow,
   getActiveGroup,
   getActivePanel,
   getGroups,
@@ -16,6 +17,7 @@ import {
 } from '../model/layout.js';
 import { GroupView } from './group-view.js';
 import { PanelLayer } from './panel-layer.js';
+import { WindowLayer } from './window-layer.js';
 
 /** @typedef {import('../dnd/drag-controller.js').DragSource} DragSource */
 /** @typedef {import('../dnd/drag-controller.js').DropCandidate} DropCandidate */
@@ -25,8 +27,10 @@ import { PanelLayer } from './panel-layer.js';
 /** @typedef {import('../model/commands.js').LayoutCommand} LayoutCommand */
 /** @typedef {import('../model/commands.js').LayoutTarget} LayoutTarget */
 /** @typedef {import('../model/commands.js').PanelChanges} PanelChanges */
+/** @typedef {import('../model/commands.js').WindowChanges} WindowChanges */
 /** @typedef {import('../model/layout-model.js').LayoutChange} LayoutChange */
 /** @typedef {import('../model/layout.js').GroupNode} GroupNode */
+/** @typedef {import('../model/layout.js').LayoutWindow} LayoutWindow */
 /** @typedef {import('../model/layout.js').NewPanel} NewPanel */
 /** @typedef {import('../model/layout.js').PanelLocation} PanelLocation */
 /** @typedef {import('../model/layout.js').PanelState} PanelState */
@@ -36,6 +40,7 @@ import { PanelLayer } from './panel-layer.js';
 /** @typedef {import('./group-view.js').Insets} Insets */
 /** @typedef {import('./panel-layer.js').PanelFactory} PanelFactory */
 /** @typedef {import('./panel-layer.js').PanelRenderer} PanelRenderer */
+/** @typedef {import('./panel-layer.js').Slot} Slot */
 /**
  * @template T
  * @typedef {import('../lifecycle/emitter.js').Subscribe<T>} Subscribe
@@ -93,8 +98,10 @@ import { PanelLayer } from './panel-layer.js';
  */
 
 /**
- * Dónde va un panel nuevo: un destino como el de los demás comandos y, con
- * `activate: false`, sin ponerlo a la vista ni darle el foco a su grupo.
+ * Dónde va un panel nuevo: un destino como el de los demás comandos (un
+ * grupo, un lado o, con `position: 'window'`, una ventana que flota sobre el
+ * layout) y, con `activate: false`, sin ponerlo a la vista ni darle el foco
+ * a su grupo.
  *
  * @typedef {LayoutTarget & { activate?: boolean }} AddPanelOptions
  */
@@ -117,8 +124,9 @@ import { PanelLayer } from './panel-layer.js';
  * @property {(panelId: string) => void} removePanel Quita un panel. Si era
  *   el único de su grupo, el grupo desaparece.
  * @property {(panelId: string, target?: LayoutTarget) => void} movePanel
- *   Mueve un panel a otro grupo, a otra posición entre las pestañas del suyo
- *   o a un hueco nuevo. Queda a la vista y con el foco.
+ *   Mueve un panel a otro grupo, a otra posición entre las pestañas del suyo,
+ *   a un hueco nuevo o, con `position: 'window'`, a una ventana que flota
+ *   sobre el layout. Queda a la vista y con el foco.
  * @property {(panelId: string, withPanelId: string) => void} swapPanels
  *   Intercambia dos paneles: cada uno ocupa el sitio del otro.
  * @property {(panelId: string, changes: PanelChanges) => void} updatePanel
@@ -136,14 +144,19 @@ import { PanelLayer } from './panel-layer.js';
  * @property {(groupId: string) => void} removeGroup Quita un grupo con todos
  *   sus paneles.
  * @property {(groupId: string) => void} setActiveGroup Le da el foco a un
- *   grupo.
+ *   grupo. Si está en una ventana, la pone encima de las demás.
+ * @property {(windowId: string, changes: WindowChanges) => void} updateWindow
+ *   Mueve una ventana o le cambia el tamaño.
  * @property {(panelId: string) => PanelLocation | undefined} findPanel Busca
  *   un panel y dice en qué grupo y en qué posición está.
  * @property {(groupId: string) => GroupNode | undefined} findGroup
+ * @property {(windowId: string) => LayoutWindow | undefined} findWindow
  * @property {readonly PanelState[]} panels Todos los paneles, en el orden de
  *   sus grupos.
- * @property {readonly GroupNode[]} groups Los grupos, de izquierda a derecha
- *   y de arriba abajo.
+ * @property {readonly GroupNode[]} groups Los grupos del layout principal, de
+ *   izquierda a derecha y de arriba abajo, y después los de las ventanas.
+ * @property {readonly LayoutWindow[]} windows Las ventanas que flotan sobre
+ *   el layout, de la de más abajo a la de más arriba.
  * @property {PanelState | undefined} activePanel Panel a la vista en el
  *   grupo con el foco. Solo falta si el dock está vacío.
  * @property {GroupNode | undefined} activeGroup Grupo con el foco.
@@ -235,6 +248,8 @@ export function createDock(container, options = {}) {
   let lastRender = null;
   /** @type {PanelLayer | null} */
   let layer = null;
+  /** @type {WindowLayer | null} */
+  let windows = null;
 
   // El grid crea las vistas de los grupos al construirse, y una cabecera
   // propia puede consultar el dock en ese momento, antes de que el grid exista.
@@ -281,13 +296,18 @@ export function createDock(container, options = {}) {
     updateGroup: (groupId, changes) => run({ type: 'updateGroup', groupId, changes }),
     removeGroup: (groupId) => run({ type: 'removeGroup', groupId }),
     setActiveGroup: (groupId) => run({ type: 'setActiveGroup', groupId }),
+    updateWindow: (windowId, changes) => run({ type: 'updateWindow', windowId, changes }),
     findPanel: (panelId) => findPanel(model.state, panelId),
     findGroup: (groupId) => findGroup(model.state, groupId),
+    findWindow: (windowId) => findWindow(model.state, windowId),
     get panels() {
       return getPanels(model.state);
     },
     get groups() {
       return getGroups(model.state);
+    },
+    get windows() {
+      return model.state.windows;
     },
     get activePanel() {
       return getActivePanel(model.state);
@@ -303,6 +323,8 @@ export function createDock(container, options = {}) {
     },
     set locked(value) {
       locked = Boolean(value);
+      // Las ventanas, antes: el pintado del layout principal coloca el contenido.
+      if (windows) windows.locked = locked;
       if (grid) grid.locked = locked;
     },
     get dragAndDrop() {
@@ -316,8 +338,13 @@ export function createDock(container, options = {}) {
     onDidRemovePanel: onDidRemovePanel.on,
     onDidActivePanelChange: onDidActivePanelChange.on,
     onDidLayoutChange: onDidLayoutChange.on,
-    // Hacia abajo: con medio píxel de más, el layout se saldría del contenedor.
-    layout: (width, height) => grid?.layout(Math.floor(width), Math.floor(height)),
+    layout: (width, height) => {
+      // Hacia abajo: con medio píxel de más, el layout se saldría del contenedor.
+      const size = { width: Math.floor(width), height: Math.floor(height) };
+      // Las ventanas, antes: el pintado del layout principal coloca el contenido.
+      windows?.layout(size.width, size.height);
+      grid?.layout(size.width, size.height);
+    },
     dispose: () => disposables.dispose(),
   };
 
@@ -350,8 +377,8 @@ export function createDock(container, options = {}) {
 
         if (size) {
           dock.layout(size.width, size.height);
-        } else if (moved && lastRender) {
-          layer?.render(lastRender);
+        } else if (moved) {
+          paint();
         }
       })
     : null;
@@ -391,7 +418,9 @@ export function createDock(container, options = {}) {
         view.update(next);
       },
       dispose: () => {
-        views.delete(group.id);
+        // Un grupo que cambia de árbol ya tiene otra vista, creada por el
+        // grid al que ha pasado.
+        if (views.get(group.id) === view) views.delete(group.id);
         bodies.delete(view.body);
         observer?.unobserve(view.body);
         view.dispose();
@@ -425,6 +454,28 @@ export function createDock(container, options = {}) {
     return { element: missing };
   };
 
+  /**
+   * Coloca el contenido de los paneles sobre lo último que se ha pintado: el
+   * layout principal y, encima, las ventanas.
+   */
+  function paint() {
+    if (!lastRender || !layer) return;
+    if (!windows || windows.size === 0) {
+      layer.render(lastRender);
+      return;
+    }
+
+    /** @type {Map<string, Slot>} */
+    const slots = new Map(lastRender.layout?.groups);
+    windows.collect(slots);
+    layer.render({ state: lastRender.state, layout: { groups: slots } });
+  }
+
+  // Antes de crear el grid, para ir por delante de él en cada cambio: cuando
+  // el layout principal se pinta y coloca el contenido, las ventanas ya están
+  // en su sitio.
+  model.onDidChange((change) => windows?.sync(change));
+
   grid = disposables.add(new Grid(element, { model, createGroupView, locked }));
   layer = disposables.add(
     new PanelLayer(element, {
@@ -434,9 +485,12 @@ export function createDock(container, options = {}) {
       onError,
     }),
   );
+  // Después de la capa de paneles: en el DOM, y en el orden del tabulador,
+  // las ventanas van detrás del layout principal.
+  windows = disposables.add(new WindowLayer(element, { model, createGroupView, locked, onError }));
   grid.onDidRender((render) => {
     lastRender = render;
-    layer?.render(render);
+    paint();
     // Si el layout cambia a mitad de un arrastre, su destino también.
     drag.refresh();
   });
