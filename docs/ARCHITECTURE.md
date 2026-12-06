@@ -462,7 +462,7 @@ en `packages/core/src/plugins/`.
 10. **Un plugin solo importa el core por su entrada pública** (`../index.js`)
     y es una entrada aparte del paquete (`@chinampa/core/floating`). Quien no
     lo importa no lo carga. El build mide cada entrada con su presupuesto: el
-    core, 25 KB gzip; `floating`, 2. Para que el core siga entero en
+    core, 25 KB gzip; `floating`, 2; `maximize`, 1. Para que el core siga entero en
     `dist/index.js`, sin un trozo compartido, el build usa
     `preserveEntrySignatures: 'allow-extension'`.
 11. **Los gestos de `floating` despachan comandos del modelo.** Mover una
@@ -474,6 +474,55 @@ en `packages/core/src/plugins/`.
     cae en una ventana nueva, y la cabecera de una ventana arrastra su grupo
     para acoplarlo. Es una tecla y no una zona porque cualquier punto del
     dock ya es un destino de acople.
+
+## Decisiones de maximizar un grupo
+
+Sigue el reparto de las ventanas: el dato en `model/`, el pintado en el grid
+y en `dock/window-layer.js`, y el gesto en `plugins/maximize.js`.
+
+1. **Qué grupo está maximizado es parte del modelo**, en `maximizedGroupId`.
+   Se guarda con el layout y cambia con dos comandos, `maximizeGroup` y
+   `restoreGroup`. Como con las ventanas, un layout guardado así se carga
+   sin ningún plugin.
+2. **Maximizar no cambia el árbol.** No se saca el grupo a otra raíz ni se
+   tocan los pesos: solo se marca. Restaurar es quitar la marca, y no hay un
+   layout anterior que recordar ni que pueda quedar desfasado.
+3. **El grupo maximizado es siempre el que tiene el foco.** Es un invariante
+   del estado, que `createState` impone: si el foco pasa a otro grupo, o el
+   grupo desaparece, deja de estar maximizado. Así ningún comando tiene que
+   acordarse de restaurar antes, y no existe el caso de un cambio en un grupo
+   que no se ve.
+4. **Mover el grupo maximizado lo restaura**, aunque conserve el foco:
+   llevarlo a otro lado, a una ventana o intercambiarlo con otro. Sin esto,
+   arrastrar su cabecera hasta un borde cambiaría el layout sin que se
+   notara. Lo que no lo mueve, como reordenar sus pestañas o traerle un
+   panel, lo deja maximizado.
+5. **El grid lee la marca del estado.** Con un grupo maximizado, `layoutOf`
+   da un solo hueco, el suyo, con todo el tamaño del grid, y ningún sash. Los
+   demás grupos no se quitan: se ocultan con `visibility: hidden`, que
+   conserva sus medidas y evita que el dock las vuelva a tomar al
+   restaurar. El contenido de sus paneles se oculta como el de cualquier
+   panel sin hueco.
+6. **Ocupa todo el dock, también si está en una ventana.** El marco de esa
+   ventana se pinta con el tamaño del dock y los demás se ocultan; si el
+   grupo es del árbol principal, se ocultan todos. Las medidas de la ventana
+   en el modelo no cambian, como al ajustarla con `fitWindow`. Maximizar
+   solo dentro de la ventana se descartó: una ventana pequeña con un grupo
+   maximizado dentro no es lo que se espera de «maximizar».
+7. **El arrastre no necesita saber nada.** Busca el destino en la geometría
+   pintada, donde solo está el grupo maximizado, y enseña la vista previa
+   con el estado que resultaría: si soltar abre otro grupo, ese estado ya no
+   tiene ninguno maximizado y la vista previa lo enseña así.
+8. **El core pinta y el plugin pone el gesto**, como con las ventanas:
+   `maximize` es el doble clic en la cabecera, y no ha necesitado ningún
+   punto de extensión. Exige que los dos clics caigan en la misma cabecera,
+   para que cerrar dos pestañas seguidas no maximice el grupo, y busca la
+   cabecera bajo el puntero cuando otro elemento lo tiene capturado, como el
+   marco de una ventana al pulsar su cabecera.
+9. **Sin botón propio en la cabecera.** Un botón de maximizar en la tira de
+   pestañas pide antes una forma general de añadir acciones a las cabeceras
+   (T-62). Mientras tanto, la aplicación pone el suyo con el API, y el
+   teclado llega con el paso 10.3.
 
 ## Orden de construcción
 
@@ -489,7 +538,7 @@ en `packages/core/src/plugins/`.
 - [ ] 10. Plugins. Son cuatro trabajos distintos: cada uno va en su rama y
       su pull request.
   - [x] 10.1. Ventanas flotantes (`floating`) y sistema de plugins
-  - [ ] 10.2. Maximizar un grupo (`maximize`)
+  - [x] 10.2. Maximizar un grupo (`maximize`)
   - [ ] 10.3. Accesibilidad y teclado
   - [ ] 10.4. Ventanas popout
 

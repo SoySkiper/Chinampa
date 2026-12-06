@@ -3,13 +3,14 @@
 Motor de docking propio: paneles que se dividen, se agrupan en pestañas y se
 mueven con drag & drop.
 
-Estado: paso 10 de 10 en curso (plugins; el primero, las ventanas flotantes,
-está hecho), versión 0.1.0. `createDock` monta un dock completo: reparte el
-espacio entre grupos con separadores arrastrables, pone a cada grupo sus
-pestañas (o la cabecera que elijas, o ninguna) y pinta cada panel con tu
-componente. Los paneles y los grupos se mueven arrastrándolos, con ratón o
-con el dedo, y un grupo puede salir a una
-[ventana que flota](#ventanas-flotantes) sobre los demás. El layout se cambia
+Estado: paso 10 de 10 en curso (plugins; las ventanas flotantes y maximizar
+un grupo están hechos), versión 0.1.0. `createDock` monta un dock completo:
+reparte el espacio entre grupos con separadores arrastrables, pone a cada
+grupo sus pestañas (o la cabecera que elijas, o ninguna) y pinta cada panel
+con tu componente. Los paneles y los grupos se mueven arrastrándolos, con
+ratón o con el dedo, y un grupo puede salir a una
+[ventana que flota](#ventanas-flotantes) sobre los demás o
+[maximizarse](#maximizar-un-grupo) para ocupar todo el dock. El layout se cambia
 con los métodos del dock, avisa de sus cambios con eventos y se guarda como
 JSON. Con [React](#react), el dock es un componente y los paneles también. El
 diseño y el orden de construcción están en
@@ -17,8 +18,8 @@ diseño y el orden de construcción están en
 
 Son dos paquetes: `@chinampa/core`, sin dependencias y sin framework, y
 `@chinampa/react`, que lo envuelve. Lo avanzado del core va en
-[plugins](#plugins), que solo carga quien los importa; el primero es
-`@chinampa/core/floating`. La API pública es lo que exportan y describe este
+[plugins](#plugins), que solo carga quien los importa: `@chinampa/core/floating`
+y `@chinampa/core/maximize`. La API pública es lo que exportan y describe este
 documento, junto con las clases `dock-*`, las variables `--dock-*` y el
 formato del JSON. Mientras la versión sea 0.x, un cambio incompatible sube el
 segundo número.
@@ -37,7 +38,7 @@ segundo número.
 | `npm run typecheck` | Comprueba los tipos JSDoc de los dos paquetes con `tsc`. |
 | `npm run test` | Tests unitarios de los dos paquetes con Vitest y jsdom. |
 | `npm run build` | Genera el `dist` de cada paquete: JS, tipos `.d.ts` y, en el core, el CSS. |
-| `npm run size` | Falla si el `dist/index.js` del core supera 25 KB gzip, su plugin `dist/floating.js`, 2 KB, o el `dist/index.js` de React, 3 KB. |
+| `npm run size` | Falla si el `dist/index.js` del core supera 25 KB gzip, sus plugins `dist/floating.js` y `dist/maximize.js`, 2 KB y 1 KB, o el `dist/index.js` de React, 3 KB. |
 | `npm run check` | Ejecuta typecheck, test, build y size, en ese orden. |
 | `npm run e2e` | Tests e2e con Playwright contra el playground. |
 
@@ -133,6 +134,8 @@ por ejemplo porque el panel no existe, lanza `LayoutError` y no cambia nada.
 | `updateGroup(groupId, changes)` | Cambia la cabecera o los límites de tamaño de un grupo. |
 | `removeGroup(groupId)` | Quita un grupo con todos sus paneles. |
 | `setActiveGroup(groupId)` | Da el foco a un grupo. |
+| `maximizeGroup(groupId)` | [Maximiza un grupo](#maximizar-un-grupo): le da el foco y todo el dock. |
+| `restoreGroup()` | Devuelve a su sitio el grupo maximizado. Si no hay ninguno, no hace nada. |
 | `updateWindow(windowId, changes)` | Mueve una [ventana flotante](#ventanas-flotantes) o le cambia el tamaño. |
 | `fromJSON(layout)` | Sustituye el layout entero por uno guardado o escrito a mano. |
 
@@ -159,6 +162,7 @@ El destino de `addPanel`, `movePanel` y `moveGroup` es
 | `windows` | Las ventanas flotantes, de la que queda más abajo a la que queda más arriba. |
 | `activePanel` | El panel a la vista en el grupo con el foco. Solo falta si el dock está vacío. |
 | `activeGroup` | El grupo con el foco. |
+| `maximizedGroup` | El grupo maximizado, o `undefined`. |
 | `toJSON()` | El layout listo para guardar. Es lo que usa `JSON.stringify(dock)`. |
 
 Los paneles y los grupos que devuelven son datos inmutables: una foto del
@@ -204,7 +208,7 @@ contenido del panel:
 | `element` | Obligatoria. Ocupa todo el hueco del panel. |
 | `update(panel)` | Cambian el título o los parámetros del panel (`updatePanel`). |
 | `layout(width, height)` | El panel está a la vista y cambia de tamaño. |
-| `setVisible(visible)` | El panel pasa a verse o deja de verse, al cambiar de pestaña. |
+| `setVisible(visible)` | El panel pasa a verse o deja de verse: al cambiar de pestaña, o cuando un grupo maximizado lo tapa. |
 | `dispose()` | El panel se cierra. |
 
 - El contenido se crea la primera vez que el panel se ve. Al cambiar de
@@ -469,6 +473,82 @@ const dock = createDock(container, {
 - Una ventana cuyo grupo no tiene cabecera no tiene de dónde cogerla: se
   mueve por código, o se le da una cabecera propia.
 
+### Maximizar un grupo
+
+Un grupo maximizado ocupa todo el dock y tapa lo demás: los otros grupos, los
+sashes y las ventanas flotantes. El layout no cambia: al devolverlo a su
+sitio, todo sigue donde estaba.
+
+```js
+dock.maximizeGroup(groupId); // le da el foco y todo el dock
+dock.maximizedGroup; // el grupo maximizado, o undefined
+dock.restoreGroup(); // lo devuelve a su sitio
+```
+
+- El grupo maximizado es siempre el que tiene el foco. Deja de estarlo por
+  su cuenta, sin llamar a `restoreGroup`, cuando el foco pasa a otro grupo:
+  al abrir un panel en un hueco nuevo, al poner a la vista un panel de otro
+  grupo o al quitar el grupo. No hay que restaurarlo antes de cambiar el
+  layout.
+- También deja de estarlo cuando se mueve: a otro lado, a una ventana o
+  intercambiado con otro grupo. Lo que se recoloca se ve donde ha quedado.
+- Mientras tanto se le pueden añadir paneles, cambiar de pestaña y
+  reordenarlas, y sigue maximizado.
+- Vale igual para un grupo de una ventana flotante: la ventana se pinta con
+  el tamaño del dock y, al restaurarla, vuelve a su sitio y a su tamaño, que
+  no han cambiado.
+- Lo que queda tapado no se desmonta. El contenido de los paneles no se
+  recarga ni pierde su estado: recibe `setVisible(false)` y, al volver,
+  `setVisible(true)`.
+- Al arrastrar, solo es destino el grupo que se ve. Soltar una de sus
+  pestañas a un lado abre un grupo nuevo, que recibe el foco: el layout
+  vuelve a verse entero, y la vista previa ya lo enseña así.
+- Es parte del layout. `onDidLayoutChange` avisa al maximizar y al
+  restaurar, y el JSON lo lleva en `maximizedGroupId`, solo cuando hay un
+  grupo maximizado. Para que no se guarde, basta con quitar esa clave.
+- Mientras hay un grupo maximizado, el elemento raíz lleva la clase
+  `dock-maximized`.
+
+El gesto lo pone el plugin `maximize`, que pesa 0,5 KB gzip:
+
+```js
+import { createDock } from '@chinampa/core';
+import { maximize } from '@chinampa/core/maximize';
+
+const dock = createDock(container, {
+  plugins: [maximize()],
+  // ...
+});
+```
+
+| Gesto | Qué pasa |
+| --- | --- |
+| Doble clic en la cabecera de un grupo, sobre sus pestañas o fuera de ellas | El grupo se maximiza. |
+| Doble clic en la cabecera del grupo maximizado | Vuelve a su sitio. |
+
+- Vale para las cabeceras propias. Sus botones, enlaces y campos no cuentan,
+  y un doble clic que la cabecera atienda con `preventDefault()` tampoco.
+- Un grupo sin cabecera no tiene dónde recibir el doble clic: se maximiza
+  por código, por ejemplo desde un botón de su contenido.
+- Con el plugin `floating`, la ventana que ocupa todo el dock no se mueve
+  ni cambia de tamaño hasta que vuelve a su sitio.
+
+Un botón propio lee del estado del layout si su grupo está maximizado. Con
+React, en una cabecera:
+
+```jsx
+import { useLayoutState } from '@chinampa/react';
+
+function CabeceraCamara({ group, dock }) {
+  const maximized = useLayoutState((state) => state.maximizedGroupId === group.id);
+  return (
+    <button onClick={() => (maximized ? dock.restoreGroup() : dock.maximizeGroup(group.id))}>
+      {maximized ? 'Restaurar' : 'Maximizar'}
+    </button>
+  );
+}
+```
+
 ### Plugins
 
 Un plugin es una función que recibe el dock y los puntos por los que se
@@ -499,8 +579,9 @@ dock.use(dockRight);
   al puntero.
 - Un plugin que falla, al instalarse o después, avisa a `onError` y el dock
   sigue funcionando.
-- El core solo trae lo que usa todo el mundo. Lo demás irá llegando como
-  plugins, cada uno en su entrada del paquete (`@chinampa/core/<nombre>`).
+- El core solo trae lo que usa todo el mundo. Lo demás va en plugins, cada
+  uno en su entrada del paquete (`@chinampa/core/<nombre>`). Por ahora hay
+  dos: [`floating`](#ventanas-flotantes) y [`maximize`](#maximizar-un-grupo).
 
 ### Opciones del dock
 
@@ -631,6 +712,8 @@ model.fromJSON(JSON.parse(localStorage.getItem('layout')));
 | `removeGroup` | Quita un grupo con todos sus paneles. |
 | `setActivePanel` | Pone un panel a la vista y da el foco a su grupo. |
 | `setActiveGroup` | Da el foco a un grupo. |
+| `maximizeGroup` | Maximiza un grupo: le da el foco y lo deja como el único a la vista. El árbol no cambia. |
+| `restoreGroup` | Devuelve a su sitio el grupo maximizado. |
 | `setSizes` | Fija el reparto del espacio entre los hijos de una rama. |
 | `updateWindow` | Mueve una ventana flotante o le cambia el tamaño. |
 | `load` | Sustituye el layout entero. |
@@ -641,8 +724,11 @@ El destino de `addPanel`, `movePanel` y `moveGroup` va en
 [ventanas flotantes](#ventanas-flotantes) admite además `position: 'window'`
 con `bounds`, y `windowId`.
 
-El estado es `{ root, windows, activeGroupId }`: el árbol principal y, encima,
-las ventanas, cada una con su propio árbol en `root`.
+El estado es `{ root, windows, activeGroupId, maximizedGroupId }`: el árbol
+principal y, encima, las ventanas, cada una con su propio árbol en `root`.
+`maximizedGroupId` es `null` o el id del grupo con el foco: un
+[grupo maximizado](#maximizar-un-grupo) deja de estarlo en cuanto el foco
+pasa a otro.
 
 Los intercambios no llevan destino, sino los dos ids:
 `{ type: 'swapPanels', panelId, withPanelId }` y
@@ -656,15 +742,18 @@ dice por qué: `unknown-panel`, `unknown-group`, `unknown-branch`,
 
 El estado se consulta con funciones puras, las mismas que usa el dock:
 `findPanel`, `findGroup`, `findBranch`, `findWindow`, `getPanels`,
-`getGroups`, `getActivePanel`, `getActiveGroup` y `getWindowOf` (la ventana
-en la que está un grupo, si está en una), todas con el estado como primer
+`getGroups`, `getActivePanel`, `getActiveGroup`, `getMaximizedGroup` y
+`getWindowOf` (la ventana en la que está un grupo, si está en una), todas
+con el estado como primer
 argumento. `applyCommand(state, command)` calcula el estado que resultaría de
 un comando sin tocar ningún modelo.
 
 El JSON de un layout lleva `version: 1`, la versión del formato. Las opciones
 que se añadan al formato serán opcionales, así que un layout guardado hoy se
-seguirá cargando: las ventanas flotantes llegaron así, en la clave `windows`. Si algún día el formato cambia de forma incompatible, la
-versión subirá y el paquete sabrá leer las anteriores. Un layout con una
+seguirá cargando: las ventanas flotantes llegaron así, en la clave `windows`,
+y el grupo maximizado, en `maximizedGroupId`. Si algún día el formato cambia
+de forma incompatible, la versión subirá y el paquete sabrá leer las
+anteriores. Un layout con una
 versión que el paquete no conoce se rechaza con `invalid-layout`.
 
 Un layout inicial se puede escribir a mano. Los ids, los pesos y el foco que
@@ -813,7 +902,7 @@ export function App() {
 | `canDrop` | Decide [dónde se puede soltar](#arrastrar-y-soltar) lo que se arrastra. | Sí |
 | `minimumGroupWidth`, `minimumGroupHeight` | Tamaño mínimo de los grupos que no traen el suyo. | No |
 | `labels` | Textos del dock. | No |
-| `plugins` | [Plugins](#plugins) del dock, como `floating()` de `@chinampa/core/floating`. | No |
+| `plugins` | [Plugins](#plugins) del dock, como `floating()` de `@chinampa/core/floating` o `maximize()` de `@chinampa/core/maximize`. | No |
 | `onLayoutChange` | Ha cambiado algo del layout. Recibe `{ state, previous, command }`. | Sí |
 | `onAddPanel`, `onRemovePanel` | Un panel ha entrado en el dock o ha salido. Reciben `{ panel }`. | Sí |
 | `onActivePanelChange` | El panel activo es otro. Recibe `{ panel, previous }`. | Sí |
@@ -847,9 +936,9 @@ const HEADERS = { camera: { component: CabeceraCamara, swap: true } };
 ```
 
 - El componente se monta la primera vez que su panel se ve y sigue montado
-  mientras el panel exista, también detrás de otra pestaña. Moverlo a otro
-  grupo o a una ventana flotante, mover su grupo o cargar un layout que lo
-  conserva no lo desmonta.
+  mientras el panel exista, también detrás de otra pestaña o tapado por un
+  grupo maximizado. Moverlo a otro grupo o a una ventana flotante, mover su
+  grupo o cargar un layout que lo conserva no lo desmonta.
 - El componente de una cabecera propia sí se monta de nuevo cuando su grupo
   entra en una ventana flotante o sale de ella. Lo que tenga que sobrevivir
   va en el panel o en el estado de la aplicación.
@@ -966,10 +1055,11 @@ Clases CSS, por si las variables no bastan:
 
 | Clase | Dónde |
 | --- | --- |
-| `dock-root` | Elemento raíz del dock. |
+| `dock-root` | Elemento raíz del dock. Con `dock-maximized` mientras hay un [grupo maximizado](#maximizar-un-grupo). |
 | `dock-grid` | Reparto de los grupos. Con `dock-grid-locked` si está bloqueado. |
 | `dock-grid-cell` | Hueco de un grupo. Lleva el id en `data-group-id`. |
 | `dock-grid-cell-active` | Hueco del grupo que tiene el foco. |
+| `dock-grid-cell-maximized` | Hueco del grupo maximizado. Los que tapa llevan `dock-grid-cell-hidden`. |
 | `dock-sash` | Zona de agarre. Con `dock-sash-horizontal` o `dock-sash-vertical`, `dock-sash-active` mientras se arrastra y `dock-sash-disabled` si no se puede mover. |
 | `dock-group` | Vista de un grupo, dentro de su hueco. Lleva su cabecera en `data-header`. |
 | `dock-group-header` | Hueco de la cabecera. No existe si el grupo no tiene. |
@@ -980,7 +1070,7 @@ Clases CSS, por si las variables no bastan:
 | `dock-panel` | Envoltorio del contenido de un panel. Lleva el id en `data-panel-id`. Con `dock-panel-hidden` mientras no se ve. |
 | `dock-panel-missing` | Contenido de un panel cuyo componente no está registrado. |
 | `dock-dragging` | En `dock-root`, mientras se arrastra un panel o un grupo. |
-| `dock-window` | Marco de una ventana flotante. Lleva el id en `data-window-id`, y `dock-window-active` si tiene el grupo con el foco. Dentro, su propio `dock-grid`. |
+| `dock-window` | Marco de una ventana flotante. Lleva el id en `data-window-id`, y `dock-window-active` si tiene el grupo con el foco. Dentro, su propio `dock-grid`. Con `dock-window-maximized` si tiene el grupo maximizado y ocupa todo el dock, y con `dock-window-hidden` si la tapa el de otro árbol. |
 | `dock-window-resize` | Asa que cambia el tamaño de una ventana, del plugin `floating`. Con `dock-window-resize-n`, `-s`, `-e`, `-w`, `-ne`, `-nw`, `-se` o `-sw`, según el lado o la esquina. |
 | `dock-drop-overlay` | Sitio donde caería lo que se arrastra. Con `dock-drop-overlay-insert` cuando es la marca entre dos pestañas y `dock-drop-overlay-free` cuando es una ventana nueva, que sigue al puntero. |
 | `dock-drag-ghost` | Etiqueta que acompaña al puntero, con el título de lo que se arrastra. |
