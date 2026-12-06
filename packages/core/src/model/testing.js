@@ -28,7 +28,8 @@ export function build(...commands) {
  * - Grupo: `(a b*)`, con `*` en el panel a la vista.
  * - Grupo con el foco: `>(a*)`.
  * - Rama: `H[...]` si es horizontal y `V[...]` si es vertical.
- * - Layout vacío: `vacío`.
+ * - Layout principal vacío: `vacío`.
+ * - Ventana: `w3{...}`, detrás del layout principal y en su orden.
  *
  * @param {LayoutState} state
  */
@@ -45,7 +46,8 @@ export function sketch(state) {
     return `${node.id === state.activeGroupId ? '>' : ''}(${panels.join(' ')})`;
   };
 
-  return state.root ? draw(state.root) : 'vacío';
+  const main = state.root ? draw(state.root) : 'vacío';
+  return [main, ...state.windows.map((item) => `${item.id}{${draw(item.root)}}`)].join(' ');
 }
 
 /**
@@ -98,19 +100,29 @@ export function randomCommand(state, random, run) {
   const groups = getGroups(state);
   const panels = getPanels(state);
   const panelIds = panels.map((panel) => panel.id);
-  const branches = state.root
-    ? [...indexLayout(state.root).nodes.values()].filter((node) => node.type === 'branch')
-    : [];
+  const { windows } = state;
+  const trees = [...(state.root ? [state.root] : []), ...windows.map((item) => item.root)];
+  const branches = trees
+    .flatMap((tree) => [...indexLayout(tree).nodes.values()])
+    .filter((node) => node.type === 'branch');
 
   /** @returns {LayoutTarget} */
-  const target = () => ({
-    groupId: groups.length === 0 || random(3) === 0 ? undefined : pick(groups).id,
-    position: pick(POSITIONS),
-    index: random(3) === 0 ? random(4) : undefined,
-  });
+  const target = () => {
+    /** @type {LayoutPosition} */
+    const position = random(9) === 0 ? 'window' : pick(POSITIONS);
+    const groupId = groups.length === 0 || random(3) === 0 ? undefined : pick(groups).id;
+    // Una ventana entera solo es destino con un borde y sin grupo.
+    const edge = position !== 'center' && position !== 'window';
+    const windowId = groupId === undefined && edge && windows.length > 0 && random(1) === 0 ? pick(windows).id : undefined;
+    const bounds =
+      position === 'window' && random(1) === 0
+        ? { x: random(600), y: random(400), width: 100 + random(400), height: 100 + random(300) }
+        : undefined;
+    return { groupId, windowId, position, index: random(3) === 0 ? random(4) : undefined, bounds };
+  };
 
   // Con pocos paneles se añade más; con muchos, se quita más.
-  const kind = panels.length === 0 ? 0 : panels.length > 14 ? 2 + random(1) : random(12);
+  const kind = panels.length === 0 ? 0 : panels.length > 14 ? 2 + random(1) : random(13);
 
   if (kind <= 1) {
     const id = `n${run}`;
@@ -164,6 +176,10 @@ export function randomCommand(state, random, run) {
   }
   if (kind === 11) {
     return { command: { type: 'swapGroups', groupId: pick(groups).id, withGroupId: pick(groups).id }, panelIds };
+  }
+  if (kind === 12 && windows.length > 0) {
+    const changes = random(1) === 0 ? { x: random(600), y: random(400) } : { width: 100 + random(400) };
+    return { command: { type: 'updateWindow', windowId: pick(windows).id, changes }, panelIds };
   }
   return { command: { type: 'setActivePanel', panelId: pick(panels).id }, panelIds };
 }
@@ -237,9 +253,24 @@ export function problems(state) {
 
   check(Object.isFrozen(state), 'el estado no es inmutable');
   check(Number.isInteger(state.nextId) && state.nextId > 0, 'nextId no es un entero positivo');
-  if (state.root) {
-    visit(state.root);
-    check(groupIds.has(state.activeGroupId), 'el grupo con el foco no existe');
+  check(Object.isFrozen(state.windows), 'la lista de ventanas no es inmutable');
+  if (state.root) visit(state.root);
+  for (const item of state.windows) {
+    check(Object.isFrozen(item), `${item.id}: la ventana no es inmutable`);
+    check(!nodeIds.has(item.id), `${item.id}: id de nodo repetido`);
+    nodeIds.add(item.id);
+    check([item.x, item.y, item.width, item.height].every(Number.isFinite), `${item.id}: medidas no válidas`);
+    check(item.width > 0 && item.height > 0, `${item.id}: ventana sin tamaño`);
+    visit(item.root);
+  }
+
+  if (groupIds.size > 0) {
+    const { activeGroupId } = state;
+    check(groupIds.has(activeGroupId), 'el grupo con el foco no existe');
+    const owner = state.windows.findIndex(
+      (item) => activeGroupId !== null && indexLayout(item.root).nodes.has(activeGroupId),
+    );
+    check(owner === -1 || owner === state.windows.length - 1, 'la ventana del grupo con el foco no es la última');
   } else {
     check(state.activeGroupId === null, 'hay un grupo con el foco en un layout vacío');
   }

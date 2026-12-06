@@ -14,14 +14,18 @@ import {
   createIdSource,
   createPanel,
   createState,
+  createWindow,
+  defaultBounds,
   isRecord,
   isSize,
+  readBounds,
   readGroupOptions,
 } from './layout.js';
 
 /** @typedef {import('./layout.js').IdSource} IdSource */
 /** @typedef {import('./layout.js').LayoutNode} LayoutNode */
 /** @typedef {import('./layout.js').LayoutState} LayoutState */
+/** @typedef {import('./layout.js').LayoutWindow} LayoutWindow */
 /** @typedef {import('./layout.js').NewPanel} NewPanel */
 /** @typedef {import('./layout.js').Orientation} Orientation */
 
@@ -35,6 +39,7 @@ export const LAYOUT_VERSION = 1;
  * @typedef {Object} SerializedLayout
  * @property {1} version Versión del formato.
  * @property {LayoutNode | null} root
+ * @property {readonly LayoutWindow[]} [windows] Solo si hay alguna ventana.
  * @property {string | null} activeGroupId
  * @property {number} nextId
  */
@@ -69,14 +74,30 @@ export const LAYOUT_VERSION = 1;
  */
 
 /**
+ * Ventana de un layout escrito a mano.
+ *
+ * @typedef {Object} WindowInput
+ * @property {string} [id] Si falta, se genera.
+ * @property {GroupInput | BranchInput | null} root Una ventana sin paneles
+ *   se descarta.
+ * @property {number} [x] Sitio y tamaño, en píxeles. Lo que falte se elige
+ *   solo.
+ * @property {number} [y]
+ * @property {number} [width]
+ * @property {number} [height]
+ */
+
+/**
  * Lo que acepta `deserializeLayout`: lo que devuelve `serializeLayout` o un
  * layout escrito a mano, en el que se puede omitir lo que el modelo sabe
  * deducir.
  *
  * @typedef {Object} LayoutInput
  * @property {1} version
- * @property {GroupInput | BranchInput | null} [root] Sin él, el layout está
- *   vacío.
+ * @property {GroupInput | BranchInput | null} [root] Sin él, el layout
+ *   principal está vacío.
+ * @property {readonly WindowInput[]} [windows] Ventanas que flotan sobre el
+ *   layout, de la de más abajo a la de más arriba.
  * @property {string | null} [activeGroupId] Por defecto, el primer grupo.
  * @property {number} [nextId]
  */
@@ -100,6 +121,8 @@ export function serializeLayout(state) {
   return {
     version: LAYOUT_VERSION,
     root: state.root,
+    // Sin ventanas, el JSON es el mismo que antes de que existieran.
+    ...(state.windows.length > 0 ? { windows: state.windows } : null),
     activeGroupId: state.activeGroupId,
     nextId: state.nextId,
   };
@@ -181,9 +204,9 @@ function readNode(data, ids, seen) {
  *
  * Es estricto con la estructura: lanza `LayoutError` si falta algo que no se
  * puede deducir o si hay ids repetidos. Lo que sí se puede deducir se
- * corrige: genera los ids que faltan, normaliza el árbol, descarta los grupos
- * vacíos y, si el panel a la vista o el grupo con el foco no existen, usa el
- * primero.
+ * corrige: genera los ids que faltan, normaliza los árboles, descarta los
+ * grupos y las ventanas vacíos y, si el panel a la vista o el grupo con el
+ * foco no existen, usa el primero.
  *
  * @param {unknown} data
  * @returns {LayoutState}
@@ -201,15 +224,35 @@ export function deserializeLayout(data) {
   collectIds(data.root, taken);
 
   const { nextId, activeGroupId } = data;
+  const windowsData = data.windows === undefined ? [] : data.windows;
+  if (!Array.isArray(windowsData)) throw invalid('`windows` tiene que ser una lista');
+  for (const item of windowsData) {
+    if (!isRecord(item)) throw invalid('Una ventana tiene que ser un objeto');
+    if (typeof item.id === 'string') taken.nodes.add(item.id);
+    collectIds(item.root, taken);
+  }
+
   const ids = createIdSource(
     typeof nextId === 'number' && Number.isInteger(nextId) && nextId > 0 ? nextId : 1,
     (id) => taken.nodes.has(id),
     (id) => taken.panels.has(id),
   );
 
-  const root =
-    data.root === undefined || data.root === null
-      ? null
-      : readNode(data.root, ids, { nodes: new Set(), panels: new Set() });
-  return createState(root, typeof activeGroupId === 'string' ? activeGroupId : null, ids.next());
+  /** @type {IdSets} */
+  const seen = { nodes: new Set(), panels: new Set() };
+  const root = data.root === undefined || data.root === null ? null : readNode(data.root, ids, seen);
+
+  /** @type {LayoutWindow[]} */
+  const windows = [];
+  for (const item of windowsData) {
+    const id = item.id === undefined ? ids.node('w') : item.id;
+    if (typeof id !== 'string' || id === '') throw invalid('El id de una ventana tiene que ser un texto no vacío');
+    if (seen.nodes.has(id)) throw new LayoutError('duplicate-id', `Hay dos nodos con el id "${id}"`);
+    seen.nodes.add(id);
+
+    const tree = item.root === undefined || item.root === null ? null : readNode(item.root, ids, seen);
+    const bounds = readBounds(item, defaultBounds(windows.length), 'invalid-layout');
+    if (tree) windows.push(createWindow(id, tree, bounds));
+  }
+  return createState(root, typeof activeGroupId === 'string' ? activeGroupId : null, ids.next(), windows);
 }

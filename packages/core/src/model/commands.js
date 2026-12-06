@@ -5,6 +5,7 @@
  */
 
 import {
+  BOUNDS_KEYS,
   GROUP_OPTION_KEYS,
   LayoutError,
   createBranch,
@@ -12,13 +13,19 @@ import {
   createIdSource,
   createPanel,
   createState,
+  createWindow,
+  defaultBounds,
   findBranch,
   findGroup,
+  findNode,
   findPanel,
+  findWindow,
   getGroups,
+  getWindowOf,
   indexLayout,
   isRecord,
   isSize,
+  readBounds,
   readGroupOptions,
 } from './layout.js';
 import { deserializeLayout } from './serialize.js';
@@ -28,6 +35,8 @@ import { deserializeLayout } from './serialize.js';
 /** @typedef {import('./layout.js').IdSource} IdSource */
 /** @typedef {import('./layout.js').LayoutNode} LayoutNode */
 /** @typedef {import('./layout.js').LayoutState} LayoutState */
+/** @typedef {import('./layout.js').LayoutWindow} LayoutWindow */
+/** @typedef {import('./layout.js').WindowBounds} WindowBounds */
 /** @typedef {import('./layout.js').NewPanel} NewPanel */
 /** @typedef {import('./layout.js').Orientation} Orientation */
 /** @typedef {import('./serialize.js').LayoutInput} LayoutInput */
@@ -39,17 +48,22 @@ import { deserializeLayout } from './serialize.js';
  *
  * - `center`: dentro del grupo de destino, con los demás paneles.
  * - `left`, `right`, `top`, `bottom`: en un hueco nuevo a ese lado del destino.
+ * - `window`: en una ventana nueva, que flota sobre el layout.
  *
- * @typedef {'center' | 'left' | 'right' | 'top' | 'bottom'} LayoutPosition
+ * @typedef {'center' | 'left' | 'right' | 'top' | 'bottom' | 'window'} LayoutPosition
  */
 
 /**
  * @typedef {Object} LayoutTarget
  * @property {string} [groupId] Grupo de destino. Sin él, el destino es el
  *   grupo activo si `position` es `center`, y el layout entero si es un borde.
+ * @property {string} [windowId] Con un borde y sin `groupId`: el destino es
+ *   todo lo que hay en esa ventana, en lugar del layout principal.
  * @property {LayoutPosition} [position] Por defecto, `center`.
  * @property {number} [index] Solo con `center`: posición entre los paneles
  *   del grupo de destino. Por defecto, al final.
+ * @property {Partial<WindowBounds>} [bounds] Solo con `window`: sitio y
+ *   tamaño de la ventana nueva. Las medidas que falten se eligen solas.
  */
 
 /**
@@ -98,7 +112,8 @@ import { deserializeLayout } from './serialize.js';
 
 /**
  * Mueve un grupo con todos sus paneles. Con `center`, sus paneles pasan al
- * grupo de destino.
+ * grupo de destino. Con `window`, si el grupo ya es todo lo que hay en su
+ * ventana, se queda en ella y solo cambian las medidas que se pidan.
  *
  * @typedef {Object} MoveGroupCommand
  * @property {'moveGroup'} type
@@ -177,6 +192,21 @@ import { deserializeLayout } from './serialize.js';
  */
 
 /**
+ * Medidas de una ventana que se quieren cambiar.
+ *
+ * @typedef {Partial<WindowBounds>} WindowChanges
+ */
+
+/**
+ * Mueve una ventana o le cambia el tamaño.
+ *
+ * @typedef {Object} UpdateWindowCommand
+ * @property {'updateWindow'} type
+ * @property {string} windowId
+ * @property {WindowChanges} changes
+ */
+
+/**
  * Sustituye el layout entero por uno guardado o escrito a mano. Los grupos
  * que conserven su id se consideran los mismos.
  *
@@ -189,18 +219,30 @@ import { deserializeLayout } from './serialize.js';
  * @typedef {AddPanelCommand | RemovePanelCommand | MovePanelCommand | SwapPanelsCommand
  *   | UpdatePanelCommand | MoveGroupCommand | SwapGroupsCommand | UpdateGroupCommand
  *   | RemoveGroupCommand | SetActivePanelCommand | SetActiveGroupCommand | SetSizesCommand
- *   | LoadCommand} LayoutCommand
+ *   | UpdateWindowCommand | LoadCommand} LayoutCommand
  */
 
 /**
  * @typedef {Object} ResolvedTarget
- * @property {GroupNode | undefined} group Solo falta si el destino es el
- *   layout entero o si el layout está vacío.
+ * @property {GroupNode | undefined} group Solo falta si el destino es un
+ *   árbol entero, una ventana nueva o un layout vacío.
+ * @property {LayoutWindow | undefined} window Ventana cuyo árbol entero es
+ *   el destino.
  * @property {LayoutPosition} position
  * @property {number | undefined} index
+ * @property {unknown} bounds Medidas de la ventana nueva, sin validar.
  */
 
-const POSITIONS = ['center', 'left', 'right', 'top', 'bottom'];
+/**
+ * Los árboles de un layout: el principal y el de cada ventana. Un
+ * `LayoutState` lo es.
+ *
+ * @typedef {Object} Forest
+ * @property {LayoutNode | null} root
+ * @property {readonly LayoutWindow[]} windows
+ */
+
+const POSITIONS = ['center', 'left', 'right', 'top', 'bottom', 'window'];
 const PANEL_FIELDS = /** @type {const} */ (['component', 'title', 'params']);
 
 /** @param {string} message */
@@ -240,11 +282,10 @@ function insertionIndex(index, length) {
  * @returns {IdSource}
  */
 function idsFor(state) {
-  const index = state.root ? indexLayout(state.root) : undefined;
   return createIdSource(
     state.nextId,
-    (id) => index?.nodes.has(id) ?? false,
-    (id) => index?.panelGroups.has(id) ?? false,
+    (id) => findNode(state, id) !== undefined || findWindow(state, id) !== undefined,
+    (id) => findPanel(state, id) !== undefined,
   );
 }
 
@@ -252,15 +293,16 @@ function idsFor(state) {
  * Estado que resulta de un comando. Si nada ha cambiado, es `previous`.
  *
  * @param {LayoutState} previous
- * @param {LayoutNode | null} root
+ * @param {Forest} forest
  * @param {string | null} activeGroupId
  * @param {number} nextId
  * @returns {LayoutState}
  */
-function finish(previous, root, activeGroupId, nextId) {
-  const state = createState(root, activeGroupId, nextId);
+function finish(previous, forest, activeGroupId, nextId) {
+  const state = createState(forest.root, activeGroupId, nextId, forest.windows);
   const unchanged =
     state.root === previous.root &&
+    state.windows === previous.windows &&
     state.activeGroupId === previous.activeGroupId &&
     state.nextId === previous.nextId;
   return unchanged ? previous : state;
@@ -290,45 +332,122 @@ function requirePanel(state, panelId) {
 
 /**
  * @param {LayoutState} state
+ * @param {unknown} windowId
+ * @returns {LayoutWindow}
+ */
+function requireWindow(state, windowId) {
+  const found = typeof windowId === 'string' ? findWindow(state, windowId) : undefined;
+  if (!found) throw new LayoutError('unknown-window', `No hay ninguna ventana con el id "${windowId}"`);
+  return found;
+}
+
+/**
+ * @param {LayoutState} state
  * @param {LayoutTarget} [target]
  * @returns {ResolvedTarget}
  */
 function resolveTarget(state, target = {}) {
   if (!isRecord(target)) throw invalid('`target` tiene que ser un objeto');
 
-  const { groupId, position = 'center', index } = target;
+  const { groupId, windowId, position = 'center', index, bounds } = target;
   if (!POSITIONS.includes(position)) throw invalid(`Posición desconocida: "${position}"`);
 
   let group;
-  if (groupId !== undefined) {
+  let owner;
+  if (position === 'window') {
+    // Una ventana nueva no tiene destino que buscar.
+  } else if (groupId !== undefined) {
     group = requireGroup(state, groupId);
+  } else if (windowId !== undefined) {
+    if (position === 'center') throw invalid('Con `windowId`, `position` tiene que ser un borde');
+    owner = requireWindow(state, windowId);
   } else if (position === 'center' && state.activeGroupId !== null) {
     group = requireGroup(state, state.activeGroupId);
   }
-  return { group, position, index };
+  return { group, window: owner, position, index, bounds };
 }
 
 /**
- * Sustituye el nodo `id` por lo que devuelva `replace` (`null` lo quita) y
- * vuelve a normalizar sus ancestros. El resto del árbol se comparte.
+ * Sustituye el nodo `id` de un árbol por lo que devuelva `replace` (`null`
+ * lo quita) y vuelve a normalizar sus ancestros. El resto del árbol se
+ * comparte.
  *
  * @param {LayoutNode | null} root
  * @param {string} id
  * @param {(node: LayoutNode) => LayoutNode | null} replace
  * @returns {LayoutNode | null}
  */
-function replaceNode(root, id, replace) {
+function replaceInTree(root, id, replace) {
   if (!root) return null;
   if (root.id === id) return replace(root);
   if (root.type === 'group') return root;
 
   let changed = false;
   const children = root.children.map((child) => {
-    const next = replaceNode(child, id, replace);
+    const next = replaceInTree(child, id, replace);
     if (next !== child) changed = true;
     return next;
   });
   return changed ? createBranch(root.id, root.orientation, children, root.sizes) : root;
+}
+
+/**
+ * Sustituye el nodo `id`, esté en el árbol principal o en el de una ventana.
+ * Una ventana que se queda sin nada desaparece.
+ *
+ * @param {Forest} forest
+ * @param {string} id
+ * @param {(node: LayoutNode) => LayoutNode | null} replace
+ * @returns {Forest} El mismo objeto si nada ha cambiado.
+ */
+function replaceNode(forest, id, replace) {
+  const root = replaceInTree(forest.root, id, replace);
+  if (root !== forest.root) return { root, windows: forest.windows };
+
+  let changed = false;
+  /** @type {LayoutWindow[]} */
+  const windows = [];
+  for (const item of forest.windows) {
+    const next = replaceInTree(item.root, id, replace);
+    if (next !== item.root) changed = true;
+    if (next) windows.push(next === item.root ? item : createWindow(item.id, next, item));
+  }
+  return changed ? { root, windows } : forest;
+}
+
+/**
+ * @param {Forest} forest
+ * @param {LayoutWindow} changed Ventana que sustituye a la que tiene su id.
+ * @returns {Forest} El mismo objeto si esa ventana ya está en él.
+ */
+function withWindow(forest, changed) {
+  if (forest.windows.includes(changed)) return forest;
+  return { root: forest.root, windows: forest.windows.map((item) => (item.id === changed.id ? changed : item)) };
+}
+
+/**
+ * `item` con las medidas que se piden, o la misma ventana si ya las tiene.
+ *
+ * @param {LayoutWindow} item
+ * @param {unknown} bounds Sin validar. Las que falten se quedan como están.
+ */
+function resizeWindow(item, bounds) {
+  const next = readBounds(bounds, item, 'invalid-command');
+  return BOUNDS_KEYS.every((key) => next[key] === item[key]) ? item : createWindow(item.id, item.root, next);
+}
+
+/**
+ * Abre una ventana nueva con `node`, por encima de las demás.
+ *
+ * @param {Forest} forest Árboles que no contienen a `node`.
+ * @param {LayoutNode} node
+ * @param {unknown} bounds Sin validar. Las que falten se eligen solas.
+ * @param {IdSource} ids
+ * @returns {Forest}
+ */
+function openWindow(forest, node, bounds, ids) {
+  const measured = readBounds(bounds, defaultBounds(forest.windows.length), 'invalid-command');
+  return { root: forest.root, windows: [...forest.windows, createWindow(ids.node('w'), node, measured)] };
 }
 
 /**
@@ -361,7 +480,7 @@ function insertNode(root, targetId, node, position, ids) {
   }
 
   const parent = indexLayout(root).parents.get(targetId);
-  if (!parent || parent.orientation !== orientation) return replaceNode(root, targetId, pairWith);
+  if (!parent || parent.orientation !== orientation) return replaceInTree(root, targetId, pairWith);
 
   // La rama del destino ya reparte en ese eje: el destino cede la mitad de su hueco.
   const targetIndex = parent.children.findIndex((child) => child.id === targetId);
@@ -369,7 +488,28 @@ function insertNode(root, targetId, node, position, ids) {
   const sizes = insertAt(parent.sizes, targetIndex, half);
   sizes[targetIndex + 1] = half;
   const children = insertAt(parent.children, before ? targetIndex : targetIndex + 1, node);
-  return replaceNode(root, parent.id, () => createBranch(parent.id, orientation, children, sizes));
+  return replaceInTree(root, parent.id, () => createBranch(parent.id, orientation, children, sizes));
+}
+
+/**
+ * Coloca `node` a un lado de su destino: un grupo, todo lo que hay en una
+ * ventana o, sin ninguno de los dos, el layout principal.
+ *
+ * @param {Forest} forest Árboles que no contienen a `node`.
+ * @param {LayoutNode} node
+ * @param {ResolvedTarget} target Con un borde en `position`.
+ * @param {IdSource} ids
+ * @returns {Forest}
+ */
+function place(forest, node, { group, window: target, position }, ids) {
+  // Por id: quitar `node` de su sitio puede haber cambiado el objeto de la ventana.
+  const owner = forest.windows.find((item) =>
+    group ? indexLayout(item.root).nodes.has(group.id) : item.id === target?.id,
+  );
+  if (!owner) return { root: insertNode(forest.root, group?.id, node, position, ids), windows: forest.windows };
+
+  const root = /** @type {LayoutNode} */ (insertNode(owner.root, group?.id, node, position, ids));
+  return withWindow(forest, createWindow(owner.id, root, owner));
 }
 
 /**
@@ -377,21 +517,21 @@ function insertNode(root, targetId, node, position, ids) {
  *
  * @param {LayoutState} state
  * @param {LayoutNode} node
- * @param {string | undefined} targetId
- * @param {LayoutPosition} position Un borde.
+ * @param {ResolvedTarget} target Con un borde en `position`.
  */
-function isAlreadyAt(state, node, targetId, position) {
-  if (!state.root) return false;
+function isAlreadyAt(state, node, { group, window: target, position }) {
+  const tree = getWindowOf(state, node.id)?.root ?? state.root;
+  if (!tree) return false;
 
-  const parent = indexLayout(state.root).parents.get(node.id);
+  const parent = indexLayout(tree).parents.get(node.id);
   if (!parent || parent.orientation !== orientationOf(position)) return false;
 
   const before = isBefore(position);
   const index = parent.children.indexOf(node);
-  if (targetId === undefined) {
-    return parent === state.root && index === (before ? 0 : parent.children.length - 1);
+  if (!group) {
+    return parent === (target ? target.root : state.root) && index === (before ? 0 : parent.children.length - 1);
   }
-  return parent.children[before ? index + 1 : index - 1]?.id === targetId;
+  return parent.children[before ? index + 1 : index - 1]?.id === group.id;
 }
 
 /**
@@ -429,7 +569,7 @@ function withoutPanel(group, index) {
  */
 function removeGroupNode(state, group) {
   const activeGroupId = state.activeGroupId === group.id ? neighborOf(state, group) : state.activeGroupId;
-  return finish(state, replaceNode(state.root, group.id, () => null), activeGroupId, state.nextId);
+  return finish(state, replaceNode(state, group.id, () => null), activeGroupId, state.nextId);
 }
 
 /**
@@ -437,24 +577,39 @@ function removeGroupNode(state, group) {
  * @param {GroupNode} source
  * @param {ResolvedTarget} target
  */
-function moveGroupNode(state, source, { group, position, index }) {
+function moveGroupNode(state, source, target) {
+  const { group, window: owner, position, index } = target;
+
+  if (position === 'window') {
+    // Si el grupo ya es todo lo que hay en su ventana, se queda en ella.
+    const own = getWindowOf(state, source.id);
+    if (own?.root === source) {
+      return finish(state, withWindow(state, resizeWindow(own, target.bounds)), source.id, state.nextId);
+    }
+
+    const ids = idsFor(state);
+    const forest = replaceNode(state, source.id, () => null);
+    return finish(state, openWindow(forest, source, target.bounds, ids), source.id, ids.next());
+  }
+
   if (position === 'center') {
     const destination = /** @type {GroupNode} */ (group);
-    if (destination === source) return finish(state, state.root, source.id, state.nextId);
+    if (destination === source) return finish(state, state, source.id, state.nextId);
 
     const panels = insertAt(destination.panels, insertionIndex(index, destination.panels.length), ...source.panels);
     const merged = createGroup(destination.id, panels, source.activePanelId, destination);
-    const root = replaceNode(state.root, source.id, () => null);
-    return finish(state, replaceNode(root, destination.id, () => merged), destination.id, state.nextId);
+    const forest = replaceNode(state, source.id, () => null);
+    return finish(state, replaceNode(forest, destination.id, () => merged), destination.id, state.nextId);
   }
 
-  if (group === source || isAlreadyAt(state, source, group?.id, position)) {
-    return finish(state, state.root, source.id, state.nextId);
+  // A un lado de sí mismo, o de la ventana en la que no hay nada más.
+  if (group === source || owner?.root === source || isAlreadyAt(state, source, target)) {
+    return finish(state, state, source.id, state.nextId);
   }
 
   const ids = idsFor(state);
-  const root = replaceNode(state.root, source.id, () => null);
-  return finish(state, insertNode(root, group?.id, source, position, ids), source.id, ids.next());
+  const forest = replaceNode(state, source.id, () => null);
+  return finish(state, place(forest, source, target, ids), source.id, ids.next());
 }
 
 /**
@@ -462,7 +617,8 @@ function moveGroupNode(state, source, { group, position, index }) {
  * @param {AddPanelCommand} command
  */
 function addPanel(state, command) {
-  const { group, position, index } = resolveTarget(state, command.target);
+  const target = resolveTarget(state, command.target);
+  const { group, position, index } = target;
   const ids = idsFor(state);
   const panel = createPanel(command.panel, ids.panel, 'invalid-command');
   if (findPanel(state, panel.id)) {
@@ -473,13 +629,14 @@ function addPanel(state, command) {
   if (group && position === 'center') {
     const panels = insertAt(group.panels, insertionIndex(index, group.panels.length), panel);
     const next = createGroup(group.id, panels, activate ? panel.id : group.activePanelId, group);
-    const root = replaceNode(state.root, group.id, () => next);
-    return finish(state, root, activate ? group.id : state.activeGroupId, ids.next());
+    const forest = replaceNode(state, group.id, () => next);
+    return finish(state, forest, activate ? group.id : state.activeGroupId, ids.next());
   }
 
   const created = createGroup(ids.node('g'), [panel], panel.id);
-  const root = insertNode(state.root, group?.id, created, position, ids);
-  return finish(state, root, activate ? created.id : state.activeGroupId, ids.next());
+  const forest =
+    position === 'window' ? openWindow(state, created, target.bounds, ids) : place(state, created, target, ids);
+  return finish(state, forest, activate ? created.id : state.activeGroupId, ids.next());
 }
 
 /**
@@ -491,7 +648,7 @@ function removePanel(state, command) {
   const rest = withoutPanel(group, index);
   if (!rest) return removeGroupNode(state, group);
 
-  return finish(state, replaceNode(state.root, group.id, () => rest), state.activeGroupId, state.nextId);
+  return finish(state, replaceNode(state, group.id, () => rest), state.activeGroupId, state.nextId);
 }
 
 /**
@@ -514,23 +671,25 @@ function movePanel(state, command) {
       const to = insertionIndex(index, rest.panels.length);
       // Ya está en ese sitio y a la vista: solo falta dar el foco a su grupo.
       if (to === from && source.activePanelId === panel.id) {
-        return finish(state, state.root, source.id, state.nextId);
+        return finish(state, state, source.id, state.nextId);
       }
 
       const reordered = createGroup(source.id, insertAt(rest.panels, to, panel), panel.id, source);
-      return finish(state, replaceNode(state.root, source.id, () => reordered), source.id, state.nextId);
+      return finish(state, replaceNode(state, source.id, () => reordered), source.id, state.nextId);
     }
 
     const panels = insertAt(destination.panels, insertionIndex(index, destination.panels.length), panel);
     const joined = createGroup(destination.id, panels, panel.id, destination);
-    const root = replaceNode(state.root, source.id, () => rest);
-    return finish(state, replaceNode(root, destination.id, () => joined), destination.id, state.nextId);
+    const forest = replaceNode(state, source.id, () => rest);
+    return finish(state, replaceNode(forest, destination.id, () => joined), destination.id, state.nextId);
   }
 
   const ids = idsFor(state);
   const created = createGroup(ids.node('g'), [panel], panel.id);
-  const root = replaceNode(state.root, source.id, () => rest);
-  return finish(state, insertNode(root, target.group?.id, created, position, ids), created.id, ids.next());
+  const forest = replaceNode(state, source.id, () => rest);
+  const placed =
+    position === 'window' ? openWindow(forest, created, target.bounds, ids) : place(forest, created, target, ids);
+  return finish(state, placed, created.id, ids.next());
 }
 
 /**
@@ -549,7 +708,7 @@ function updatePanel(state, command) {
 
   const panels = group.panels.map((item, position) => (position === index ? next : item));
   const updated = createGroup(group.id, panels, group.activePanelId, group);
-  return finish(state, replaceNode(state.root, group.id, () => updated), state.activeGroupId, state.nextId);
+  return finish(state, replaceNode(state, group.id, () => updated), state.activeGroupId, state.nextId);
 }
 
 /**
@@ -570,7 +729,7 @@ function updateGroup(state, command) {
   if (GROUP_OPTION_KEYS.every((key) => options[key] === group[key])) return state;
 
   const updated = createGroup(group.id, group.panels, group.activePanelId, options);
-  return finish(state, replaceNode(state.root, group.id, () => updated), state.activeGroupId, state.nextId);
+  return finish(state, replaceNode(state, group.id, () => updated), state.activeGroupId, state.nextId);
 }
 
 /**
@@ -579,10 +738,10 @@ function updateGroup(state, command) {
  */
 function setActivePanel(state, command) {
   const { group } = requirePanel(state, command.panelId);
-  if (group.activePanelId === command.panelId) return finish(state, state.root, group.id, state.nextId);
+  if (group.activePanelId === command.panelId) return finish(state, state, group.id, state.nextId);
 
   const updated = createGroup(group.id, group.panels, command.panelId, group);
-  return finish(state, replaceNode(state.root, group.id, () => updated), group.id, state.nextId);
+  return finish(state, replaceNode(state, group.id, () => updated), group.id, state.nextId);
 }
 
 /**
@@ -603,9 +762,9 @@ function swapPanels(state, command) {
     return createGroup(group.id, panels, group === destination ? panel.id : inherited, group);
   };
 
-  let root = replaceNode(state.root, destination.id, () => swapIn(destination));
-  if (source !== destination) root = replaceNode(root, source.id, () => swapIn(source));
-  return finish(state, root, destination.id, state.nextId);
+  let forest = replaceNode(state, destination.id, () => swapIn(destination));
+  if (source !== destination) forest = replaceNode(forest, source.id, () => swapIn(source));
+  return finish(state, forest, destination.id, state.nextId);
 }
 
 /**
@@ -618,7 +777,7 @@ function swapGroups(state, command) {
 
   /**
    * @param {LayoutNode} node
-   * @returns {LayoutNode | null}
+   * @returns {LayoutNode}
    */
   const swapIn = (node) => {
     if (node === first) return second;
@@ -627,10 +786,20 @@ function swapGroups(state, command) {
 
     const children = node.children.map(swapIn);
     const changed = children.some((child, index) => child !== node.children[index]);
-    return changed ? createBranch(node.id, node.orientation, children, node.sizes) : node;
+    // Con los mismos hijos que antes, la rama no se queda sin ninguno.
+    return changed
+      ? /** @type {LayoutNode} */ (createBranch(node.id, node.orientation, children, node.sizes))
+      : node;
   };
 
-  return finish(state, state.root && swapIn(state.root), first.id, state.nextId);
+  // Cada grupo puede estar en un árbol distinto.
+  const windows = state.windows.map((item) => {
+    const root = swapIn(item.root);
+    return root === item.root ? item : createWindow(item.id, root, item);
+  });
+  const moved = windows.some((item, index) => item !== state.windows[index]);
+  const forest = { root: state.root && swapIn(state.root), windows: moved ? windows : state.windows };
+  return finish(state, forest, first.id, state.nextId);
 }
 
 /**
@@ -650,7 +819,22 @@ function setSizes(state, command) {
   if (sizes.every((size, index) => size === branch.sizes[index])) return state;
 
   const resized = createBranch(branch.id, branch.orientation, branch.children, sizes);
-  return finish(state, replaceNode(state.root, branch.id, () => resized), state.activeGroupId, state.nextId);
+  return finish(state, replaceNode(state, branch.id, () => resized), state.activeGroupId, state.nextId);
+}
+
+/**
+ * @param {LayoutState} state
+ * @param {UpdateWindowCommand} command
+ */
+function updateWindow(state, command) {
+  const found = requireWindow(state, command.windowId);
+  const { changes } = command;
+  if (!isRecord(changes)) throw invalid('`changes` tiene que ser un objeto');
+  for (const key of Object.keys(changes)) {
+    if (!BOUNDS_KEYS.some((name) => name === key)) throw invalid(`Una ventana no admite la propiedad "${key}"`);
+  }
+
+  return finish(state, withWindow(state, resizeWindow(found, changes)), state.activeGroupId, state.nextId);
 }
 
 /**
@@ -691,9 +875,11 @@ export function applyCommand(state, command) {
     case 'setActivePanel':
       return setActivePanel(state, command);
     case 'setActiveGroup':
-      return finish(state, state.root, requireGroup(state, command.groupId).id, state.nextId);
+      return finish(state, state, requireGroup(state, command.groupId).id, state.nextId);
     case 'setSizes':
       return setSizes(state, command);
+    case 'updateWindow':
+      return updateWindow(state, command);
     case 'load':
       return deserializeLayout(command.layout);
     default:
