@@ -147,6 +147,10 @@ export function floating({ width = 400, height = 300 } = {}) {
         if (!header || origin?.closest?.(INTERACTIVE) || (tab && header.contains(tab))) return;
 
         event.preventDefault();
+        // Con un grupo maximizado, la ventana que se ve ocupa todo el dock:
+        // no se mueve hasta que vuelve a su sitio.
+        if (dock.maximizedGroup) return;
+
         const start = frame.rect;
         track(event, element, (dx, dy) => {
           const size = context.size;

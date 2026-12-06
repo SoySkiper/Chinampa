@@ -31,7 +31,8 @@ import { findWindow, getWindowOf } from '../model/layout.js';
  * @property {HTMLElement} element Hijo directo del elemento raíz del dock.
  * @property {Rect} rect Sitio en el que está pintada, en píxeles desde la
  *   esquina del dock. Son las medidas de la ventana, ajustadas para que
- *   quepa. Vale cero mientras el dock no tiene tamaño.
+ *   quepa, o el dock entero si tiene el grupo maximizado. Vale cero mientras
+ *   el dock no tiene tamaño.
  * @property {Size} minimumSize Tamaño por debajo del cual sus grupos ya no
  *   caben.
  */
@@ -78,6 +79,7 @@ import { findWindow, getWindowOf } from '../model/layout.js';
  * @property {Grid} grid Pinta el árbol de la ventana dentro del marco.
  * @property {GridRender | null} render Lo último que ha pintado.
  * @property {number} z Nivel del marco. El contenido va uno por encima.
+ * @property {boolean} hidden La tapa un grupo maximizado que no es suyo.
  * @property {Map<WindowDecorator, Disposable | void>} decorations
  */
 
@@ -126,6 +128,9 @@ export function fitWindow(bounds, width, height, minimum = { width: 0, height: 0
  * No se suscribe al modelo: el dock le avisa con `sync`, antes de que se
  * pinte el layout principal. Así, cuando el dock coloca el contenido de los
  * paneles, las ventanas ya están en su sitio.
+ *
+ * Con un grupo maximizado solo se ve la ventana que lo tiene, si está en
+ * una, y ocupa todo el dock. Las demás se ocultan.
  */
 export class WindowLayer {
   /** @type {HTMLElement} */
@@ -183,7 +188,7 @@ export class WindowLayer {
 
   /**
    * Ventanas en las que se puede soltar, de la de más arriba a la de más
-   * abajo. Las que aún no tienen sitio no cuentan.
+   * abajo. Las que aún no tienen sitio y las que están ocultas no cuentan.
    *
    * @returns {WindowArea[]}
    */
@@ -193,7 +198,7 @@ export class WindowLayer {
     for (const { id } of this.#options.model.state.windows) {
       const entry = this.#entries.get(id);
       const render = entry?.render;
-      if (entry && render?.layout) {
+      if (entry && !entry.hidden && render?.layout) {
         areas.unshift({ windowId: id, rect: entry.frame.rect, render, layoutOf: (state) => entry.grid.layoutOf(state) });
       }
     }
@@ -269,6 +274,10 @@ export class WindowLayer {
   rectOf(state, groupId) {
     const owner = getWindowOf(state, groupId);
     if (!owner || !this.#laidOut) return undefined;
+    // Con un grupo maximizado solo se ve él, y ocupa todo el dock.
+    if (state.maximizedGroupId !== null) {
+      return state.maximizedGroupId === groupId ? this.#whole() : undefined;
+    }
 
     const entry = this.#entries.get(owner.id);
     // Una ventana que aún no existe: lo que cae en ella la ocupa entera.
@@ -337,6 +346,7 @@ export class WindowLayer {
       grid,
       render: null,
       z: -1,
+      hidden: false,
       decorations: new Map(),
     };
     grid.onDidRender((render) => {
@@ -375,10 +385,18 @@ export class WindowLayer {
     if (decoration) safely(() => decoration.dispose(), this.#options.onError);
   }
 
+  /** El dock entero. @returns {Rect} */
+  #whole() {
+    return { x: 0, y: 0, width: this.#width, height: this.#height };
+  }
+
   /** Da a cada marco su nivel y, si el dock ya tiene tamaño, su sitio. */
   #place() {
     const { state } = this.#options.model;
     const active = state.activeGroupId === null ? undefined : getWindowOf(state, state.activeGroupId);
+    // El grupo maximizado es el que tiene el foco: si está en una ventana, es
+    // la activa.
+    const solo = state.maximizedGroupId !== null;
 
     state.windows.forEach((item, index) => {
       const entry = this.#entries.get(item.id);
@@ -393,11 +411,15 @@ export class WindowLayer {
         style.setProperty('--dock-window-z', String(z));
       }
       classList.toggle('dock-window-active', item === active);
+      const maximized = solo && item === active;
+      entry.hidden = solo && !maximized;
+      classList.toggle('dock-window-maximized', maximized);
+      classList.toggle('dock-window-hidden', entry.hidden);
       if (!this.#laidOut) return;
 
       const previous = frame.rect;
       const first = previous === NO_RECT;
-      const rect = fitWindow(item, this.#width, this.#height, grid.minimumSize);
+      const rect = maximized ? this.#whole() : fitWindow(item, this.#width, this.#height, grid.minimumSize);
       frame.rect = rect;
       if (first || previous.x !== rect.x) style.left = `${rect.x}px`;
       if (first || previous.y !== rect.y) style.top = `${rect.y}px`;

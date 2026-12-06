@@ -64,7 +64,8 @@ import { computeLayout, createMeasure } from './geometry.js';
  * @property {LayoutState} state Estado que se ha pintado.
  * @property {GridLayout | null} layout Rectángulo de cada grupo y posición de
  *   cada sash. Es `null` mientras no se haya llamado a `layout` y cuando el
- *   árbol que pinta el grid está vacío.
+ *   árbol que pinta el grid está vacío. Con un grupo maximizado solo tiene
+ *   ese grupo, si es de este árbol.
  * @property {number} width Tamaño del grid. Es 0 mientras no se haya llamado
  *   a `layout`.
  * @property {number} height
@@ -106,6 +107,10 @@ const childIds = (branch) => branch.children.map((child) => child.id).join(' ');
  *
  * El grid no guarda tamaños: los calcula a partir de los pesos del modelo. Al
  * arrastrar un sash despacha `setSizes`, y es el modelo quien cambia.
+ *
+ * Si el modelo tiene un grupo maximizado, el grid le da todo su sitio y
+ * oculta los demás, sin quitarlos: al restaurarlo, cada uno sigue donde
+ * estaba.
  */
 export class Grid {
   /**
@@ -210,7 +215,18 @@ export class Grid {
   layoutOf(state) {
     const root = this.#getRoot(state);
     if (!this.#laidOut || !root) return null;
-    return computeLayout(root, this.#width, this.#height, this.#limitsOf);
+
+    const { maximizedGroupId } = state;
+    if (maximizedGroupId === null) return computeLayout(root, this.#width, this.#height, this.#limitsOf);
+
+    // Con un grupo maximizado solo se pinta él, si es de este árbol, y ocupa
+    // todo el grid. Los demás se quedan sin hueco, y no hay sashes.
+    /** @type {GridLayout} */
+    const layout = { groups: new Map(), branches: [], sashes: [] };
+    if (indexLayout(root).nodes.has(maximizedGroupId)) {
+      layout.groups.set(maximizedGroupId, { x: 0, y: 0, width: this.#width, height: this.#height });
+    }
+    return layout;
   }
 
   /**
@@ -303,6 +319,7 @@ export class Grid {
         cell.view.update?.(group);
       }
       cell.element.classList.toggle('dock-grid-cell-active', group.id === state.activeGroupId);
+      cell.element.classList.toggle('dock-grid-cell-maximized', group.id === state.maximizedGroupId);
     }
 
     for (const [id, cell] of this.#cells) {
@@ -341,6 +358,9 @@ export class Grid {
   #placeCells(layout) {
     for (const [id, cell] of this.#cells) {
       const rect = layout?.groups.get(id);
+      // Sin hueco se queda lo que tapa el grupo maximizado. Se oculta sin
+      // quitarlo del layout de la página, para no perder sus medidas.
+      cell.element.classList.toggle('dock-grid-cell-hidden', layout !== null && !rect);
       if (!rect) continue;
 
       const { style } = cell.element;

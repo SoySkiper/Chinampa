@@ -600,3 +600,54 @@ describe('floating', () => {
     });
   });
 });
+
+describe('floating con un grupo maximizado', () => {
+  it('la ventana que ocupa todo el dock no se mueve al arrastrar su cabecera', () => {
+    const { dock } = setup();
+    dock.maximizeGroup('flota');
+
+    pull(header(dock, 'flota'), 50, 30, { capture: frame(dock) });
+
+    expect(box(frame(dock))).toEqual([0, 0, 800, 600]);
+    expect(dock.maximizedGroup?.id).toBe('flota');
+    expect(dock.findWindow('w1')).toMatchObject({ x: 100, y: 50, width: 400, height: 300 });
+    // Tampoco se arrastra el grupo.
+    expect(dock.element.querySelector('.dock-drag-ghost')).toBeNull();
+  });
+
+  it('al restaurarla, vuelve a moverse', () => {
+    const { dock } = setup();
+    dock.maximizeGroup('flota');
+    dock.restoreGroup();
+
+    pull(header(dock, 'flota'), 50, 30, { capture: frame(dock) });
+
+    expect(box(frame(dock))).toEqual([150, 80, 400, 300]);
+  });
+
+  it('con Mayús no tiene dónde acoplarse, porque lo demás no se ve: no cambia nada', () => {
+    const { dock } = setup();
+    dock.maximizeGroup('flota');
+    const shift = { shiftKey: true };
+
+    dragTo(header(dock, 'flota'), [650, 300], shift);
+    expect(shown(dock)).toBeNull();
+
+    drop([650, 300], shift);
+    expect(sketch(dock.model.state)).toBe('H[(mapa* lista) (camara*)] w1{>>(plano*)}');
+  });
+
+  it('con Mayús, el grupo maximizado del layout principal sale a una ventana, ya sin maximizar', () => {
+    const { dock } = setup();
+    dock.maximizeGroup('izq');
+    const shift = { shiftKey: true };
+
+    dragTo(header(dock, 'izq'), [650, 300], shift);
+    expect(shown(dock)).toEqual([400, 284, 400, 300]);
+
+    drop([650, 300], shift);
+    expect(sketch(dock.model.state)).toBe('(camara*) w1{(plano*)} w2{>(mapa* lista)}');
+    expect(dock.maximizedGroup).toBeUndefined();
+    expect(box(frame(dock, 'w2'))).toEqual([400, 284, 400, 300]);
+  });
+});

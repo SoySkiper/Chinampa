@@ -13,6 +13,7 @@ import {
   getActiveGroup,
   getActivePanel,
   getGroups,
+  getMaximizedGroup,
   getPanels,
 } from '../model/layout.js';
 import { GroupView } from './group-view.js';
@@ -176,6 +177,12 @@ import { WindowLayer } from './window-layer.js';
  *   sus paneles.
  * @property {(groupId: string) => void} setActiveGroup Le da el foco a un
  *   grupo. Si está en una ventana, la pone encima de las demás.
+ * @property {(groupId: string) => void} maximizeGroup Maximiza un grupo: le
+ *   da el foco y lo deja como el único a la vista, con todo el dock. El
+ *   layout no cambia. Deja de estar maximizado con `restoreGroup`, cuando el
+ *   foco pasa a otro grupo y cuando el grupo se mueve.
+ * @property {() => void} restoreGroup Devuelve a su sitio el grupo maximizado.
+ *   Si no hay ninguno, no hace nada.
  * @property {(windowId: string, changes: WindowChanges) => void} updateWindow
  *   Mueve una ventana o le cambia el tamaño.
  * @property {(panelId: string) => PanelLocation | undefined} findPanel Busca
@@ -191,6 +198,9 @@ import { WindowLayer } from './window-layer.js';
  * @property {PanelState | undefined} activePanel Panel a la vista en el
  *   grupo con el foco. Solo falta si el dock está vacío.
  * @property {GroupNode | undefined} activeGroup Grupo con el foco.
+ * @property {GroupNode | undefined} maximizedGroup Grupo maximizado, si hay
+ *   alguno. Mientras lo haya, el elemento raíz lleva la clase
+ *   `dock-maximized`.
  * @property {() => SerializedLayout} toJSON Layout listo para guardar.
  *   `JSON.stringify(dock)` usa este método.
  * @property {(layout: LayoutInput) => void} fromJSON Sustituye el layout
@@ -331,6 +341,8 @@ export function createDock(container, options = {}) {
     updateGroup: (groupId, changes) => run({ type: 'updateGroup', groupId, changes }),
     removeGroup: (groupId) => run({ type: 'removeGroup', groupId }),
     setActiveGroup: (groupId) => run({ type: 'setActiveGroup', groupId }),
+    maximizeGroup: (groupId) => run({ type: 'maximizeGroup', groupId }),
+    restoreGroup: () => run({ type: 'restoreGroup' }),
     updateWindow: (windowId, changes) => run({ type: 'updateWindow', windowId, changes }),
     findPanel: (panelId) => findPanel(model.state, panelId),
     findGroup: (groupId) => findGroup(model.state, groupId),
@@ -349,6 +361,9 @@ export function createDock(container, options = {}) {
     },
     get activeGroup() {
       return getActiveGroup(model.state);
+    },
+    get maximizedGroup() {
+      return getMaximizedGroup(model.state);
     },
     toJSON: () => model.toJSON(),
     fromJSON: (layout) => model.fromJSON(layout),
@@ -511,10 +526,16 @@ export function createDock(container, options = {}) {
     layer.render({ state: lastRender.state, layout: { groups: slots } });
   }
 
+  const markMaximized = () => element.classList.toggle('dock-maximized', model.state.maximizedGroupId !== null);
+  markMaximized();
+
   // Antes de crear el grid, para ir por delante de él en cada cambio: cuando
   // el layout principal se pinta y coloca el contenido, las ventanas ya están
   // en su sitio.
-  model.onDidChange((change) => windows?.sync(change));
+  model.onDidChange((change) => {
+    markMaximized();
+    windows?.sync(change);
+  });
 
   grid = disposables.add(new Grid(element, { model, createGroupView, locked }));
   layer = disposables.add(

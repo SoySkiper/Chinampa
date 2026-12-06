@@ -414,3 +414,151 @@ describe('WindowLayer', () => {
     });
   });
 });
+
+describe('WindowLayer con un grupo maximizado', () => {
+  /** @param {HTMLElement} element @param {string} name */
+  const has = (element, name) => element.classList.contains(name);
+
+  it('la ventana que lo tiene ocupa todo el dock, y las demás se ocultan', () => {
+    const { model, frame } = setup();
+
+    model.dispatch({ type: 'maximizeGroup', groupId: 'c' });
+
+    expect(box(frame('w2'))).toEqual([0, 0, 800, 600]);
+    expect(has(frame('w2'), 'dock-window-maximized')).toBe(true);
+    expect(has(frame('w2'), 'dock-window-hidden')).toBe(false);
+    expect(has(frame('w1'), 'dock-window-hidden')).toBe(true);
+    expect(has(frame('w1'), 'dock-window-maximized')).toBe(false);
+    // La que se oculta no se mueve de donde estaba.
+    expect(box(frame('w1'))).toEqual([10, 20, 300, 200]);
+  });
+
+  it('dentro de ella, el grupo ocupa todo el marco y su vecino se oculta', () => {
+    const { model, frame, views } = setup();
+
+    model.dispatch({ type: 'maximizeGroup', groupId: 'c' });
+
+    const [c, d] = /** @type {HTMLElement[]} */ ([...frame('w2').querySelectorAll('.dock-grid-cell')]);
+    expect(box(c)).toEqual([0, 0, 800, 600]);
+    expect(has(c, 'dock-grid-cell-maximized')).toBe(true);
+    expect(has(d, 'dock-grid-cell-hidden')).toBe(true);
+    expect(views.get('c')?.layout).toHaveBeenLastCalledWith(800, 600);
+  });
+
+  it('la de un grupo que estaba debajo pasa arriba y es la que se ve', () => {
+    const { model, frame } = setup();
+
+    model.dispatch({ type: 'maximizeGroup', groupId: 'b' });
+
+    expect(model.state.windows.map((item) => item.id)).toEqual(['w2', 'w1']);
+    expect(box(frame('w1'))).toEqual([0, 0, 800, 600]);
+    expect(has(frame('w1'), 'dock-window-maximized')).toBe(true);
+    expect(has(frame('w2'), 'dock-window-hidden')).toBe(true);
+  });
+
+  it('si el grupo es del layout principal, se ocultan todas', () => {
+    const { model, frame } = setup();
+
+    model.dispatch({ type: 'maximizeGroup', groupId: 'a' });
+
+    expect(has(frame('w1'), 'dock-window-hidden')).toBe(true);
+    expect(has(frame('w2'), 'dock-window-hidden')).toBe(true);
+    expect(has(frame('w1'), 'dock-window-maximized')).toBe(false);
+    expect(has(frame('w2'), 'dock-window-maximized')).toBe(false);
+    expect(box(frame('w2'))).toEqual([400, 100, 300, 200]);
+  });
+
+  it('al restaurarlo, la ventana vuelve a su sitio y a su tamaño', () => {
+    const { model, frame } = setup();
+    model.dispatch({ type: 'maximizeGroup', groupId: 'c' });
+
+    model.dispatch({ type: 'restoreGroup' });
+
+    expect(box(frame('w2'))).toEqual([400, 100, 300, 200]);
+    expect(has(frame('w2'), 'dock-window-maximized')).toBe(false);
+    expect(has(frame('w1'), 'dock-window-hidden')).toBe(false);
+    const [c, d] = /** @type {HTMLElement[]} */ ([...frame('w2').querySelectorAll('.dock-grid-cell')]);
+    expect(box(c)).toEqual([0, 0, 100, 200]);
+    expect(box(d)).toEqual([100, 0, 200, 200]);
+    // Sus medidas no han cambiado en ningún momento.
+    expect(model.state.windows.find((item) => item.id === 'w2')).toMatchObject({ x: 400, y: 100, width: 300, height: 200 });
+  });
+
+  it('sigue el tamaño del dock', () => {
+    const { model, layer, frame } = setup();
+    model.dispatch({ type: 'maximizeGroup', groupId: 'c' });
+
+    layer.layout(1000, 700);
+
+    expect(box(frame('w2'))).toEqual([0, 0, 1000, 700]);
+  });
+
+  it('vale también si el dock recibe su tamaño después', () => {
+    const { model, layer, frame } = setup({ size: null });
+    model.dispatch({ type: 'maximizeGroup', groupId: 'c' });
+
+    expect(has(frame('w2'), 'dock-window-maximized')).toBe(true);
+    expect(has(frame('w1'), 'dock-window-hidden')).toBe(true);
+
+    layer.layout(800, 600);
+
+    expect(box(frame('w2'))).toEqual([0, 0, 800, 600]);
+  });
+
+  it('un plugin ve en `rect` el sitio que ocupa de verdad', () => {
+    const { model, layer } = setup();
+    /** @type {Map<string, WindowFrame>} */
+    const frames = new Map();
+    layer.decorate((frame) => void frames.set(frame.id, frame));
+
+    model.dispatch({ type: 'maximizeGroup', groupId: 'c' });
+
+    expect(frames.get('w2')?.rect).toEqual({ x: 0, y: 0, width: 800, height: 600 });
+    expect(frames.get('w1')?.rect).toEqual({ x: 10, y: 20, width: 300, height: 200 });
+  });
+
+  it('`areas` solo cuenta la ventana que se ve', () => {
+    const { model, layer } = setup();
+
+    model.dispatch({ type: 'maximizeGroup', groupId: 'c' });
+
+    expect(layer.areas.map((area) => area.windowId)).toEqual(['w2']);
+    expect(layer.areas[0].rect).toEqual({ x: 0, y: 0, width: 800, height: 600 });
+    expect([...(layer.areas[0].render.layout?.groups.keys() ?? [])]).toEqual(['c']);
+
+    model.dispatch({ type: 'maximizeGroup', groupId: 'a' });
+
+    expect(layer.areas).toEqual([]);
+
+    model.dispatch({ type: 'restoreGroup' });
+
+    expect(layer.areas.map((area) => area.windowId)).toEqual(['w2', 'w1']);
+  });
+
+  it('`collect` solo añade el hueco del grupo maximizado', () => {
+    const { model, layer } = setup();
+    model.dispatch({ type: 'maximizeGroup', groupId: 'c' });
+    /** @type {Map<string, Slot>} */
+    const slots = new Map();
+
+    layer.collect(slots);
+
+    expect(Object.fromEntries(slots)).toEqual({ c: { x: 0, y: 0, width: 800, height: 600, z: 14 } });
+
+    model.dispatch({ type: 'maximizeGroup', groupId: 'a' });
+    slots.clear();
+    layer.collect(slots);
+
+    expect(slots.size).toBe(0);
+  });
+
+  it('`rectOf` da el dock entero para el grupo maximizado, y nada para los que tapa', () => {
+    const { model, layer } = setup();
+    const state = applyCommand(model.state, { type: 'maximizeGroup', groupId: 'b' });
+
+    expect(layer.rectOf(state, 'b')).toEqual({ x: 0, y: 0, width: 800, height: 600 });
+    expect(layer.rectOf(state, 'c')).toBeUndefined();
+    // Uno del layout principal no es cosa de las ventanas.
+    expect(layer.rectOf(applyCommand(model.state, { type: 'maximizeGroup', groupId: 'a' }), 'a')).toBeUndefined();
+  });
+});
