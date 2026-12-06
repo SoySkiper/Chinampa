@@ -18,15 +18,16 @@ El diseño y sus motivos no van aquí, sino en [ARCHITECTURE.md](ARCHITECTURE.md
 
 ## Estado
 
-Actualizado el 5 de diciembre de 2026.
+Actualizado el 6 de diciembre de 2026.
 
 - **Hecho:** pasos 1 a 8 del plan (herramientas, base y bus, splitview,
   modelo del árbol, grid, dock, drag & drop y API pública), fusionados en
   `main`. Los pasos 3 a 8 entraron con los pull requests 1 a 7 de GitHub.
   `@chinampa/core` está en la versión 0.1.0, con la API fijada, y sigue
   marcado como privado (D-04).
-- **Hecho:** paso 9, adaptador de React, en la rama `feature/react`, sin
-  subir. Es un paquete nuevo, `@chinampa/react`, también en la 0.1.0 y
+- **Hecho:** paso 9, adaptador de React, en la rama `feature/react`, subida
+  a GitHub y a la espera de que el usuario abra y fusione su pull request.
+  Es un paquete nuevo, `@chinampa/react`, también en la 0.1.0 y
   privado: el componente `<Dock>`, que pinta paneles y cabeceras con
   portales, y los hooks `useDock`, `useLayoutState`, `useActivePanel`,
   `useBusEvent` y `useBusHandler`. Entre los dos paquetes hay 757 tests
