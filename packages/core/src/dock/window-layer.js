@@ -258,20 +258,27 @@ export class WindowLayer {
   }
 
   /**
-   * Hueco que tendría un grupo en `state`, si está en una ventana que ya se
-   * ha pintado. Sirve para enseñar dónde caería algo antes de moverlo.
+   * Hueco que tendría un grupo en `state`, si está en una ventana. Sirve
+   * para enseñar dónde caería algo antes de moverlo.
    *
    * @param {LayoutState} state
    * @param {string} groupId
-   * @returns {Rect | undefined} En coordenadas del dock.
+   * @returns {Rect | undefined} En coordenadas del dock. `undefined` si el
+   *   grupo no está en una ventana o el dock aún no tiene tamaño.
    */
   rectOf(state, groupId) {
     const owner = getWindowOf(state, groupId);
-    const entry = owner && this.#entries.get(owner.id);
-    const cell = entry?.grid.layoutOf(state)?.groups.get(groupId);
-    if (!entry || !cell) return undefined;
+    if (!owner || !this.#laidOut) return undefined;
 
-    const { rect } = entry.frame;
+    const entry = this.#entries.get(owner.id);
+    // Una ventana que aún no existe: lo que cae en ella la ocupa entera.
+    if (!entry) return fitWindow(owner, this.#width, this.#height);
+
+    const cell = entry.grid.layoutOf(state)?.groups.get(groupId);
+    if (!cell) return undefined;
+
+    // Dónde estaría la ventana, no dónde está: puede que en `state` se mueva.
+    const rect = fitWindow(owner, this.#width, this.#height, entry.grid.minimumSize);
     return { x: rect.x + cell.x, y: rect.y + cell.y, width: cell.width, height: cell.height };
   }
 

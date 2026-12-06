@@ -436,6 +436,11 @@
   border: 0;
 }
 
+/* Un sitio que sigue al puntero va con él, sin retraso. */
+.dock-drop-overlay-free {
+  transition: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .dock-drop-overlay {
     transition: none;
