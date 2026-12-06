@@ -1,5 +1,17 @@
 import { expect, test } from '@playwright/test';
-import { body, boxOf, cameraFrame, cell, cellBox, dragSash, dragTo, panel, pointIn, tab } from './helpers.js';
+import {
+  body,
+  boxOf,
+  cameraFrame,
+  cell,
+  cellBox,
+  dragSash,
+  dragTo,
+  focusGroup,
+  panel,
+  pointIn,
+  tab,
+} from './helpers.js';
 
 /** @typedef {import('@playwright/test').Page} Page */
 
@@ -140,6 +152,61 @@ test.describe('cabeceras', () => {
     await expect(status(page)).toHaveText('7 paneles · activo: Cámara 3');
     await expect(page.locator('.demo-camera-header')).toHaveCount(3);
     await expect(page.locator('.demo-camera-header').last()).toHaveText('Cámara 3×');
+  });
+});
+
+test.describe('ventanas flotantes', () => {
+  /** @param {Page} page */
+  const frames = (page) => page.locator('.dock-window');
+
+  test('un panel conserva su estado al soltarlo con Mayús en una ventana, y al moverla', async ({ page }) => {
+    await count(page, 'p-notas').click({ clickCount: 2 });
+    const dock = await boxOf(page.locator('.dock-root'));
+    const target = { x: dock.x + 420, y: dock.y + 160 };
+
+    await page.keyboard.down('Shift');
+    await dragTo(page, tab(page, 'p-notas'), target);
+    await page.keyboard.up('Shift');
+
+    await expect(frames(page).locator('.dock-tab-title')).toHaveText(['Notas']);
+    await expect(count(page, 'p-notas')).toHaveText('Pulsado 2 veces');
+
+    // La ventana se mueve por el hueco libre de su cabecera.
+    const before = await boxOf(frames(page));
+    const strip = await boxOf(frames(page).locator('.dock-tabs'));
+    const from = { x: strip.x + strip.width - 20, y: strip.y + strip.height / 2 };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 90, from.y + 50, { steps: 6 });
+    await page.mouse.up();
+
+    expect(await boxOf(frames(page))).toEqual({ ...before, x: before.x + 90, y: before.y + 50 });
+    expect(await boxOf(panel(page, 'p-notas'))).toEqual(await boxOf(frames(page).locator('.dock-group-body')));
+    await count(page, 'p-notas').click();
+    await expect(count(page, 'p-notas')).toHaveText('Pulsado 3 veces');
+  });
+
+  test('«Flotar» saca una cámara a una ventana sin recargarla, y su cabecera de React la mueve', async ({ page }) => {
+    const frame = await cameraFrame(page, 'p-cam-1');
+    await frame.evaluate('window.marca = "intacto"');
+
+    await focusGroup(page, 'cam-1');
+    await page.getByTestId('float').click();
+
+    const header = frames(page).locator('.demo-camera-header');
+    await expect(header).toHaveText('Cámara 1×');
+    expect(await frame.evaluate('window.marca')).toBe('intacto');
+
+    const before = await boxOf(frames(page));
+    const from = pointIn(await boxOf(header), 0.4, 0.5);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 70, from.y + 40, { steps: 6 });
+    await page.mouse.up();
+
+    expect(await boxOf(frames(page))).toEqual({ ...before, x: before.x + 70, y: before.y + 40 });
+    await expect(header).toHaveText('Cámara 1×');
+    expect(await frame.evaluate('window.marca')).toBe('intacto');
   });
 });
 
