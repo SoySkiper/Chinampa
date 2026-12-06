@@ -332,6 +332,16 @@
   border: 0;
 }
 
+/*
+ * Elemento que un adaptador de framework pone entre el dock y el componente
+ * de un panel o de una cabecera. Su único hijo lo ocupa entero, y lo que no
+ * quepa se desborda dentro de ese hijo, no del panel.
+ */
+.dock-host {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+
 /* Panel cuyo componente no está registrado: enseña el nombre que falta. */
 .dock-panel-missing {
   display: flex;
