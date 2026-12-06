@@ -1516,6 +1516,146 @@ describe('createDock', () => {
       expect(box(panel(dock, 'plano'))).toEqual([50, 50, 400, 300]);
     });
 
+    describe('arrastrar y soltar', () => {
+      /**
+       * El layout de dos grupos y la ventana `w1`, de 400 × 300 en (100, 50),
+       * con lo que se le indique.
+       *
+       * @param {WindowInput['root']} root
+       * @returns {LayoutInput}
+       */
+      const withTree = (root) => ({ ...twoGroups(), windows: [{ id: 'w1', x: 100, y: 50, width: 400, height: 300, root }] });
+
+      /**
+       * @param {string} id
+       * @param {...string} panelIds
+       * @returns {import('../model/serialize.js').GroupInput}
+       */
+      const group = (id, ...panelIds) => ({
+        type: 'group',
+        id,
+        panels: panelIds.map((panelId) => ({ id: panelId, component: 'texto', title: panelId })),
+      });
+
+      it('soltar sobre una ventana cae en ella, no en lo que tiene debajo', () => {
+        const { dock } = setup({ layout: withWindow() });
+
+        dragTo(tab(dock, 'lista'), [300, 200], { drop: false });
+        // Al pulsar su pestaña, el panel se pone a la vista y se crea su contenido.
+        const element = panel(dock, 'lista');
+        expect(box(find(dock, '.dock-drop-overlay'))).toEqual([100, 50, 400, 300]);
+
+        pointer(document.body, 'pointerup', { clientX: 300, clientY: 200 });
+        expect(sketch(dock.model.state)).toBe('H[(mapa*) (camara*)] w1{>(plano lista*)}');
+        expect(panel(dock, 'lista')).toBe(element);
+        expect(box(element)).toEqual([100, 50, 400, 300]);
+        expect(element.style.zIndex).toBe('11');
+      });
+
+      it('a un lado de uno de sus grupos, parte la ventana', () => {
+        const { dock } = setup({ layout: withWindow() });
+
+        dragTo(tab(dock, 'lista'), [460, 200], { drop: false });
+        expect(box(find(dock, '.dock-drop-overlay'))).toEqual([300, 50, 200, 300]);
+
+        pointer(document.body, 'pointerup', { clientX: 460, clientY: 200 });
+        expect(sketch(dock.model.state)).toBe('H[(mapa*) (camara*)] w1{H[(plano*) >(lista*)]}');
+      });
+
+      it('junto a un borde de la ventana, cae a ese lado de todo lo que hay en ella', () => {
+        const { dock } = setup({
+          layout: withTree({
+            type: 'branch',
+            id: 'col',
+            orientation: 'vertical',
+            children: [group('flota', 'plano'), group('abajo', 'notas')],
+          }),
+        });
+
+        dragTo(tab(dock, 'lista'), [105, 100], { drop: false });
+        const [left, top, , height] = box(find(dock, '.dock-drop-overlay'));
+        expect([left, top, height]).toEqual([100, 50, 300]);
+
+        pointer(document.body, 'pointerup', { clientX: 105, clientY: 100 });
+        expect(sketch(dock.model.state)).toBe('H[(mapa*) (camara*)] w1{H[>(lista*) V[(plano*) (notas*)]]}');
+      });
+
+      it('la ventana de más arriba tapa a las que tiene debajo', () => {
+        const { dock } = setup({ layout: withWindow(floating('w2', 'otra', 'notas', [250, 150, 300, 200])) });
+
+        dragTo(tab(dock, 'lista'), [300, 200]);
+        expect(frame(dock, 'w2').contains(tab(dock, 'lista'))).toBe(true);
+
+        dock.setActiveGroup('flota');
+        dragTo(tab(dock, 'mapa'), [300, 200]);
+        expect(frame(dock, 'w1').contains(tab(dock, 'mapa'))).toBe(true);
+      });
+
+      it('un panel sale de su ventana al soltarlo en el layout principal', () => {
+        const { dock } = setup({ layout: withTree(group('flota', 'plano', 'notas')) });
+
+        dragTo(tab(dock, 'notas'), [650, 300]);
+
+        expect(sketch(dock.model.state)).toBe('H[(mapa* lista) >(camara notas*)] w1{(plano*)}');
+        expect(box(panel(dock, 'notas'))).toEqual([300, 0, 500, 600]);
+        expect(panel(dock, 'notas').style.zIndex).toBe('');
+      });
+
+      it('sobre su propia ventana, un panel que no está solo en ella se queda', () => {
+        const { dock } = setup({ layout: withTree(group('flota', 'plano', 'notas')) });
+
+        dragTo(tab(dock, 'notas'), [300, 200]);
+
+        expect(sketch(dock.model.state)).toBe('H[(mapa* lista) (camara*)] w1{>(plano notas*)}');
+      });
+
+      it('la ventana que solo tiene el panel que se arrastra no cuenta: cae en lo que hay debajo', () => {
+        const { dock } = setup({ layout: withWindow() });
+
+        dragTo(tab(dock, 'plano'), [150, 300], { drop: false });
+        expect(box(find(dock, '.dock-drop-overlay'))).toEqual([0, 0, 300, 600]);
+
+        pointer(document.body, 'pointerup', { clientX: 150, clientY: 300 });
+        expect(sketch(dock.model.state)).toBe('H[>(mapa lista plano*) (camara*)]');
+        expect(dock.element.querySelector('.dock-window')).toBeNull();
+      });
+
+      it('la ventana que solo tiene el grupo que se arrastra, tampoco', () => {
+        const { dock } = setup({ layout: withTree(group('flota', 'plano', 'notas')) });
+
+        dragTo(find(dock, '.dock-window .dock-tabs'), [480, 300]);
+
+        expect(sketch(dock.model.state)).toBe('H[(mapa* lista) >(camara plano* notas)]');
+        expect(dock.windows).toEqual([]);
+      });
+
+      it('con el layout principal vacío, lo que se suelta fuera de las ventanas lo estrena', () => {
+        const { dock } = setup({
+          layout: { version: 1, root: null, windows: withTree(group('flota', 'plano', 'notas')).windows },
+        });
+
+        dragTo(tab(dock, 'notas'), [700, 500], { drop: false });
+        expect(box(find(dock, '.dock-drop-overlay'))).toEqual([0, 0, 800, 600]);
+
+        pointer(document.body, 'pointerup', { clientX: 700, clientY: 500 });
+        expect(sketch(dock.model.state)).toBe('>(notas*) w1{(plano*)}');
+        expect(box(panel(dock, 'notas'))).toEqual([0, 0, 800, 600]);
+      });
+
+      it('un panel nuevo también se puede soltar en una ventana', () => {
+        const { dock, container } = setup({ layout: withWindow() });
+        const handle = container.ownerDocument.createElement('button');
+        container.ownerDocument.body.appendChild(handle);
+        handle.addEventListener('pointerdown', (event) => {
+          dock.startDrag(event, { panel: { id: 'nuevo', component: 'texto', title: 'Nuevo' } });
+        });
+
+        dragTo(handle, [300, 200]);
+
+        expect(sketch(dock.model.state)).toBe('H[(mapa* lista) (camara*)] w1{>(plano nuevo*)}');
+      });
+    });
+
     it('`dispose` retira los marcos y destruye el contenido de sus paneles', () => {
       const { dock, container, content } = setup({ layout: withWindow() });
       const plano = content('plano');

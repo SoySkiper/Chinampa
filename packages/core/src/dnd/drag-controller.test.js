@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { computeLayout } from '../grid/geometry.js';
 import { LayoutModel } from '../model/layout-model.js';
+import { getWindowOf } from '../model/layout.js';
 import { sketch } from '../model/testing.js';
 import { DragController } from './drag-controller.js';
 
@@ -112,8 +113,9 @@ const at = (x, y) => ({ clientX: x + ORIGIN.x, clientY: y + ORIGIN.y });
  *   cada grupo. Los que faltan tienen cabecera, de 30 px y sin pestañas.
  * @param {Document} [options.ownerDocument]
  * @param {import('./drag-controller.js').DragHost['canDrop']} [options.canDrop]
+ * @param {import('./drag-controller.js').DragHost['rectOf']} [options.rectOf]
  */
-function setup({ layout = twoGroups(), views = {}, ownerDocument = document, canDrop } = {}) {
+function setup({ layout = twoGroups(), views = {}, ownerDocument = document, canDrop, rectOf } = {}) {
   const model = layout ? new LayoutModel({ layout }) : new LayoutModel();
   const element = ownerDocument.createElement('div');
   ownerDocument.body.appendChild(element);
@@ -140,6 +142,7 @@ function setup({ layout = twoGroups(), views = {}, ownerDocument = document, can
       ...views[groupId],
     }),
     canDrop,
+    rectOf,
   });
   controllers.push(controller);
   // Como el dock: cada cambio del modelo se pinta y el arrastre se entera.
@@ -814,6 +817,187 @@ describe('DragController', () => {
 
       dragTo({ panelId: 'c' }, 150, 300);
       expect(sketch(model.state)).toBe('H[>(c* b) (a*)]');
+    });
+  });
+
+  describe('destinos propuestos', () => {
+    /** Propone siempre el lado de abajo de `der`. */
+    const below = () => ({ key: 'abajo', target: { groupId: 'der', position: /** @type {const} */ ('bottom') } });
+
+    /**
+     * Propone una ventana nueva de 200 × 100 con la esquina en el puntero.
+     *
+     * @param {import('./drag-controller.js').DropQuery} query
+     */
+    const float = ({ x, y }) => ({
+      key: 'flotar',
+      target: { position: /** @type {const} */ ('window'), bounds: { x, y, width: 200, height: 100 } },
+    });
+
+    /**
+     * Como el dock: el hueco de un grupo que está en una ventana es el de la ventana.
+     *
+     * @param {LayoutState} state
+     * @param {string} groupId
+     */
+    const windowRect = (state, groupId) => {
+      const owner = getWindowOf(state, groupId);
+      return owner && { x: owner.x, y: owner.y, width: owner.width, height: owner.height };
+    };
+
+    it('lo que propone un resolver vale antes que lo que hay bajo el puntero', () => {
+      const { model, controller, press, move, release, shown, overlay } = setup();
+      controller.addResolver(below);
+      press({ panelId: 'b' }, 40, 10);
+
+      move(100, 300);
+      expect(shown()).toEqual([300, 300, 500, 300]);
+      expect(overlay()?.classList.contains('dock-drop-overlay-free')).toBe(true);
+
+      release(100, 300);
+      expect(sketch(model.state)).toBe('H[(a*) V[(c*) >(b*)]]');
+    });
+
+    it('si no propone nada, decide el dock como siempre', () => {
+      const { controller, press, move, shown, overlay } = setup();
+      let propose = true;
+      controller.addResolver(() => (propose ? below() : undefined));
+      press({ panelId: 'b' }, 40, 10);
+      move(550, 300);
+
+      propose = false;
+      move(551, 300);
+
+      expect(shown()).toEqual([300, 0, 500, 600]);
+      expect(overlay()?.classList.contains('dock-drop-overlay-free')).toBe(false);
+    });
+
+    it('recibe lo que se arrastra, el estado, el puntero en coordenadas del dock y si Mayús está pulsada', () => {
+      const { model, controller, press, move } = setup();
+      const resolver = vi.fn();
+      controller.addResolver(resolver);
+      const source = { panelId: 'b' };
+      press(source, 40, 10);
+
+      move(550, 300, { shiftKey: true });
+      expect(resolver).toHaveBeenLastCalledWith({ source, state: model.state, x: 550, y: 300, shiftKey: true });
+
+      move(560, 310);
+      expect(resolver).toHaveBeenLastCalledWith({ source, state: model.state, x: 560, y: 310, shiftKey: false });
+    });
+
+    it('se les pregunta en orden y vale el primero que propone', () => {
+      const { controller, press, move, shown } = setup();
+      const first = vi.fn();
+      const second = vi.fn(below);
+      const third = vi.fn();
+      for (const resolver of [first, second, third]) controller.addResolver(resolver);
+      press({ panelId: 'b' }, 40, 10);
+
+      move(100, 300);
+
+      expect(first).toHaveBeenCalledTimes(1);
+      expect(second).toHaveBeenCalledTimes(1);
+      expect(third).not.toHaveBeenCalled();
+      expect(shown()).toEqual([300, 300, 500, 300]);
+    });
+
+    it('fuera del dock no se les pregunta', () => {
+      const { controller, press, move, shown } = setup();
+      const resolver = vi.fn(below);
+      controller.addResolver(resolver);
+      press({ panelId: 'b' }, 40, 10);
+
+      move(WIDTH + 50, 300);
+
+      expect(resolver).not.toHaveBeenCalled();
+      expect(shown()).toBeNull();
+    });
+
+    it('un resolver retirado deja de consultarse', () => {
+      const { controller, press, move, shown } = setup();
+      const resolver = vi.fn(below);
+      controller.addResolver(resolver).dispose();
+      press({ panelId: 'b' }, 40, 10);
+
+      move(550, 300);
+
+      expect(resolver).not.toHaveBeenCalled();
+      expect(shown()).toEqual([300, 0, 500, 600]);
+    });
+
+    it('mientras la clave no cambia no se vuelve a consultar `canDrop`, pero el sitio sigue al puntero', () => {
+      const canDrop = vi.fn(() => true);
+      const { model, controller, press, move, release, shown } = setup({ canDrop, rectOf: windowRect });
+      controller.addResolver(float);
+      press({ panelId: 'b' }, 40, 10);
+
+      move(100, 50);
+      expect(shown()).toEqual([100, 50, 200, 100]);
+
+      move(300, 250);
+      expect(shown()).toEqual([300, 250, 200, 100]);
+      expect(canDrop).toHaveBeenCalledTimes(1);
+
+      release(310, 260);
+      expect(model.state.windows).toMatchObject([{ x: 310, y: 260, width: 200, height: 100 }]);
+      expect(sketch(model.state)).toMatch(/^H\[\(a\*\) \(c\*\)\] w\d+\{>\(b\*\)\}$/);
+    });
+
+    it('si `canDrop` dice que no, esa clave no admite soltar mientras no cambie', () => {
+      const canDrop = vi.fn(() => false);
+      const { model, controller, press, move, release, shown } = setup({ canDrop, rectOf: windowRect });
+      const before = model.state;
+      controller.addResolver(float);
+      press({ panelId: 'b' }, 40, 10);
+
+      move(100, 50);
+      move(300, 250);
+      expect(shown()).toBeNull();
+      expect(canDrop).toHaveBeenCalledTimes(1);
+
+      release(300, 250);
+      expect(model.state).toBe(before);
+    });
+
+    it('al cambiar de clave se vuelve a consultar', () => {
+      const canDrop = vi.fn(() => true);
+      const { controller, press, move } = setup({ canDrop, rectOf: windowRect });
+      controller.addResolver((query) => (query.x < 400 ? float(query) : below()));
+      press({ panelId: 'b' }, 40, 10);
+
+      move(100, 50);
+      move(500, 50);
+      move(120, 50);
+
+      expect(canDrop).toHaveBeenCalledTimes(3);
+    });
+
+    it('pulsar o soltar Mayús a mitad del arrastre cambia el destino sin mover el puntero', () => {
+      const { controller, press, move, shown } = setup();
+      controller.addResolver(({ shiftKey }) => (shiftKey ? below() : undefined));
+      press({ panelId: 'b' }, 40, 10);
+      move(550, 300);
+      expect(shown()).toEqual([300, 0, 500, 600]);
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', shiftKey: true }));
+      expect(shown()).toEqual([300, 300, 500, 300]);
+
+      document.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', shiftKey: false }));
+      expect(shown()).toEqual([300, 0, 500, 600]);
+    });
+
+    it('un destino propuesto que el layout no admite no se enseña ni se suelta', () => {
+      const { model, controller, press, move, release, shown } = setup();
+      const before = model.state;
+      controller.addResolver(() => ({ key: 'malo', target: { groupId: 'no-existe' } }));
+      press({ panelId: 'b' }, 40, 10);
+
+      move(550, 300);
+      expect(shown()).toBeNull();
+
+      release(550, 300);
+      expect(model.state).toBe(before);
     });
   });
 
