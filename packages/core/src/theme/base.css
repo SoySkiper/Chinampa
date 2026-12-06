@@ -24,6 +24,7 @@
  *   --dock-drop-bg            Fondo del sitio donde caería lo que se arrastra.
  *   --dock-window-border-color  Color de la línea que rodea una ventana.
  *   --dock-window-shadow      Sombra de una ventana.
+ *   --dock-window-resize-size  Grosor de las asas que le cambian el tamaño.
  */
 
 /*
@@ -387,6 +388,87 @@
 
 .dock-window > .dock-grid > .dock-sash {
   z-index: calc(var(--dock-window-z, 10) + 2);
+}
+
+/*
+ * Asas que cambian el tamaño de una ventana. Las pone el plugin `floating`.
+ * Cada una va centrada sobre su lado, como un sash: la mitad queda por fuera
+ * del marco y la otra mitad, por dentro. Las de las esquinas miden el doble.
+ */
+.dock-window-resize {
+  position: absolute;
+  z-index: calc(var(--dock-window-z, 10) + 2);
+  width: calc(var(--dock-window-resize-size, 8px) * 2);
+  height: calc(var(--dock-window-resize-size, 8px) * 2);
+  touch-action: none;
+  user-select: none;
+}
+
+.dock-window-resize-n,
+.dock-window-resize-s {
+  left: 0;
+  width: 100%;
+  height: var(--dock-window-resize-size, 8px);
+  cursor: ns-resize;
+}
+
+.dock-window-resize-e,
+.dock-window-resize-w {
+  top: 0;
+  width: var(--dock-window-resize-size, 8px);
+  height: 100%;
+  cursor: ew-resize;
+}
+
+.dock-window-resize-n {
+  top: calc(var(--dock-window-resize-size, 8px) / -2);
+}
+
+.dock-window-resize-s {
+  bottom: calc(var(--dock-window-resize-size, 8px) / -2);
+}
+
+.dock-window-resize-e {
+  right: calc(var(--dock-window-resize-size, 8px) / -2);
+}
+
+.dock-window-resize-w {
+  left: calc(var(--dock-window-resize-size, 8px) / -2);
+}
+
+.dock-window-resize-ne,
+.dock-window-resize-nw {
+  top: calc(var(--dock-window-resize-size, 8px) * -1);
+}
+
+.dock-window-resize-se,
+.dock-window-resize-sw {
+  bottom: calc(var(--dock-window-resize-size, 8px) * -1);
+}
+
+.dock-window-resize-ne,
+.dock-window-resize-se {
+  right: calc(var(--dock-window-resize-size, 8px) * -1);
+}
+
+.dock-window-resize-nw,
+.dock-window-resize-sw {
+  left: calc(var(--dock-window-resize-size, 8px) * -1);
+}
+
+.dock-window-resize-ne,
+.dock-window-resize-sw {
+  cursor: nesw-resize;
+}
+
+.dock-window-resize-nw,
+.dock-window-resize-se {
+  cursor: nwse-resize;
+}
+
+/* Con el dock bloqueado no se cambia el tamaño de nada. */
+.dock-grid-locked ~ .dock-window-resize {
+  display: none;
 }
 
 /* Arrastrar y soltar */
