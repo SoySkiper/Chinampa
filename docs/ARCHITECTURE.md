@@ -359,6 +359,61 @@ se exporta, en `packages/core/src/index.js`.
     opciones del grupo que crea `addPanel` y la comprobación de datos planos
     en el bus. Está apuntado en [PENDIENTES.md](PENDIENTES.md).
 
+## Decisiones del adaptador de React
+
+El adaptador está en `packages/react/src`: `dock.js` es el componente,
+`mounts.js` el almacén de lo que hay que pintar y `hooks.js` los hooks.
+
+1. **El adaptador no reimplementa nada.** `<Dock>` crea el dock con
+   `createDock` y lo entrega tal cual por la `ref`: no hay una API paralela ni
+   una copia del layout en el estado de React. El layout no es una prop
+   controlada. Manda el modelo del core; `defaultLayout` solo lo inicia, y
+   React se entera de los cambios con los eventos y los hooks.
+2. **Los renderers del adaptador no pintan: apuntan su sitio.** El core pinta
+   en mitad de un comando, fuera de React, y necesita el elemento en ese
+   momento. Cada renderer que le da el adaptador crea un elemento vacío
+   (`.dock-host`) y lo apunta en un almacén. `<Dock>` lee ese almacén con
+   `useSyncExternalStore` y pinta un portal en cada sitio. React lo hace en la
+   misma tarea, antes de que el navegador dibuje: el hueco no llega a verse
+   vacío.
+3. **Un solo árbol de React.** Portales, y no una raíz por panel: el contexto
+   de la aplicación llega a los paneles, los eventos suben por el árbol y no
+   hay raíces que crear y destruir.
+4. **El estado sobrevive porque el core no cambia nada de padre.** Es la capa
+   plana del paso 6 la que hace el trabajo. El sitio de un panel es el mismo
+   elemento mientras el panel exista, así que su portal tampoco cambia y
+   React no desmonta el componente.
+5. **Lo que el core llama más tarde es siempre lo último que se le dio.**
+   `canDrop`, `onError` y los callbacks de los eventos se leen de una
+   referencia que se pone al día en cada pintado; el core recibe funciones
+   que no cambian. `locked` y `dragAndDrop` se aplican con los setters del
+   dock. Lo que el core solo lee al crearse (el layout inicial, los nombres
+   de los componentes y de las cabeceras, `header`, los mínimos y `labels`)
+   se lee al montar: no se añaden setters al core solo para el adaptador.
+6. **El dock se crea en un efecto de layout**, y `<Dock>` vuelve a pintar
+   desde ahí: el dock y el contenido de sus paneles aparecen en el mismo
+   fotograma. La `ref` se rellena en ese efecto, antes de que corran los de
+   quien monta `<Dock>`. En `StrictMode`, React monta, desmonta y vuelve a
+   montar, y el primer dock se destruye entero.
+7. **Cada sitio lleva su límite de errores y su `Suspense`.** Es la regla del
+   core, que un fallo ajeno no deje el dock a medias, llevada a React, donde
+   un error sin límite desmonta la aplicación entera.
+8. **Los hooks leen del modelo, no de una copia.** `useLayoutState` usa
+   `useSyncExternalStore` sobre `dock.model.state`, que es inmutable, y solo
+   vuelve a pintar si lo que se selecciona cambia.
+9. **Un panel no recibe su tamaño como prop.** Cambia con cada movimiento de
+   un sash y volvería a pintar el componente otras tantas veces. El
+   componente llena su hueco con CSS.
+10. **Sin JSX ni CSS propios.** El código usa `createElement`: unos pocos
+    elementos no justifican otro paso en el build. La única regla de CSS que
+    necesita, `.dock-host`, está en el tema del core y servirá a otros
+    adaptadores.
+11. **`document` global, una vez.** La regla de no usarlo es del core. El
+    adaptador lo consulta al cargarse, solo para saber si está en un
+    servidor, donde `useLayoutEffect` no tiene sentido.
+12. **React y el core son `peerDependencies`.** El paquete pesa 2,2 KB gzip,
+    con un presupuesto de 3. Funciona con React 18 y 19.
+
 ## Orden de construcción
 
 - [x] 1. Herramientas: monorepo, build, tipos, tests unitarios y e2e
@@ -369,7 +424,7 @@ se exporta, en `packages/core/src/index.js`.
 - [x] 6. Dock: grupos, cabeceras opcionales y paneles
 - [x] 7. Drag & drop
 - [x] 8. API pública, serialización y eventos
-- [ ] 9. Adaptador de React
+- [x] 9. Adaptador de React
 - [ ] 10. Plugins: floating, maximize, accesibilidad y teclado, popout
 
 ## Licencias
