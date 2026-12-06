@@ -102,6 +102,17 @@
 }
 
 /*
+ * Con un grupo maximizado (`dock-grid-cell-maximized`), los demás grupos y
+ * las demás ventanas no se ven ni reciben el foco. No se quitan del layout
+ * de la página con `display: none`: conservan su tamaño, y el dock no tiene
+ * que volver a medirlos cuando reaparecen.
+ */
+.dock-grid-cell-hidden,
+.dock-window-hidden {
+  visibility: hidden;
+}
+
+/*
  * Sash: zona de agarre centrada sobre la frontera entre dos vistas. Se
  * superpone a ellas: no ocupa espacio en el reparto de tamaños.
  *
@@ -466,8 +477,12 @@
   cursor: nwse-resize;
 }
 
-/* Con el dock bloqueado no se cambia el tamaño de nada. */
-.dock-grid-locked ~ .dock-window-resize {
+/*
+ * Con el dock bloqueado no se cambia el tamaño de nada, y la ventana que
+ * tiene el grupo maximizado ocupa todo el dock.
+ */
+.dock-grid-locked ~ .dock-window-resize,
+.dock-window-maximized > .dock-window-resize {
   display: none;
 }
 
