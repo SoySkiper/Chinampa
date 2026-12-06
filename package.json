@@ -14,16 +14,20 @@
   ],
   "scripts": {
     "dev": "npm run dev -w playground",
-    "build": "npm run build -w @chinampa/core",
-    "typecheck": "npm run typecheck -w @chinampa/core",
-    "test": "npm run test -w @chinampa/core",
-    "size": "npm run size -w @chinampa/core",
+    "build": "npm run build -w @chinampa/core -w @chinampa/react",
+    "typecheck": "npm run typecheck -w @chinampa/core -w @chinampa/react",
+    "test": "npm run test -w @chinampa/core -w @chinampa/react",
+    "size": "npm run size -w @chinampa/core -w @chinampa/react",
     "e2e": "playwright test",
     "check": "npm run typecheck && npm run test && npm run build && npm run size"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "jsdom": "^31.0.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
     "vitest": "^5.1.2"

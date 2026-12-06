@@ -1,0 +1,157 @@
+import { expect, test } from '@playwright/test';
+import { body, boxOf, cameraFrame, cell, cellBox, dragSash, dragTo, panel, pointIn, tab } from './helpers.js';
+
+/** @typedef {import('@playwright/test').Page} Page */
+
+/**
+ * Abre la demo de React y espera al primer layout del dock.
+ *
+ * @param {Page} page
+ */
+async function openReact(page) {
+  await page.goto('/react.html');
+  await expect(cell(page, 'notas')).toHaveAttribute('style', /width/);
+}
+
+/**
+ * Botón de un panel `contador`, que cuenta sus pulsaciones en su estado.
+ *
+ * @param {Page} page
+ * @param {string} id Id del panel.
+ */
+const count = (page, id) => panel(page, id).getByTestId('count');
+
+/**
+ * Cabecera de React de una cámara.
+ *
+ * @param {Page} page
+ * @param {string} id Id del grupo.
+ */
+const cameraHeader = (page, id) => cell(page, id).locator('.demo-camera-header');
+
+/** @param {Page} page */
+const status = (page) => page.getByTestId('status');
+
+test.beforeEach(async ({ page }) => {
+  await openReact(page);
+});
+
+test('pinta cada panel y cada cabecera con su componente de React', async ({ page }) => {
+  await expect(count(page, 'p-notas')).toHaveText('Pulsado 0 veces');
+  await expect(panel(page, 'p-mapa').getByTestId('pick')).toBeVisible();
+  await expect(panel(page, 'p-aviso').getByTestId('address')).toBeVisible();
+  await expect(cameraHeader(page, 'cam-1')).toHaveText('Cámara 1×');
+  await cameraFrame(page, 'p-cam-2');
+
+  // El componente ocupa todo el hueco de su panel sin pedirlo.
+  const hole = await boxOf(body(page, 'notas'));
+  expect(await boxOf(panel(page, 'p-notas').locator('.demo-content'))).toEqual(hole);
+  // StrictMode monta el dock dos veces: solo queda el segundo.
+  await expect(page.locator('.dock-root')).toHaveCount(1);
+});
+
+test.describe('estado de los paneles', () => {
+  test('un panel conserva su estado al arrastrarlo a otro grupo', async ({ page }) => {
+    await count(page, 'p-notas').click({ clickCount: 3 });
+    await expect(count(page, 'p-notas')).toHaveText('Pulsado 3 veces');
+
+    await dragTo(page, tab(page, 'p-notas'), pointIn(await boxOf(body(page, 'aviso'))));
+
+    await expect(cell(page, 'aviso').locator('.dock-tab[data-panel-id="p-notas"]')).toBeVisible();
+    await expect(count(page, 'p-notas')).toHaveText('Pulsado 3 veces');
+    await count(page, 'p-notas').click();
+    await expect(count(page, 'p-notas')).toHaveText('Pulsado 4 veces');
+  });
+
+  test('lo conserva detrás de otra pestaña, y sabe que no está a la vista', async ({ page }) => {
+    const note = panel(page, 'p-notas').getByTestId('note');
+    await count(page, 'p-notas').click();
+    await expect(note).toContainText('a la vista');
+
+    await tab(page, 'p-tareas').click();
+    await expect(panel(page, 'p-notas')).toBeHidden();
+    await expect(note).toContainText('oculto');
+
+    await tab(page, 'p-notas').click();
+    await expect(count(page, 'p-notas')).toHaveText('Pulsado 1 veces');
+    await expect(note).toContainText('a la vista');
+  });
+
+  test('una cámara soltada sobre otra se intercambia con ella sin recargarse', async ({ page }) => {
+    const frame = await cameraFrame(page, 'p-cam-1');
+    await frame.evaluate('window.marca = "intacto"');
+    const before = { first: await cellBox(page, 'cam-1'), second: await cellBox(page, 'cam-2') };
+
+    await dragTo(page, cameraHeader(page, 'cam-1'), pointIn(await boxOf(body(page, 'cam-2'))));
+
+    await expect(async () => {
+      expect(await cellBox(page, 'cam-1')).toEqual(before.second);
+      expect(await cellBox(page, 'cam-2')).toEqual(before.first);
+    }).toPass({ timeout: 2000 });
+    await expect(cameraHeader(page, 'cam-1')).toHaveText('Cámara 1×');
+    expect(await frame.evaluate('window.marca')).toBe('intacto');
+  });
+});
+
+test.describe('árbol de React', () => {
+  test('el contexto de la aplicación llega a los paneles', async ({ page }) => {
+    await expect(panel(page, 'p-notas').getByTestId('note')).toContainText('Tema claro');
+
+    await page.getByTestId('theme').click();
+
+    await expect(panel(page, 'p-notas').getByTestId('note')).toContainText('Tema oscuro');
+    await expect(panel(page, 'p-mapa').locator('.demo-content')).toHaveAttribute('data-theme', 'oscuro');
+  });
+
+  test('un panel avisa a otro por el bus del dock', async ({ page }) => {
+    const address = panel(page, 'p-aviso').getByTestId('address');
+    await expect(address).toHaveValue('');
+
+    await panel(page, 'p-mapa').getByTestId('pick').click();
+    await expect(address).toHaveValue('Av. Insurgentes Sur 1602');
+
+    await panel(page, 'p-mapa').getByTestId('pick').click();
+    await expect(address).toHaveValue('Calz. de Tlalpan 3465');
+  });
+
+  test('la barra, que está fuera del dock, sigue al layout', async ({ page }) => {
+    await expect(status(page)).toHaveText('6 paneles · activo: Notas');
+
+    await page.getByTestId('add-counter').click();
+    await expect(status(page)).toHaveText('7 paneles · activo: Contador');
+
+    await panel(page, 'p-mapa').getByTestId('pick').click();
+    await expect(status(page)).toHaveText('7 paneles · activo: Mapa');
+    await expect(page.getByTestId('changes')).toHaveText('· 2 cambios');
+  });
+});
+
+test.describe('cabeceras', () => {
+  test('el botón de la cabecera cierra su cámara', async ({ page }) => {
+    await cameraHeader(page, 'cam-2').getByRole('button').click();
+
+    await expect(cell(page, 'cam-2')).toHaveCount(0);
+    await expect(status(page)).toContainText('5 paneles');
+  });
+
+  test('una cámara nueva sale con la cabecera de React', async ({ page }) => {
+    await page.getByTestId('add-camera').click();
+
+    await expect(status(page)).toHaveText('7 paneles · activo: Cámara 3');
+    await expect(page.locator('.demo-camera-header')).toHaveCount(3);
+    await expect(page.locator('.demo-camera-header').last()).toHaveText('Cámara 3×');
+  });
+});
+
+test('la prop `locked` bloquea los sashes', async ({ page }) => {
+  const sash = page.locator('.dock-sash-horizontal').first();
+  const free = await cellBox(page, 'notas');
+
+  await page.getByTestId('lock').check();
+  await expect(sash).toHaveClass(/dock-sash-disabled/);
+
+  await page.getByTestId('lock').uncheck();
+  await expect(sash).not.toHaveClass(/dock-sash-disabled/);
+  await dragSash(page, sash, 60, 0);
+  expect((await cellBox(page, 'notas')).width).toBe(free.width + 60);
+});
