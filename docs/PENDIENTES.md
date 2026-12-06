@@ -18,21 +18,25 @@ El diseño y sus motivos no van aquí, sino en [ARCHITECTURE.md](ARCHITECTURE.md
 
 ## Estado
 
-Actualizado el 5 de diciembre de 2026.
+Actualizado el 6 de diciembre de 2026.
 
-- **Hecho:** pasos 1 a 7 del plan (herramientas, base y bus, splitview,
-  modelo del árbol, grid, dock, drag & drop), fusionados en `main`. Los
-  pasos 3 a 7 entraron con los pull requests 1 a 6 de GitHub; el 6 es el
-  intercambio de cámaras en un mosaico (D-07).
-- **Hecho:** paso 8, API pública, serialización y eventos, en la rama
-  `feature/api`, subida a GitHub y a la espera de que el usuario abra y
-  fusione su pull request: 722 tests unitarios, 77 e2e y 15,20 KB gzip de
-  25. El paquete pasa a la versión 0.1.0 y sigue marcado como privado (D-04).
-  El dock tiene un método por comando, consultas, eventos y `toJSON` y
-  `fromJSON`; los grupos, límites de tamaño propios; el arrastre, `canDrop`;
-  y las cabeceras propias, `swap`. Lo que se decidió y por qué está en
-  «Decisiones de la API pública» de [ARCHITECTURE.md](ARCHITECTURE.md).
-- **Siguiente:** paso 9, adaptador de React, en su propio paquete.
+- **Hecho:** pasos 1 a 8 del plan (herramientas, base y bus, splitview,
+  modelo del árbol, grid, dock, drag & drop y API pública), fusionados en
+  `main`. Los pasos 3 a 8 entraron con los pull requests 1 a 7 de GitHub.
+  `@chinampa/core` está en la versión 0.1.0, con la API fijada, y sigue
+  marcado como privado (D-04).
+- **Hecho:** paso 9, adaptador de React, en la rama `feature/react`, subida
+  a GitHub y a la espera de que el usuario abra y fusione su pull request.
+  Es un paquete nuevo, `@chinampa/react`, también en la 0.1.0 y
+  privado: el componente `<Dock>`, que pinta paneles y cabeceras con
+  portales, y los hooks `useDock`, `useLayoutState`, `useActivePanel`,
+  `useBusEvent` y `useBusHandler`. Entre los dos paquetes hay 757 tests
+  unitarios (722 del core y 35 del adaptador) y 87 e2e; el core pesa 15,20
+  KB gzip de 25 y el adaptador, 2,17 de 3. Lo que se decidió y por qué está
+  en «Decisiones del adaptador de React» de
+  [ARCHITECTURE.md](ARCHITECTURE.md).
+- **Siguiente:** paso 10, plugins: floating, maximize, accesibilidad y
+  teclado, popout. Sus pendientes están en la tabla de ese paso.
 - **Comprobar que todo pasa:** `npm run check` y, para los e2e,
   `PW_CHANNEL=msedge npm run e2e`. Si hay un servidor de desarrollo abierto
   desde hace tiempo, añadir `PW_PORT=5274` para que los e2e levanten el suyo:
@@ -46,7 +50,8 @@ Actualizado el 5 de diciembre de 2026.
 | Id | Decisión | Por qué importa |
 | --- | --- | --- |
 | D-06 | Qué hacer con los commits originales que GitHub conserva en el pull request 1. | La reescritura de D-01 limpió las ramas, pero `refs/pull/1/head` sigue apuntando a los commits antiguos, con el correo de empresa a la vista en la pestaña de commits de ese PR. Un PR no se puede borrar: solo lo quita el soporte de GitHub, o borrar el repositorio y volver a crearlo. |
-| D-04 | Publicación en npm: comprobar que el scope `@chinampa` está libre y decidir cuándo quitar `"private": true`. | Si el scope está ocupado hay que renombrar los paquetes, y el nombre es parte de la API: conviene saberlo antes de que nadie instale la 0.1.0. |
+| D-04 | Publicación en npm: comprobar que el scope `@chinampa` está libre y decidir cuándo quitar `"private": true`. | Si el scope está ocupado hay que renombrar los paquetes, que ya son dos (`core` y `react`), y el nombre es parte de la API: conviene saberlo antes de que nadie instale la 0.1.0. |
+| D-08 | Si hace falta un adaptador de Vue. | El plan lo deja para cuando se necesite. Sería otro paquete del tamaño del de React, con la misma idea: apuntar sitios (`.dock-host`) y pintarlos con el framework. No bloquea nada. |
 | D-05 | Borrar la carpeta antigua `proyects\dock-engine` y la rama remota `feature/splitview`, ya fusionada. | Solo limpieza. |
 
 ## Pendientes técnicos
@@ -54,7 +59,7 @@ Actualizado el 5 de diciembre de 2026.
 ### Mejoras de la API
 
 Se pueden añadir sin romper la API de la versión 0.1.0. Ninguna bloquea el
-paso 9.
+paso 10.
 
 | Id | Pendiente |
 | --- | --- |
@@ -63,9 +68,18 @@ paso 9.
 | T-16 | Al añadir un panel a un lado no se puede pedir su tamaño inicial: recibe la mitad del destino o la media de los huecos. Una barra lateral de ancho fijo ya se consigue con los límites del grupo (T-25); falta el tamaño de partida de un grupo que sí se puede redimensionar. Iría en la misma opción que T-40. |
 | T-24 | Los sashes se bloquean en todo el dock (`locked`). Un grupo se fija dándole el mínimo igual al máximo (T-25), pero eso exige saber sus píxeles. Falta bloquear los sashes de una parte del layout conservando su reparto proporcional, para un mosaico fijo dentro de un layout que sí se redimensiona. |
 | T-22 | El dock no expone su tamaño mínimo (la suma de los mínimos de sus grupos). Si el contenedor es más pequeño, el layout sobresale y se recorta. Con los límites por grupo es más fácil llegar a ese caso. Hace falta para fijar el `min-width` del contenedor o el de una ventana flotante. |
-| T-41 | El dock no avisa de los grupos que aparecen y desaparecen ni del grupo que recibe el foco: solo de los paneles. Se deduce de `onDidLayoutChange`, pero a mano. Añadir `onDidAddGroup`, `onDidRemoveGroup` y `onDidActiveGroupChange` si el adaptador de React o una aplicación los echan en falta. |
+| T-41 | El dock no avisa de los grupos que aparecen y desaparecen ni del grupo que recibe el foco: solo de los paneles. Se deduce de `onDidLayoutChange`, pero a mano. El adaptador de React no los ha necesitado: `useLayoutState(getGroups)` cubre el caso. Añadir `onDidAddGroup`, `onDidRemoveGroup` y `onDidActiveGroupChange` si una aplicación sin React los echa en falta. |
 | T-17 | Al cerrar el panel a la vista se activa el que ocupa su sitio. Valorar activar el último que se usó. Cambia el comportamiento, no la API. |
 | T-32 | El borde superior del dock no se alcanza arrastrando si los grupos de arriba tienen cabecera: ahí manda la cabecera. Los otros tres bordes sí. Valorar una franja fina por encima de la cabecera. |
+
+### Adaptador de React
+
+| Id | Pendiente |
+| --- | --- |
+| T-43 | Varias props de `<Dock>` solo se leen al montar: los nombres de `components` y de `headers`, `header`, los tamaños mínimos y `labels`. El core las recibe al crearse y no tiene con qué cambiarlas después. Un componente que se registra más tarde no pinta los paneles que ya enseñaban su hueco vacío. Hoy se resuelve montando el dock de nuevo con otra `key`, que pierde el estado de los paneles. Si molesta, el core tendría que resolver cada nombre con una función y tener setters para lo demás. |
+| T-44 | El componente de un panel no recibe su tamaño (decisión 9 del adaptador). Quien lo necesite en JavaScript y no en CSS, por ejemplo para un canvas, tiene que medirlo con su propio `ResizeObserver`. Valorar un hook `usePanelSize` que solo vuelva a pintar a quien lo pida. |
+| T-45 | No hay modo controlado: el layout no se puede pasar como una prop que manda. Para tenerlo en un almacén externo o en la URL se usa `onLayoutChange` para guardar y `dock.fromJSON` para cargar. Valorar si hace falta algo más. |
+| T-46 | El render en servidor está probado con `renderToString`: `<Dock>` pinta su contenedor vacío. No están probadas la hidratación ni un framework real, como Next.js. |
 
 ### Para el paso 10: plugins y accesibilidad
 
@@ -88,6 +102,7 @@ paso 9.
 | Id | Pendiente |
 | --- | --- |
 | T-11 | No hay integración continua. `npm run check` y los e2e solo corren en local. En CI hará falta `npx playwright install chromium`. |
+| T-42 | Los tests del adaptador corren con el React instalado, el 19. Contra React 18.3 se pasaron a mano el 5 de diciembre de 2026, apuntando los imports de `react` y `react-dom` a otra carpeta con un alias de Vitest, y pasaron los 35. Falta que lo repita la integración continua (T-11) con las dos versiones, porque `peerDependencies` promete las dos. |
 | T-12 | El arrastre de paneles se prueba con ratón y con el dedo (dos e2e con eventos táctiles). Los sashes, solo con ratón. Falta el lápiz en los dos, aunque el código usa pointer events. |
 | T-34 | Escape no cancela un arrastre si el foco está dentro de un iframe: la tecla no llega al documento del dock. Soltar fuera del dock sí lo cancela. |
 | T-35 | El hueco que se enseña al arrastrar no cuenta el tamaño mínimo de un grupo que todavía no existe: no hay vista de la que leerlo, y los mínimos del dock los pone la vista. Si los mínimos aprietan, el hueco real puede diferir unos píxeles del que se enseñó. |

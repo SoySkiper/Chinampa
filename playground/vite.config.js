@@ -1,16 +1,17 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
-/** @param {string} path Ruta relativa a `packages/core/src`. */
-const coreSource = (path) => fileURLToPath(new URL(`../packages/core/src/${path}`, import.meta.url));
+/** @param {string} path Ruta relativa a `packages`. */
+const source = (path) => fileURLToPath(new URL(`../packages/${path}`, import.meta.url));
 
 export default defineConfig({
   resolve: {
-    // El playground usa el código fuente del core, no `dist`, para tener
-    // recarga en caliente sin compilar.
+    // El playground usa el código fuente de los paquetes, no su `dist`, para
+    // tener recarga en caliente sin compilar.
     alias: [
-      { find: '@chinampa/core/styles.css', replacement: coreSource('theme/base.css') },
-      { find: /^@chinampa\/core$/, replacement: coreSource('index.js') },
+      { find: '@chinampa/core/styles.css', replacement: source('core/src/theme/base.css') },
+      { find: /^@chinampa\/core$/, replacement: source('core/src/index.js') },
+      { find: /^@chinampa\/react$/, replacement: source('react/src/index.js') },
     ],
   },
   server: {

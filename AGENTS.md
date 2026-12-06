@@ -4,6 +4,9 @@
   tipos y genera los `.d.ts`.
 - **El core no tiene dependencias de runtime.** Las dependencias nuevas van en
   `devDependencies` de la raíz.
+- **Los adaptadores van en su paquete** (`packages/react`). Solo dependen del
+  core y de su framework, como `peerDependencies`, y no reimplementan nada del
+  core: lo montan y lo exponen. El de React se escribe sin JSX.
 - **Código propio.** No se copia código de dockview ni de otras librerías de
   docking, y no se consulta el código de `dockview-enterprise`.
 - **Sin `document` ni `window` globales en el core.** Se usa

@@ -3,17 +3,20 @@
 Motor de docking propio: paneles que se dividen, se agrupan en pestañas y se
 mueven con drag & drop.
 
-Estado: paso 8 de 10 (API pública), versión 0.1.0. `createDock` monta un dock
-completo: reparte el espacio entre grupos con separadores arrastrables, pone a
-cada grupo sus pestañas (o la cabecera que elijas, o ninguna) y pinta cada
-panel con tu componente. Los paneles y los grupos se mueven arrastrándolos,
-con ratón o con el dedo. El layout se cambia con los métodos del dock, avisa
-de sus cambios con eventos y se guarda como JSON. El diseño y el orden de
-construcción están en [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Estado: paso 9 de 10 (adaptador de React), versión 0.1.0. `createDock` monta
+un dock completo: reparte el espacio entre grupos con separadores
+arrastrables, pone a cada grupo sus pestañas (o la cabecera que elijas, o
+ninguna) y pinta cada panel con tu componente. Los paneles y los grupos se
+mueven arrastrándolos, con ratón o con el dedo. El layout se cambia con los
+métodos del dock, avisa de sus cambios con eventos y se guarda como JSON. Con
+[React](#react), el dock es un componente y los paneles también. El diseño y
+el orden de construcción están en [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-La API pública es lo que exporta `@chinampa/core` y describe este documento,
-junto con las clases `dock-*`, las variables `--dock-*` y el formato del JSON.
-Mientras la versión sea 0.x, un cambio incompatible sube el segundo número.
+Son dos paquetes: `@chinampa/core`, sin dependencias y sin framework, y
+`@chinampa/react`, que lo envuelve. La API pública es lo que exportan y
+describe este documento, junto con las clases `dock-*`, las variables
+`--dock-*` y el formato del JSON. Mientras la versión sea 0.x, un cambio
+incompatible sube el segundo número.
 
 ## Requisitos
 
@@ -25,11 +28,11 @@ Mientras la versión sea 0.x, un cambio incompatible sube el segundo número.
 | Comando | Qué hace |
 | --- | --- |
 | `npm install` | Instala las dependencias de todo el monorepo. |
-| `npm run dev` | Abre el playground en `http://localhost:5273`: el dock en `/` y el splitview en `/splitview.html`. |
-| `npm run typecheck` | Comprueba los tipos JSDoc del core con `tsc`. |
-| `npm run test` | Tests unitarios del core con Vitest y jsdom. |
-| `npm run build` | Genera `packages/core/dist`: JS, CSS y tipos `.d.ts`. |
-| `npm run size` | Falla si `dist/index.js` supera 25 KB gzip. |
+| `npm run dev` | Abre el playground en `http://localhost:5273`: el dock en `/`, el dock con React en `/react.html` y el splitview en `/splitview.html`. |
+| `npm run typecheck` | Comprueba los tipos JSDoc de los dos paquetes con `tsc`. |
+| `npm run test` | Tests unitarios de los dos paquetes con Vitest y jsdom. |
+| `npm run build` | Genera el `dist` de cada paquete: JS, tipos `.d.ts` y, en el core, el CSS. |
+| `npm run size` | Falla si el `dist/index.js` del core supera 25 KB gzip, o el de React, 3 KB. |
 | `npm run check` | Ejecuta typecheck, test, build y size, en ese orden. |
 | `npm run e2e` | Tests e2e con Playwright contra el playground. |
 
@@ -47,7 +50,8 @@ al terminar.
 
 ```text
 packages/core/   Core sin dependencias. Código en src/, tests junto al código.
-playground/      Página de pruebas manuales; los tests e2e corren contra ella.
+packages/react/  Adaptador de React. Solo depende del core y de React.
+playground/      Páginas de pruebas manuales; los tests e2e corren contra ellas.
 e2e/             Tests de Playwright.
 scripts/         Utilidades de build.
 docs/            Arquitectura, decisiones y bitácora de pendientes.
@@ -611,6 +615,181 @@ new ResizeObserver(() => {
 - `grid.layoutOf(state)` calcula los rectángulos que tendría otro estado con
   el tamaño actual, sin pintarlo. El arrastre lo usa para enseñar dónde
   caería un panel.
+
+## React
+
+`@chinampa/react` es el dock como componente. Los paneles y las cabeceras
+propias son componentes de React que el dock pinta con portales: están dentro
+del árbol de tu aplicación, así que les llega su contexto, y conservan su
+estado mientras el panel exista, lo muevas a donde lo muevas.
+
+```jsx
+import '@chinampa/core/styles.css';
+import { Dock } from '@chinampa/react';
+import { useRef } from 'react';
+
+function Lista({ panel }) {
+  return <ul className="lista">{/* ... */}</ul>;
+}
+
+function Camara({ panel, visible }) {
+  // `visible` es `false` mientras el panel está detrás de otra pestaña.
+  return <Reproductor cameraId={panel.params.cameraId} paused={!visible} />;
+}
+
+// Fuera del componente: son los mismos en cada pintado.
+const COMPONENTS = { list: Lista, camera: Camara };
+
+export function App() {
+  const dock = useRef(null);
+
+  return (
+    <>
+      <button onClick={() => dock.current.addPanel({ component: 'list', title: 'Eventos' })}>Añadir</button>
+      <Dock
+        ref={dock}
+        className="area"
+        defaultLayout={savedLayout}
+        components={COMPONENTS}
+        onLayoutChange={() => localStorage.setItem('layout', JSON.stringify(dock.current))}
+      />
+    </>
+  );
+}
+```
+
+- `<Dock>` pinta un `div`, que es el contenedor del dock. Dale tamaño con
+  `className` o `style`: el dock ocupa todo su contenedor.
+- La `ref` entrega el dock del core, con los métodos, las consultas y los
+  eventos de [API del dock](#api-del-dock). Ya está ahí en el primer efecto
+  de quien monta `<Dock>`.
+- `defaultLayout` es el layout con el que empieza. Después manda el dock: se
+  cambia con sus métodos y se guarda con `onLayoutChange`.
+- Funciona con React 18 y 19, y dentro de `StrictMode`. En el servidor pinta
+  solo su contenedor vacío, y el dock se monta en el navegador.
+
+### Props de `<Dock>`
+
+| Prop | Qué hace | Se puede cambiar |
+| --- | --- | --- |
+| `className`, `style` | Clases y estilos del contenedor. `style` también sirve para las variables `--dock-*`. | Sí |
+| `defaultLayout` | Layout inicial: guardado o escrito a mano. | No |
+| `components` | Componentes de los paneles, por el nombre que cada panel lleva en `component`. | El componente de cada nombre, sí; los nombres, no |
+| `headers` | Cabeceras propias, por nombre: un componente, o `{ component, swap }`. | Igual que `components`; `swap`, sí |
+| `header` | Cabecera de los grupos que no piden otra: `tabs`, `none` o una de `headers`. | No |
+| `locked` | Impide arrastrar los sashes. | Sí |
+| `dragAndDrop` | Permite arrastrar paneles y grupos. Por defecto, `true`. | Sí |
+| `canDrop` | Decide [dónde se puede soltar](#arrastrar-y-soltar) lo que se arrastra. | Sí |
+| `minimumGroupWidth`, `minimumGroupHeight` | Tamaño mínimo de los grupos que no traen el suyo. | No |
+| `labels` | Textos del dock. | No |
+| `onLayoutChange` | Ha cambiado algo del layout. Recibe `{ state, previous, command }`. | Sí |
+| `onAddPanel`, `onRemovePanel` | Un panel ha entrado en el dock o ha salido. Reciben `{ panel }`. | Sí |
+| `onActivePanelChange` | El panel activo es otro. Recibe `{ panel, previous }`. | Sí |
+| `onError` | Recibe los errores de los componentes, de `canDrop` y de los callbacks. Sin ella se relanzan como errores no capturados. | Sí |
+
+Lo que no se puede cambiar se lee al montar. Para darle otro valor hay que
+montar el dock de nuevo, con otra `key`: es otro dock, que empieza con su
+`defaultLayout` y monta sus paneles de cero.
+
+### Componentes de panel y de cabecera
+
+El componente de un panel recibe `{ panel, dock, visible }`, y el de una
+cabecera, `{ group, dock }`. `panel` y `group` son los datos inmutables del
+layout: cuando cambian, llega otro objeto y el componente se vuelve a pintar.
+
+```jsx
+function CabeceraCamara({ group, dock }) {
+  const active = group.panels.find((panel) => panel.id === group.activePanelId);
+  return (
+    <div className="cabecera">
+      {active.title}
+      <button onClick={() => dock.removeGroup(group.id)}>×</button>
+    </div>
+  );
+}
+
+// No deja elegir entre varios paneles, así que su grupo intercambia.
+const HEADERS = { camera: { component: CabeceraCamara, swap: true } };
+
+<Dock headers={HEADERS} components={COMPONENTS} defaultLayout={layout} />;
+```
+
+- El componente se monta la primera vez que su panel se ve y sigue montado
+  mientras el panel exista, también detrás de otra pestaña. Moverlo a otro
+  grupo, mover su grupo o cargar un layout que lo conserva no lo desmonta.
+- Ocupa todo su hueco sin pedirlo. Si su contenido no cabe, pon
+  `overflow: auto` en su elemento raíz.
+- Define los componentes fuera del que pinta `<Dock>`. Uno creado en cada
+  pintado es, para React, otro componente: se monta de cero y pierde su
+  estado. El objeto `components` sí puede ser nuevo cada vez.
+- Cada panel y cada cabecera llevan su propio límite de errores y su propio
+  `Suspense`. Un componente que falla enseña su hueco vacío y avisa a
+  `onError`; uno cargado con `lazy` deja vacío su panel hasta que llega. El
+  resto del dock sigue funcionando.
+- Para que el contenido de un panel tenga su propia asa:
+  `onPointerDown={(event) => dock.startDrag(event.nativeEvent, { panelId: panel.id })}`.
+- En una cabecera, `event.preventDefault()` en el `onPointerDown` de un
+  elemento evita que arrastrarlo mueva el grupo, igual que sin React.
+
+### Hooks
+
+| Hook | Qué da |
+| --- | --- |
+| `useDock()` | El dock, dentro de un panel o de una cabecera. |
+| `useLayoutState(select?, dock?)` | Lo que `select` saque del estado del layout. Vuelve a pintar solo cuando ese resultado cambia. Sin `select`, el estado entero. |
+| `useActivePanel(dock?)` | El panel activo. |
+| `useBusEvent(topic, listener, dock?)` | Escucha los avisos de un tema del bus mientras el componente está montado. |
+| `useBusHandler(topic, handler, dock?)` | Atiende las peticiones de un tema del bus mientras el componente está montado. |
+
+Dentro de un panel o de una cabecera, los hooks usan su dock. Fuera, como en
+una barra de herramientas, hay que pasarles el que entrega la `ref`; mientras
+aún no existe, leen un layout vacío:
+
+```jsx
+import { getPanels } from '@chinampa/core';
+import { Dock, useActivePanel, useLayoutState } from '@chinampa/react';
+import { useState } from 'react';
+
+function Barra({ dock }) {
+  const panels = useLayoutState(getPanels, dock);
+  const active = useActivePanel(dock);
+  return (
+    <output>
+      {panels.length} paneles · activo: {active?.title}
+    </output>
+  );
+}
+
+function App() {
+  const [dock, setDock] = useState(null);
+  return (
+    <>
+      <Barra dock={dock} />
+      <Dock ref={setDock} components={COMPONENTS} defaultLayout={layout} />
+    </>
+  );
+}
+```
+
+`select` puede ser cualquiera de las consultas del core (`getPanels`,
+`getGroups`, `getActiveGroup`) o una función tuya. Si devuelve un array con
+los mismos elementos que la vez anterior, cuenta como el mismo resultado.
+
+Los paneles se hablan por el [bus del dock](#comunicación-entre-paneles), sin
+conocerse:
+
+```jsx
+function Mapa() {
+  const dock = useDock();
+  return <button onClick={() => dock.bus.emit('map:picked', { lat: 19.43, lng: -99.13 })}>Elegir punto</button>;
+}
+
+function Formulario() {
+  const [point, setPoint] = useState(null);
+  useBusEvent('map:picked', setPoint);
+  return <output>{point ? `${point.lat}, ${point.lng}` : 'Elige un punto en el mapa'}</output>;
+}
+```
 
 ## Personalización visual
 
