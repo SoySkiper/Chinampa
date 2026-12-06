@@ -14,6 +14,7 @@ export default defineConfig({
       entry: {
         index: 'src/index.js',
         floating: 'src/plugins/floating.js',
+        maximize: 'src/plugins/maximize.js',
         styles: 'src/theme/base.css',
       },
       formats: ['es'],
