@@ -81,6 +81,7 @@ describe('deserializeLayout', () => {
     expect(deserializeLayout({ version: 1 })).toEqual(EMPTY_LAYOUT);
     expect(deserializeLayout({ version: 1, root: null, activeGroupId: 'g1', nextId: 8 })).toEqual({
       root: null,
+      windows: [],
       activeGroupId: null,
       nextId: 8,
     });

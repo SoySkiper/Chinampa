@@ -2,10 +2,12 @@
  * Estado del layout: un árbol de datos planos, inmutable y serializable.
  * Funciones puras, sin DOM.
  *
- * El árbol está siempre normalizado:
+ * Un layout es un árbol principal y, flotando encima, cero o más ventanas,
+ * cada una con su propio árbol. Todos están siempre normalizados:
  * - Un grupo tiene al menos un panel, y su panel activo es uno de ellos.
  * - Una rama tiene al menos dos hijos.
  * - Ningún hijo de una rama es otra rama con su misma orientación.
+ * - Una ventana tiene al menos un grupo.
  *
  * Nada se modifica: cada cambio crea nodos nuevos para el camino afectado y
  * comparte el resto del árbol. Por eso basta comparar con `===` para saber si
@@ -20,14 +22,14 @@
  */
 
 /**
- * - `unknown-panel`, `unknown-group`, `unknown-branch`: se nombra algo que no
- *   está en el layout.
+ * - `unknown-panel`, `unknown-group`, `unknown-branch`, `unknown-window`: se
+ *   nombra algo que no está en el layout.
  * - `duplicate-id`: ya hay un panel o un nodo con ese id.
  * - `invalid-command`: el comando está mal formado.
  * - `invalid-layout`: el layout que se intenta cargar no es válido.
  *
- * @typedef {'unknown-panel' | 'unknown-group' | 'unknown-branch' | 'duplicate-id'
- *   | 'invalid-command' | 'invalid-layout'} LayoutErrorCode
+ * @typedef {'unknown-panel' | 'unknown-group' | 'unknown-branch' | 'unknown-window'
+ *   | 'duplicate-id' | 'invalid-command' | 'invalid-layout'} LayoutErrorCode
  */
 
 export class LayoutError extends Error {
@@ -107,8 +109,39 @@ export class LayoutError extends Error {
 /** @typedef {GroupNode | BranchNode} LayoutNode */
 
 /**
+ * Sitio y tamaño de una ventana, en píxeles, desde la esquina superior
+ * izquierda de quien pinta el layout.
+ *
+ * @typedef {Object} WindowBounds
+ * @property {number} x
+ * @property {number} y
+ * @property {number} width Mayor que cero.
+ * @property {number} height Mayor que cero.
+ */
+
+/**
+ * Ventana: un árbol aparte, que flota sobre el layout principal. Si se queda
+ * sin grupos, desaparece.
+ *
+ * Las medidas son las que se pidieron. Quien pinta la ventana la ajusta a su
+ * propio tamaño sin cambiarlas, igual que reparte los pesos de una rama.
+ *
+ * @typedef {Object} LayoutWindow
+ * @property {string} id Único entre los nodos del layout.
+ * @property {LayoutNode} root
+ * @property {number} x Ver `WindowBounds`.
+ * @property {number} y
+ * @property {number} width
+ * @property {number} height
+ */
+
+/**
  * @typedef {Object} LayoutState
- * @property {LayoutNode | null} root `null` si no hay ningún panel.
+ * @property {LayoutNode | null} root Árbol principal. Es `null` si no tiene
+ *   ningún panel.
+ * @property {readonly LayoutWindow[]} windows Ventanas, de la que queda más
+ *   abajo a la que queda más arriba. La del grupo con el foco es siempre la
+ *   última.
  * @property {string | null} activeGroupId Grupo que tiene el foco. Solo es
  *   `null` si no hay ningún panel.
  * @property {number} nextId Contador con el que se generan los ids.
@@ -132,13 +165,20 @@ export class LayoutError extends Error {
 /**
  * @typedef {Object} IdSource
  * @property {() => number} next Valor actual del contador.
- * @property {(prefix: 'g' | 'b') => string} node Id para un grupo o una rama.
+ * @property {(prefix: 'g' | 'b' | 'w') => string} node Id para un grupo, una
+ *   rama o una ventana.
  * @property {() => string} panel Id para un panel.
  */
 
 const PANEL_KEYS = ['id', 'component', 'title', 'params'];
 
 const LIMIT_KEYS = /** @type {const} */ (['minimumWidth', 'maximumWidth', 'minimumHeight', 'maximumHeight']);
+
+/** Nombres de las medidas de una ventana. */
+export const BOUNDS_KEYS = /** @type {const} */ (['x', 'y', 'width', 'height']);
+
+/** @type {readonly LayoutWindow[]} */
+const NO_WINDOWS = Object.freeze([]);
 
 /** Nombres de las opciones de un grupo. */
 export const GROUP_OPTION_KEYS = /** @type {const} */ (['header', ...LIMIT_KEYS]);
@@ -311,21 +351,98 @@ export function createBranch(id, orientation, children, sizes) {
 }
 
 /**
+ * Medidas de una ventana a la que no se le dan: cada una sale un poco más
+ * abajo y a la derecha que la anterior.
+ *
+ * @param {number} count Ventanas que ya hay.
+ * @returns {WindowBounds}
+ */
+export function defaultBounds(count) {
+  const offset = 32 + 24 * (count % 8);
+  return { x: offset, y: offset, width: 400, height: 300 };
+}
+
+/**
+ * Valida las medidas de una ventana.
+ *
+ * @param {unknown} data Objeto del que se leen. Sus demás propiedades se
+ *   ignoran. Sin él valen las de `defaults`.
+ * @param {WindowBounds} defaults Valor de las que no vienen. Sirve otra
+ *   ventana, para conservar las suyas.
+ * @param {LayoutErrorCode} code Código del error si alguna no es válida.
+ * @returns {WindowBounds}
+ */
+export function readBounds(data, defaults, code) {
+  if (data !== undefined && !isRecord(data)) {
+    throw new LayoutError(code, 'Las medidas de una ventana tienen que ser un objeto');
+  }
+
+  const bounds = { x: defaults.x, y: defaults.y, width: defaults.width, height: defaults.height };
+  for (const key of BOUNDS_KEYS) {
+    const value = data?.[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      throw new LayoutError(code, `La medida \`${key}\` de una ventana tiene que ser un número finito`);
+    }
+    bounds[key] = value;
+  }
+  if (bounds.width <= 0 || bounds.height <= 0) {
+    throw new LayoutError(code, 'El ancho y el alto de una ventana tienen que ser mayores que cero');
+  }
+  return bounds;
+}
+
+/**
+ * @param {string} id
+ * @param {LayoutNode} root
+ * @param {WindowBounds} bounds Ya validadas. Sirve otra ventana, para
+ *   conservar las suyas.
+ * @returns {LayoutWindow}
+ */
+export function createWindow(id, root, bounds) {
+  return Object.freeze({ id, root, x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height });
+}
+
+/**
  * @param {LayoutNode | null} root
- * @param {string | null} activeGroupId Si no es un grupo de `root`, se usa el
+ * @param {string | null} activeGroupId Si no es un grupo del layout, se usa el
  *   primero.
  * @param {number} nextId
+ * @param {readonly LayoutWindow[]} [windows] Si el grupo con el foco está en
+ *   una, pasa a ser la última.
  * @returns {LayoutState}
  */
-export function createState(root, activeGroupId, nextId) {
+export function createState(root, activeGroupId, nextId, windows = NO_WINDOWS) {
+  /** @param {LayoutNode} tree */
+  const hasActive = (tree) => activeGroupId !== null && indexLayout(tree).nodes.get(activeGroupId)?.type === 'group';
+
   /** @type {string | null} */
   let active = null;
-  if (root) {
-    const { nodes, groups } = indexLayout(root);
-    const isGroup = activeGroupId !== null && nodes.get(activeGroupId)?.type === 'group';
-    active = isGroup ? activeGroupId : groups[0].id;
+  /** Ventana del grupo con el foco, si está en una. @type {LayoutWindow | undefined} */
+  let owner;
+  if (root && hasActive(root)) {
+    active = activeGroupId;
+  } else {
+    owner = windows.find((item) => hasActive(item.root));
+    if (owner) {
+      active = activeGroupId;
+    } else if (root) {
+      active = indexLayout(root).groups[0].id;
+    } else if (windows.length > 0) {
+      owner = windows[windows.length - 1];
+      active = indexLayout(owner.root).groups[0].id;
+    }
   }
-  return Object.freeze({ root, activeGroupId: active, nextId });
+
+  let ordered = windows;
+  if (windows.length === 0) {
+    ordered = NO_WINDOWS;
+  } else if (owner && windows[windows.length - 1] !== owner) {
+    ordered = Object.freeze([...windows.filter((item) => item !== owner), owner]);
+  } else if (!Object.isFrozen(windows)) {
+    ordered = Object.freeze([...windows]);
+  }
+  return Object.freeze({ root, windows: ordered, activeGroupId: active, nextId });
 }
 
 /** Layout sin paneles. */
@@ -406,12 +523,39 @@ export function indexLayout(root) {
 }
 
 /**
+ * Busca en el árbol principal y después en el de cada ventana.
+ *
+ * @template T
+ * @param {LayoutState} state
+ * @param {(index: LayoutIndex) => T | undefined} pick
+ * @returns {T | undefined}
+ */
+function search(state, pick) {
+  let found = state.root ? pick(indexLayout(state.root)) : undefined;
+  for (let at = 0; found === undefined && at < state.windows.length; at += 1) {
+    found = pick(indexLayout(state.windows[at].root));
+  }
+  return found;
+}
+
+/**
+ * Grupo o rama con ese id, esté en el árbol principal o en una ventana.
+ *
+ * @param {LayoutState} state
+ * @param {string} id
+ * @returns {LayoutNode | undefined}
+ */
+export function findNode(state, id) {
+  return search(state, (index) => index.nodes.get(id));
+}
+
+/**
  * @param {LayoutState} state
  * @param {string} groupId
  * @returns {GroupNode | undefined}
  */
 export function findGroup(state, groupId) {
-  const node = state.root ? indexLayout(state.root).nodes.get(groupId) : undefined;
+  const node = findNode(state, groupId);
   return node?.type === 'group' ? node : undefined;
 }
 
@@ -421,8 +565,29 @@ export function findGroup(state, groupId) {
  * @returns {BranchNode | undefined}
  */
 export function findBranch(state, branchId) {
-  const node = state.root ? indexLayout(state.root).nodes.get(branchId) : undefined;
+  const node = findNode(state, branchId);
   return node?.type === 'branch' ? node : undefined;
+}
+
+/**
+ * @param {LayoutState} state
+ * @param {string} windowId
+ * @returns {LayoutWindow | undefined}
+ */
+export function findWindow(state, windowId) {
+  return state.windows.find((item) => item.id === windowId);
+}
+
+/**
+ * Ventana en la que está un grupo o una rama.
+ *
+ * @param {LayoutState} state
+ * @param {string} nodeId
+ * @returns {LayoutWindow | undefined} `undefined` si está en el árbol
+ *   principal o no está en el layout.
+ */
+export function getWindowOf(state, nodeId) {
+  return state.windows.find((item) => indexLayout(item.root).nodes.has(nodeId));
 }
 
 /**
@@ -433,22 +598,36 @@ export function findBranch(state, branchId) {
  * @returns {PanelLocation | undefined}
  */
 export function findPanel(state, panelId) {
-  const group = state.root ? indexLayout(state.root).panelGroups.get(panelId) : undefined;
+  const group = search(state, (index) => index.panelGroups.get(panelId));
   if (!group) return undefined;
 
   const index = group.panels.findIndex((panel) => panel.id === panelId);
   return { panel: group.panels[index], group, index };
 }
 
+/** @type {readonly GroupNode[]} */
+const NO_GROUPS = Object.freeze([]);
+
+/** @type {WeakMap<LayoutState, readonly GroupNode[]>} */
+const groupLists = new WeakMap();
+
 /**
- * Grupos del layout en orden de lectura: de izquierda a derecha y de arriba
- * abajo, según el árbol.
+ * Grupos del layout: los del árbol principal en orden de lectura, de
+ * izquierda a derecha y de arriba abajo, y después los de cada ventana.
  *
  * @param {LayoutState} state
  * @returns {readonly GroupNode[]}
  */
 export function getGroups(state) {
-  return state.root ? indexLayout(state.root).groups : [];
+  const main = state.root ? indexLayout(state.root).groups : NO_GROUPS;
+  if (state.windows.length === 0) return main;
+
+  let groups = groupLists.get(state);
+  if (!groups) {
+    groups = Object.freeze([...main, ...state.windows.flatMap((item) => indexLayout(item.root).groups)]);
+    groupLists.set(state, groups);
+  }
+  return groups;
 }
 
 /**
@@ -482,9 +661,6 @@ export function getActivePanel(state) {
   return group?.panels.find((panel) => panel.id === group.activePanelId);
 }
 
-/** @type {ReadonlyMap<string, GroupNode>} */
-const NO_PANELS = new Map();
-
 /**
  * Paneles que aparecen y que desaparecen al pasar de un estado a otro. Un
  * panel es el mismo mientras conserva su id, cambie o no de grupo.
@@ -494,13 +670,15 @@ const NO_PANELS = new Map();
  * @returns {{ added: PanelState[], removed: PanelState[] }}
  */
 export function diffPanels(previous, state) {
-  // Lo habitual: el árbol es el mismo y solo ha cambiado el foco.
-  if (previous.root === state.root) return { added: [], removed: [] };
+  // Lo habitual: los árboles son los mismos y solo ha cambiado el foco.
+  if (previous.root === state.root && previous.windows === state.windows) return { added: [], removed: [] };
 
-  const before = previous.root ? indexLayout(previous.root).panelGroups : NO_PANELS;
-  const after = state.root ? indexLayout(state.root).panelGroups : NO_PANELS;
+  const panelsBefore = getPanels(previous);
+  const panelsAfter = getPanels(state);
+  const before = new Set(panelsBefore.map((panel) => panel.id));
+  const after = new Set(panelsAfter.map((panel) => panel.id));
   return {
-    added: getPanels(state).filter((panel) => !before.has(panel.id)),
-    removed: getPanels(previous).filter((panel) => !after.has(panel.id)),
+    added: panelsAfter.filter((panel) => !before.has(panel.id)),
+    removed: panelsBefore.filter((panel) => !after.has(panel.id)),
   };
 }
