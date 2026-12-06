@@ -1,0 +1,417 @@
+import { LayoutError } from '@chinampa/core';
+import {
+  StrictMode,
+  act,
+  createContext,
+  createElement as h,
+  lazy,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { sketch } from '../../core/src/model/testing.js';
+import { Dock } from './dock.js';
+import { useDock } from './hooks.js';
+import { Catch, Texto, cleanup, dragTo, mountDock, panelElement, pointer, render, tab, twoGroups } from './testing.js';
+
+/** @typedef {import('./context.js').DockHandle} DockHandle */
+/** @typedef {import('./dock.js').HeaderProps} HeaderProps */
+/** @typedef {import('./dock.js').PanelProps} PanelProps */
+
+beforeAll(() => {
+  // jsdom no implementa la captura de puntero.
+  HTMLElement.prototype.setPointerCapture = vi.fn();
+  HTMLElement.prototype.releasePointerCapture = vi.fn();
+  HTMLElement.prototype.hasPointerCapture = vi.fn(() => false);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+/** Panel con estado propio: un botón que cuenta sus pulsaciones. */
+function Contador(/** @type {PanelProps} */ { panel }) {
+  const [count, setCount] = useState(0);
+  return h('button', { className: 'contador', onClick: () => setCount(count + 1) }, `${panel.title}: ${count}`);
+}
+
+/**
+ * @param {string} panelId
+ * @returns {HTMLElement}
+ */
+const button = (panelId) => {
+  const element = panelElement(panelId)?.querySelector('button');
+  if (!element) throw new Error(`El panel "${panelId}" no tiene botón`);
+  return element;
+};
+
+/** @param {HTMLElement} element */
+const click = (element) => act(() => element.click());
+
+/** Cabecera que enseña los títulos de su grupo, con el que está a la vista entre corchetes. */
+function Titulos(/** @type {HeaderProps} */ { group }) {
+  const titles = group.panels.map((panel) => (panel.id === group.activePanelId ? `[${panel.title}]` : panel.title));
+  return h('div', { className: 'titulos' }, titles.join(' '));
+}
+
+/** El layout de dos grupos, con la cabecera `titulos` en el de la derecha. */
+const withHeader = () => twoGroups('titulos');
+
+describe('<Dock>', () => {
+  it('pinta con su componente el contenido de cada panel a la vista', () => {
+    mountDock();
+
+    expect(panelElement('mapa')?.textContent).toBe('Mapa');
+    expect(panelElement('camara')?.textContent).toBe('Cámara 1');
+    // El dock no crea el contenido de un panel hasta que se ve.
+    expect(panelElement('lista')).toBeNull();
+    expect(panelElement('mapa')?.firstElementChild?.className).toBe('dock-host');
+  });
+
+  it('pone sus clases y estilos en el contenedor del dock', () => {
+    const { container, dock } = mountDock({ className: 'area', style: { height: 400 } });
+
+    const element = /** @type {HTMLElement} */ (container.firstElementChild);
+    expect(element.className).toBe('area');
+    expect(element.style.height).toBe('400px');
+    expect(dock.element.parentElement).toBe(element);
+  });
+
+  it('un nombre de componente que no está registrado enseña su hueco', () => {
+    mountDock({ components: {} });
+
+    expect(panelElement('mapa')?.querySelector('.dock-panel-missing')?.textContent).toBe('texto');
+  });
+
+  describe('ref', () => {
+    it('entrega el dock del core desde el primer efecto de quien lo monta', () => {
+      /** @type {(DockHandle | null)[]} */
+      const seen = [];
+      function App() {
+        const ref = useRef(/** @type {DockHandle | null} */ (null));
+        useEffect(() => {
+          seen.push(ref.current);
+        }, []);
+        return h(Dock, { ref, defaultLayout: twoGroups(), components: { texto: Texto } });
+      }
+
+      render(h(App));
+
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.panels.map((panel) => panel.id)).toEqual(['mapa', 'lista', 'camara']);
+    });
+
+    it('una ref de función recibe el dock y, al desmontar, `null`', () => {
+      const ref = vi.fn();
+      const { unmount } = render(h(Dock, { ref, defaultLayout: twoGroups() }));
+
+      const dock = ref.mock.lastCall?.[0];
+      expect(dock.element.isConnected).toBe(true);
+
+      unmount();
+      expect(ref).toHaveBeenLastCalledWith(null);
+      expect(dock.element.isConnected).toBe(false);
+    });
+
+    it('en StrictMode queda un solo dock, que es el de la ref', () => {
+      const ref = vi.fn();
+      const { container } = render(
+        h(StrictMode, null, h(Dock, { ref, defaultLayout: twoGroups(), components: { texto: Texto } })),
+      );
+      /** @type {DockHandle} */
+      const dock = ref.mock.lastCall?.[0];
+      act(() => dock.layout(800, 600));
+
+      expect(container.querySelectorAll('.dock-root')).toHaveLength(1);
+      expect(container.querySelector('.dock-root')).toBe(dock.element);
+      expect(panelElement('mapa')?.textContent).toBe('Mapa');
+      // React monta, desmonta y vuelve a montar: el primer dock no se queda vivo.
+      const docks = new Set(ref.mock.calls.map(([value]) => value).filter(Boolean));
+      expect(docks.size).toBe(2);
+      for (const other of docks) expect(other.element.isConnected).toBe(other === dock);
+    });
+  });
+
+  describe('estado de los paneles', () => {
+    it('un panel conserva su estado y su nodo al pasar a otro grupo', () => {
+      const { dock } = mountDock({ components: { texto: Contador } });
+      click(button('mapa'));
+      click(button('mapa'));
+      const node = button('mapa');
+      expect(node.textContent).toBe('Mapa: 2');
+
+      act(() => dock.movePanel('mapa', { groupId: 'der' }));
+
+      expect(sketch(dock.model.state)).toBe('H[(lista*) >(camara mapa*)]');
+      expect(button('mapa')).toBe(node);
+      expect(node.textContent).toBe('Mapa: 2');
+    });
+
+    it('lo conserva detrás de otra pestaña y al cargar un layout que lo mantiene', () => {
+      const { dock } = mountDock({ components: { texto: Contador } });
+      click(button('mapa'));
+
+      act(() => dock.setActivePanel('lista'));
+      expect(panelElement('mapa')?.classList.contains('dock-panel-hidden')).toBe(true);
+      expect(button('mapa').textContent).toBe('Mapa: 1');
+
+      act(() => dock.fromJSON(dock.toJSON()));
+      expect(button('mapa').textContent).toBe('Mapa: 1');
+    });
+
+    it('`panel` cambia con `updatePanel` y `visible` al cambiar de pestaña', () => {
+      const { dock } = mountDock();
+      const text = () => /** @type {HTMLElement} */ (panelElement('mapa')?.querySelector('.texto'));
+      expect(text().dataset.visible).toBe('true');
+
+      act(() => dock.updatePanel('mapa', { title: 'Plano' }));
+      expect(text().textContent).toBe('Plano');
+
+      act(() => dock.setActivePanel('lista'));
+      expect(text().dataset.visible).toBe('false');
+      expect(panelElement('lista')?.textContent).toBe('Lista');
+    });
+
+    it('cerrar un panel desmonta su componente', () => {
+      const unmounted = vi.fn();
+      function Efecto(/** @type {PanelProps} */ { panel }) {
+        useEffect(() => () => unmounted(panel.id), [panel.id]);
+        return h('p', null, panel.title);
+      }
+      const { dock } = mountDock({ components: { texto: Efecto } });
+
+      act(() => dock.removePanel('camara'));
+
+      expect(unmounted).toHaveBeenCalledExactlyOnceWith('camara');
+      expect(panelElement('camara')).toBeNull();
+    });
+
+    it('desmontar `<Dock>` desmonta sus componentes y el dock', () => {
+      const unmounted = vi.fn();
+      function Efecto(/** @type {PanelProps} */ { panel }) {
+        useEffect(() => () => unmounted(panel.id), [panel.id]);
+        return h('p', null, panel.title);
+      }
+      const { dock, unmount } = mountDock({ components: { texto: Efecto } });
+
+      unmount();
+
+      expect(unmounted.mock.calls.flat().sort()).toEqual(['camara', 'mapa']);
+      expect(dock.element.isConnected).toBe(false);
+      expect(document.querySelector('.dock-root')).toBeNull();
+    });
+
+    it('otro objeto en `components` con el mismo componente no lo vuelve a montar', () => {
+      const { update } = mountDock({ components: { texto: Contador } });
+      click(button('mapa'));
+
+      update({ components: { texto: Contador } });
+
+      expect(button('mapa').textContent).toBe('Mapa: 1');
+    });
+
+    it('si el componente de un nombre cambia, los paneles pasan a pintarse con el nuevo', () => {
+      const { update } = mountDock();
+
+      update({ components: { texto: Contador } });
+
+      expect(button('mapa').textContent).toBe('Mapa: 0');
+    });
+  });
+
+  describe('árbol de React', () => {
+    it('el contexto de la aplicación llega a los paneles', () => {
+      const Tema = createContext('claro');
+      function Lector() {
+        return h('p', null, useContext(Tema));
+      }
+
+      render(
+        h(
+          Tema.Provider,
+          { value: 'oscuro' },
+          h(Dock, {
+            ref: (/** @type {DockHandle | null} */ dock) => dock?.layout(800, 600),
+            defaultLayout: twoGroups(),
+            components: { texto: Lector },
+          }),
+        ),
+      );
+
+      expect(panelElement('mapa')?.textContent).toBe('oscuro');
+    });
+
+    it('`useDock` devuelve el dock dentro de un panel y de una cabecera', () => {
+      /** @type {DockHandle[]} */
+      const seen = [];
+      function Espia() {
+        seen.push(useDock());
+        return null;
+      }
+      const { dock } = mountDock({
+        defaultLayout: withHeader(),
+        components: { texto: Espia },
+        headers: { titulos: Espia },
+      });
+
+      expect(seen.length).toBeGreaterThanOrEqual(3);
+      expect(new Set(seen)).toEqual(new Set([dock]));
+    });
+
+    it('un componente que falla enseña su hueco y avisa a `onError`, sin afectar al resto', () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const error = new Error('panel roto');
+      function Fragil(/** @type {PanelProps} */ { panel }) {
+        if (panel.id === 'camara') throw error;
+        return h('p', null, panel.title);
+      }
+      const onError = vi.fn();
+
+      mountDock({ components: { texto: Fragil }, onError });
+
+      expect(onError).toHaveBeenCalledWith(error);
+      expect(panelElement('camara')?.querySelector('.dock-panel-missing')?.textContent).toBe('texto');
+      expect(panelElement('mapa')?.textContent).toBe('Mapa');
+    });
+
+    it('un componente cargado con `lazy` deja vacío su panel hasta que llega, y no el dock', async () => {
+      /** @typedef {{ default: typeof Texto }} Module */
+      /** @type {(module: Module) => void} */
+      let load = () => {};
+      /** @type {Promise<Module>} */
+      const loading = new Promise((resolve) => {
+        load = resolve;
+      });
+      const Perezoso = lazy(() => loading);
+      function Elige(/** @type {PanelProps} */ props) {
+        return h(props.panel.id === 'camara' ? Perezoso : Texto, props);
+      }
+
+      mountDock({ components: { texto: Elige } });
+      expect(panelElement('mapa')?.textContent).toBe('Mapa');
+      expect(panelElement('camara')?.textContent).toBe('');
+
+      await act(async () => load({ default: Texto }));
+      expect(panelElement('camara')?.textContent).toBe('Cámara 1');
+    });
+
+    it('un `defaultLayout` que no es válido lanza al montar y no deja nada en el DOM', () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const onError = vi.fn();
+
+      const { container } = render(
+        h(Catch, { onError }, h(Dock, { defaultLayout: /** @type {any} */ ({ version: 99, root: null }) })),
+      );
+
+      expect(onError.mock.calls[0][0]).toBeInstanceOf(LayoutError);
+      expect(container.innerHTML).toBe('');
+    });
+  });
+
+  describe('cabeceras', () => {
+    it('pinta una cabecera propia con su grupo y la mantiene al día', () => {
+      const { dock } = mountDock({ defaultLayout: withHeader(), headers: { titulos: Titulos } });
+      const header = () => document.querySelector('.dock-group-header .titulos');
+      expect(header()?.textContent).toBe('[Cámara 1]');
+      expect(header()?.parentElement?.className).toBe('dock-host');
+
+      act(() => {
+        dock.addPanel({ id: 'eventos', component: 'texto', title: 'Eventos' }, { groupId: 'der' });
+      });
+      expect(header()?.textContent).toBe('Cámara 1 [Eventos]');
+
+      act(() => dock.updateGroup('der', { header: 'tabs' }));
+      expect(header()).toBeNull();
+    });
+
+    it('con `swap`, lo que se suelta en el grupo se intercambia con lo que tiene', () => {
+      const { dock, update } = mountDock({ defaultLayout: withHeader(), headers: { titulos: Titulos } });
+
+      dragTo(tab('lista'), [550, 300]);
+      expect(sketch(dock.model.state)).toBe('H[(mapa*) >(camara lista*)]');
+
+      act(() => dock.movePanel('lista', { groupId: 'izq' }));
+      update({ headers: { titulos: { component: Titulos, swap: true } } });
+      dragTo(tab('lista'), [550, 300]);
+      expect(sketch(dock.model.state)).toBe('H[(mapa camara*) >(lista*)]');
+    });
+
+    it('arrastrarla mueve el grupo, salvo que su `onPointerDown` lo evite', () => {
+      function Barra() {
+        /** @param {{ preventDefault: () => void }} event */
+        const keep = (event) => event.preventDefault();
+        return h(
+          'div',
+          { className: 'barra' },
+          h('span', { className: 'asa' }, 'Cámara'),
+          h('span', { className: 'fija', onPointerDown: keep }, 'Fija'),
+        );
+      }
+      const { dock } = mountDock({ defaultLayout: withHeader(), headers: { titulos: Barra } });
+      const startDrag = vi.spyOn(dock, 'startDrag');
+      const find = (/** @type {string} */ selector) => /** @type {HTMLElement} */ (document.querySelector(selector));
+
+      pointer(find('.barra .fija'), 'pointerdown');
+      expect(startDrag).not.toHaveBeenCalled();
+
+      pointer(find('.barra .asa'), 'pointerdown');
+      expect(startDrag).toHaveBeenCalledExactlyOnceWith(expect.anything(), { groupId: 'der' });
+    });
+  });
+
+  describe('props que cambian', () => {
+    it('`locked` y `dragAndDrop` se aplican al dock', () => {
+      const { dock, update } = mountDock({ locked: true, dragAndDrop: false });
+      expect(dock.locked).toBe(true);
+      expect(dock.dragAndDrop).toBe(false);
+
+      update({ locked: false, dragAndDrop: undefined });
+      expect(dock.locked).toBe(false);
+      expect(dock.dragAndDrop).toBe(true);
+    });
+
+    it('`canDrop` es siempre la última función', () => {
+      const { dock, update } = mountDock({ canDrop: () => false });
+
+      dragTo(tab('lista'), [550, 560]);
+      // Pulsar la pestaña la ha puesto a la vista; el panel no se ha movido.
+      expect(sketch(dock.model.state)).toBe('H[>(mapa lista*) (camara*)]');
+
+      update({ canDrop: () => true });
+      dragTo(tab('lista'), [550, 560]);
+      expect(sketch(dock.model.state)).toBe('H[(mapa*) V[(camara*) >(lista*)]]');
+
+      update({ canDrop: undefined });
+      dragTo(tab('lista'), [60, 300]);
+      expect(sketch(dock.model.state)).toBe('H[>(lista*) (mapa*) (camara*)]');
+    });
+
+    it('los eventos llaman a la última función de cada prop', () => {
+      const first = vi.fn();
+      const onAddPanel = vi.fn();
+      const onRemovePanel = vi.fn();
+      const onActivePanelChange = vi.fn();
+      const onLayoutChange = vi.fn();
+      const { dock, update } = mountDock({ onLayoutChange: first });
+
+      update({ onAddPanel, onRemovePanel, onActivePanelChange, onLayoutChange });
+      act(() => {
+        dock.addPanel({ id: 'eventos', component: 'texto', title: 'Eventos' });
+      });
+      act(() => dock.removePanel('camara'));
+
+      expect(first).not.toHaveBeenCalled();
+      expect(onAddPanel).toHaveBeenCalledExactlyOnceWith({ panel: expect.objectContaining({ id: 'eventos' }) });
+      expect(onRemovePanel).toHaveBeenCalledExactlyOnceWith({ panel: expect.objectContaining({ id: 'camara' }) });
+      expect(onActivePanelChange).toHaveBeenCalledWith({
+        panel: expect.objectContaining({ id: 'eventos' }),
+        previous: expect.objectContaining({ id: 'mapa' }),
+      });
+      expect(onLayoutChange).toHaveBeenCalledTimes(2);
+      expect(onLayoutChange.mock.calls[1][0].command).toEqual({ type: 'removePanel', panelId: 'camara' });
+    });
+  });
+});
