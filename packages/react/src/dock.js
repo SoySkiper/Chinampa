@@ -18,6 +18,7 @@ import { MountStore } from './mounts.js';
 
 /** @typedef {import('@chinampa/core').ActivePanelEvent} ActivePanelEvent */
 /** @typedef {import('@chinampa/core').DockLabels} DockLabels */
+/** @typedef {import('@chinampa/core').DockPlugin} DockPlugin */
 /** @typedef {import('@chinampa/core').DropCandidate} DropCandidate */
 /** @typedef {import('@chinampa/core').GroupNode} GroupNode */
 /** @typedef {import('@chinampa/core').HeaderFactory} HeaderFactory */
@@ -97,6 +98,8 @@ import { MountStore } from './mounts.js';
  *   lee al montar.
  * @property {Partial<DockLabels>} [labels] Textos de la interfaz del dock.
  *   Solo se leen al montar.
+ * @property {readonly DockPlugin[]} [plugins] Plugins del dock, como
+ *   `floating()` de `@chinampa/core/floating`. Solo se leen al montar.
  * @property {(error: unknown) => void} [onError] Recibe los errores de los
  *   componentes de paneles y cabeceras, de `canDrop` y de los callbacks de
  *   los eventos. Sin ella se relanzan como errores no capturados.
@@ -329,6 +332,7 @@ export const Dock = forwardRef(
         minimumGroupWidth: initial.minimumGroupWidth,
         minimumGroupHeight: initial.minimumGroupHeight,
         labels: initial.labels,
+        plugins: initial.plugins,
         onError: report,
       });
       created.onDidAddPanel((event) => latest.current.onAddPanel?.(event));
