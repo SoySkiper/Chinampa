@@ -285,7 +285,7 @@ describe('removePanel', () => {
   it('quitar el último panel deja el layout vacío', () => {
     const state = build(add('a'), { type: 'removePanel', panelId: 'a' });
 
-    expect(state).toEqual({ root: null, activeGroupId: null, nextId: 2 });
+    expect(state).toEqual({ root: null, windows: [], activeGroupId: null, nextId: 2 });
     expect(sketch(state)).toBe('vacío');
   });
 

@@ -10,6 +10,7 @@ export default defineConfig({
     // tener recarga en caliente sin compilar.
     alias: [
       { find: '@chinampa/core/styles.css', replacement: source('core/src/theme/base.css') },
+      { find: '@chinampa/core/floating', replacement: source('core/src/plugins/floating.js') },
       { find: /^@chinampa\/core$/, replacement: source('core/src/index.js') },
       { find: /^@chinampa\/react$/, replacement: source('react/src/index.js') },
     ],

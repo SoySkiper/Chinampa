@@ -150,6 +150,25 @@ describe('<Dock>', () => {
       expect(node.textContent).toBe('Mapa: 2');
     });
 
+    it('lo conserva también al pasar a una ventana que flota sobre el layout, y al volver', () => {
+      const { dock } = mountDock({ components: { texto: Contador } });
+      click(button('mapa'));
+      const node = button('mapa');
+
+      act(() => dock.movePanel('mapa', { position: 'window', bounds: { x: 40, y: 30, width: 300, height: 200 } }));
+
+      expect(document.querySelector('.dock-window')).not.toBeNull();
+      expect(button('mapa')).toBe(node);
+      expect(node.textContent).toBe('Mapa: 1');
+      expect(panelElement('mapa')?.style.left).toBe('40px');
+
+      act(() => dock.movePanel('mapa', { groupId: 'der' }));
+
+      expect(document.querySelector('.dock-window')).toBeNull();
+      expect(button('mapa')).toBe(node);
+      expect(node.textContent).toBe('Mapa: 1');
+    });
+
     it('lo conserva detrás de otra pestaña y al cargar un layout que lo mantiene', () => {
       const { dock } = mountDock({ components: { texto: Contador } });
       click(button('mapa'));
@@ -389,6 +408,20 @@ describe('<Dock>', () => {
       update({ locked: false, dragAndDrop: undefined });
       expect(dock.locked).toBe(false);
       expect(dock.dragAndDrop).toBe(true);
+    });
+
+    it('`plugins` instala los plugins del dock al montar, y se liberan al desmontar', () => {
+      const dispose = vi.fn();
+      const plugin = vi.fn(() => ({ dispose }));
+
+      const { dock, update, unmount } = mountDock({ plugins: [plugin] });
+      update({ plugins: [plugin, plugin] });
+
+      expect(plugin).toHaveBeenCalledTimes(1);
+      expect(plugin).toHaveBeenCalledWith(expect.objectContaining({ dock }));
+
+      unmount();
+      expect(dispose).toHaveBeenCalledTimes(1);
     });
 
     it('`canDrop` es siempre la última función', () => {

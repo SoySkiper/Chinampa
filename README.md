@@ -3,20 +3,25 @@
 Motor de docking propio: paneles que se dividen, se agrupan en pestañas y se
 mueven con drag & drop.
 
-Estado: paso 9 de 10 (adaptador de React), versión 0.1.0. `createDock` monta
-un dock completo: reparte el espacio entre grupos con separadores
-arrastrables, pone a cada grupo sus pestañas (o la cabecera que elijas, o
-ninguna) y pinta cada panel con tu componente. Los paneles y los grupos se
-mueven arrastrándolos, con ratón o con el dedo. El layout se cambia con los
-métodos del dock, avisa de sus cambios con eventos y se guarda como JSON. Con
-[React](#react), el dock es un componente y los paneles también. El diseño y
-el orden de construcción están en [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Estado: paso 10 de 10 en curso (plugins; el primero, las ventanas flotantes,
+está hecho), versión 0.1.0. `createDock` monta un dock completo: reparte el
+espacio entre grupos con separadores arrastrables, pone a cada grupo sus
+pestañas (o la cabecera que elijas, o ninguna) y pinta cada panel con tu
+componente. Los paneles y los grupos se mueven arrastrándolos, con ratón o
+con el dedo, y un grupo puede salir a una
+[ventana que flota](#ventanas-flotantes) sobre los demás. El layout se cambia
+con los métodos del dock, avisa de sus cambios con eventos y se guarda como
+JSON. Con [React](#react), el dock es un componente y los paneles también. El
+diseño y el orden de construcción están en
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 Son dos paquetes: `@chinampa/core`, sin dependencias y sin framework, y
-`@chinampa/react`, que lo envuelve. La API pública es lo que exportan y
-describe este documento, junto con las clases `dock-*`, las variables
-`--dock-*` y el formato del JSON. Mientras la versión sea 0.x, un cambio
-incompatible sube el segundo número.
+`@chinampa/react`, que lo envuelve. Lo avanzado del core va en
+[plugins](#plugins), que solo carga quien los importa; el primero es
+`@chinampa/core/floating`. La API pública es lo que exportan y describe este
+documento, junto con las clases `dock-*`, las variables `--dock-*` y el
+formato del JSON. Mientras la versión sea 0.x, un cambio incompatible sube el
+segundo número.
 
 ## Requisitos
 
@@ -32,7 +37,7 @@ incompatible sube el segundo número.
 | `npm run typecheck` | Comprueba los tipos JSDoc de los dos paquetes con `tsc`. |
 | `npm run test` | Tests unitarios de los dos paquetes con Vitest y jsdom. |
 | `npm run build` | Genera el `dist` de cada paquete: JS, tipos `.d.ts` y, en el core, el CSS. |
-| `npm run size` | Falla si el `dist/index.js` del core supera 25 KB gzip, o el de React, 3 KB. |
+| `npm run size` | Falla si el `dist/index.js` del core supera 25 KB gzip, su plugin `dist/floating.js`, 2 KB, o el `dist/index.js` de React, 3 KB. |
 | `npm run check` | Ejecuta typecheck, test, build y size, en ese orden. |
 | `npm run e2e` | Tests e2e con Playwright contra el playground. |
 
@@ -128,14 +133,16 @@ por ejemplo porque el panel no existe, lanza `LayoutError` y no cambia nada.
 | `updateGroup(groupId, changes)` | Cambia la cabecera o los límites de tamaño de un grupo. |
 | `removeGroup(groupId)` | Quita un grupo con todos sus paneles. |
 | `setActiveGroup(groupId)` | Da el foco a un grupo. |
+| `updateWindow(windowId, changes)` | Mueve una [ventana flotante](#ventanas-flotantes) o le cambia el tamaño. |
 | `fromJSON(layout)` | Sustituye el layout entero por uno guardado o escrito a mano. |
 
 El destino de `addPanel`, `movePanel` y `moveGroup` es
 `{ groupId, position, index }`:
 
-- `position` es `center` (por defecto), `left`, `right`, `top` o `bottom`.
-  Con `center` el panel entra en el grupo; con un borde, ocupa un hueco nuevo
-  a ese lado.
+- `position` es `center` (por defecto), `left`, `right`, `top`, `bottom` o
+  `window`. Con `center` el panel entra en el grupo; con un borde, ocupa un
+  hueco nuevo a ese lado; con `window`, sale a una
+  [ventana flotante](#ventanas-flotantes).
 - Sin `groupId`, `center` se refiere al grupo con el foco y un borde se
   refiere al layout entero.
 - `index` es la posición entre los paneles del grupo, solo con `center`.
@@ -146,8 +153,10 @@ El destino de `addPanel`, `movePanel` y `moveGroup` es
 | --- | --- |
 | `findPanel(panelId)` | `{ panel, group, index }`, o `undefined` si no existe. |
 | `findGroup(groupId)` | El grupo, o `undefined`. |
+| `findWindow(windowId)` | La ventana flotante, o `undefined`. |
 | `panels` | Todos los paneles, en el orden de sus grupos. |
-| `groups` | Los grupos, de izquierda a derecha y de arriba abajo. |
+| `groups` | Los grupos, de izquierda a derecha y de arriba abajo, y después los de las ventanas flotantes. |
+| `windows` | Las ventanas flotantes, de la que queda más abajo a la que queda más arriba. |
 | `activePanel` | El panel a la vista en el grupo con el foco. Solo falta si el dock está vacío. |
 | `activeGroup` | El grupo con el foco. |
 | `toJSON()` | El layout listo para guardar. Es lo que usa `JSON.stringify(dock)`. |
@@ -178,8 +187,8 @@ subscription.dispose(); // deja de escuchar
 - Desmontar el dock con `dispose()` no emite nada.
 
 El resto del dock: `element`, `model`, `bus`, `labels`, `locked`,
-`dragAndDrop`, `startDrag()` y `dispose()`. Donde no hay `ResizeObserver`, su
-tamaño se da con `dock.layout(width, height)`.
+`dragAndDrop`, `startDrag()`, `use()` y `dispose()`. Donde no hay
+`ResizeObserver`, su tamaño se da con `dock.layout(width, height)`.
 
 `dock.model` es la capa de debajo, para quien la necesite: el estado inmutable
 del layout y los mismos cambios escritos como datos. Está en
@@ -379,6 +388,120 @@ const dock = createDock(container, {
   y ese destino queda vetado.
 - Solo afecta al arrastre: los métodos del dock no la consultan.
 
+### Ventanas flotantes
+
+Una ventana es un trozo de layout que flota sobre el resto, dentro del dock.
+Tiene su propio árbol de grupos, con sus sashes, y un sitio y un tamaño en
+píxeles. Es parte del layout: se guarda con él y se maneja con los mismos
+métodos.
+
+```js
+// Saca un grupo, o un panel, a una ventana nueva.
+dock.moveGroup(groupId, { position: 'window' });
+dock.movePanel('camara-7', { position: 'window', bounds: { x: 80, y: 60, width: 480, height: 320 } });
+
+// Un panel nuevo, directamente en su ventana.
+dock.addPanel({ component: 'list', title: 'Eventos' }, { position: 'window' });
+
+// Mueve una ventana o le cambia el tamaño. Lo que no se nombra no cambia.
+const [first] = dock.windows;
+dock.updateWindow(first.id, { x: 200, width: 600 });
+
+// Un panel a un lado de todo lo que hay en una ventana.
+dock.movePanel('mapa', { windowId: first.id, position: 'right' });
+
+// De vuelta al layout: cualquier destino que no sea una ventana.
+dock.moveGroup(groupId, { position: 'right' });
+```
+
+- `bounds` es `{ x, y, width, height }`, en píxeles desde la esquina superior
+  izquierda del dock. Lo que falte se elige solo: 400 × 300, y cada ventana
+  un poco más abajo y a la derecha que la anterior.
+- Una ventana es `{ id, root, x, y, width, height }`. `dock.windows` las da
+  de la que queda más abajo a la que queda más arriba. La del grupo con el
+  foco es siempre la última: pulsar una ventana la trae al frente.
+- Dentro de una ventana todo funciona igual: admite que le suelten paneles,
+  se parte en varios grupos y sus sashes se arrastran. Cuando se queda sin
+  grupos, desaparece.
+- Al arrastrar, una ventana es un destino más: sus grupos y, a menos de 16 px
+  de sus bordes, un lado de la ventana entera.
+- El dock pinta cada ventana entera dentro de él. Si el dock encoge, la
+  ventana se recoloca y, si hace falta, encoge, sin bajar del tamaño mínimo
+  de sus grupos. Sus medidas guardadas no cambian: cuando el dock vuelve a
+  crecer, la ventana recupera su sitio.
+- El contenido de un panel no se recarga al pasar a una ventana ni al volver:
+  sigue en la misma capa, con otras coordenadas.
+- El JSON del layout lleva las ventanas en `windows`, solo cuando hay alguna.
+
+Hasta aquí, el core: pinta las ventanas y deja manejarlas por código. Los
+gestos los pone el plugin `floating`, que pesa 1,5 KB gzip y solo carga quien
+lo importa:
+
+```js
+import { createDock } from '@chinampa/core';
+import { floating } from '@chinampa/core/floating';
+
+const dock = createDock(container, {
+  plugins: [floating()],
+  // ...
+});
+```
+
+| Gesto | Qué pasa |
+| --- | --- |
+| Arrastrar la cabecera de una ventana, fuera de sus pestañas | La ventana se mueve, sin salir del dock. |
+| Arrastrar un borde o una esquina de una ventana | Cambia de tamaño, sin bajar del mínimo de sus grupos ni salir del dock. |
+| Arrastrar con Mayús una pestaña o una cabecera | Al soltar, cae en una ventana nueva, bajo el puntero. |
+| Arrastrar con Mayús la cabecera de una ventana | Arrastra su grupo como cualquier otro, para acoplarlo otra vez. |
+| Arrastrar una pestaña de una ventana | Lo de siempre: su panel va a donde se suelte. |
+
+- `floating({ width, height })` fija el tamaño de las ventanas que abre el
+  arrastre. Por defecto, 400 × 300.
+- Mientras se arrastra con Mayús, el dock enseña la ventana que se abriría,
+  y esa vista previa sigue al puntero.
+- `locked` quita las asas de tamaño, igual que bloquea los sashes, y
+  `dragAndDrop: false` impide mover las ventanas.
+- `canDrop` también decide sobre las ventanas nuevas: el comando que recibe
+  lleva `target.position === 'window'`.
+- Donde no hay tecla Mayús, como en una pantalla táctil, las ventanas se
+  abren por código: un botón que llame a
+  `dock.moveGroup(id, { position: 'window' })`.
+- Una ventana cuyo grupo no tiene cabecera no tiene de dónde cogerla: se
+  mueve por código, o se le da una cabecera propia.
+
+### Plugins
+
+Un plugin es una función que recibe el dock y los puntos por los que se
+amplía. Se instala al crear el dock, con la opción `plugins`, o después, con
+`dock.use(plugin)`, que devuelve el dock.
+
+```js
+/** Con Mayús, lo que se arrastra cae en el lado derecho del layout. */
+const dockRight = ({ addDropResolver }) =>
+  addDropResolver(({ shiftKey }) => (shiftKey ? { key: 'right', target: { position: 'right' } } : undefined));
+
+dock.use(dockRight);
+```
+
+| Recibe | Qué es |
+| --- | --- |
+| `dock` | El dock, con toda su API. |
+| `size` | Tamaño del dock, `{ width, height }`. Es cero mientras no lo tiene. |
+| `decorateWindows(decorator)` | Añade algo al marco de cada ventana flotante, a las que hay y a las que vengan. `decorator` recibe `{ id, element, rect, minimumSize }`, y lo que devuelve se libera cuando la ventana desaparece. |
+| `addDropResolver(resolver)` | Decide dónde cae lo que se arrastra, antes que el dock. `resolver` recibe `{ source, state, x, y, shiftKey }` y devuelve `{ key, target }`, o nada para que decida el dock. |
+| `onError` | El canal de errores del dock, para el código ajeno que llame el plugin. |
+
+- Lo que devuelve el plugin, si devuelve algo con `dispose()`, se libera al
+  desmontar el dock. `decorateWindows` y `addDropResolver` devuelven lo que
+  hay que liberar para retirarlos.
+- `target` es un destino como los de `movePanel`. `key` le pone nombre:
+  mientras no cambie, `canDrop` no se vuelve a consultar aunque `target` siga
+  al puntero.
+- Un plugin que falla, al instalarse o después, avisa a `onError` y el dock
+  sigue funcionando.
+- El core solo trae lo que usa todo el mundo. Lo demás irá llegando como
+  plugins, cada uno en su entrada del paquete (`@chinampa/core/<nombre>`).
+
 ### Opciones del dock
 
 | Opción | Qué hace | Por defecto |
@@ -392,8 +515,9 @@ const dock = createDock(container, {
 | `canDrop` | Decide dónde se puede soltar lo que se arrastra. | En cualquier sitio |
 | `minimumGroupWidth`, `minimumGroupHeight` | Tamaño mínimo de los grupos que no traen el suyo, en píxeles. | `100`, `80` |
 | `labels` | Textos del dock. Hoy, `{ close }`. | `{ close: 'Cerrar' }` |
+| `plugins` | [Plugins](#plugins) que se instalan al crear el dock, en orden. | Ninguno |
 | `className` | Clases CSS adicionales para el elemento raíz. | Ninguna |
-| `onError` | Recibe los errores de componentes, cabeceras propias, `canDrop` y listeners de los eventos. | Se relanzan como errores no capturados |
+| `onError` | Recibe los errores de componentes, cabeceras propias, `canDrop`, plugins y listeners de los eventos. | Se relanzan como errores no capturados |
 
 ### Comunicación entre paneles
 
@@ -508,11 +632,17 @@ model.fromJSON(JSON.parse(localStorage.getItem('layout')));
 | `setActivePanel` | Pone un panel a la vista y da el foco a su grupo. |
 | `setActiveGroup` | Da el foco a un grupo. |
 | `setSizes` | Fija el reparto del espacio entre los hijos de una rama. |
+| `updateWindow` | Mueve una ventana flotante o le cambia el tamaño. |
 | `load` | Sustituye el layout entero. |
 
 El destino de `addPanel`, `movePanel` y `moveGroup` va en
 `target: { groupId, position, index }`, con el mismo significado que en los
-[métodos del dock](#api-del-dock).
+[métodos del dock](#api-del-dock). Para las
+[ventanas flotantes](#ventanas-flotantes) admite además `position: 'window'`
+con `bounds`, y `windowId`.
+
+El estado es `{ root, windows, activeGroupId }`: el árbol principal y, encima,
+las ventanas, cada una con su propio árbol en `root`.
 
 Los intercambios no llevan destino, sino los dos ids:
 `{ type: 'swapPanels', panelId, withPanelId }` y
@@ -522,17 +652,18 @@ cuadrícula.
 
 Un comando que no es válido lanza `LayoutError` y no cambia nada. Su `code`
 dice por qué: `unknown-panel`, `unknown-group`, `unknown-branch`,
-`duplicate-id`, `invalid-command` o `invalid-layout`.
+`unknown-window`, `duplicate-id`, `invalid-command` o `invalid-layout`.
 
 El estado se consulta con funciones puras, las mismas que usa el dock:
-`findPanel`, `findGroup`, `findBranch`, `getPanels`, `getGroups`,
-`getActivePanel` y `getActiveGroup`, todas con el estado como primer
+`findPanel`, `findGroup`, `findBranch`, `findWindow`, `getPanels`,
+`getGroups`, `getActivePanel`, `getActiveGroup` y `getWindowOf` (la ventana
+en la que está un grupo, si está en una), todas con el estado como primer
 argumento. `applyCommand(state, command)` calcula el estado que resultaría de
 un comando sin tocar ningún modelo.
 
 El JSON de un layout lleva `version: 1`, la versión del formato. Las opciones
 que se añadan al formato serán opcionales, así que un layout guardado hoy se
-seguirá cargando. Si algún día el formato cambia de forma incompatible, la
+seguirá cargando: las ventanas flotantes llegaron así, en la clave `windows`. Si algún día el formato cambia de forma incompatible, la
 versión subirá y el paquete sabrá leer las anteriores. Un layout con una
 versión que el paquete no conoce se rechaza con `invalid-layout`.
 
@@ -682,6 +813,7 @@ export function App() {
 | `canDrop` | Decide [dónde se puede soltar](#arrastrar-y-soltar) lo que se arrastra. | Sí |
 | `minimumGroupWidth`, `minimumGroupHeight` | Tamaño mínimo de los grupos que no traen el suyo. | No |
 | `labels` | Textos del dock. | No |
+| `plugins` | [Plugins](#plugins) del dock, como `floating()` de `@chinampa/core/floating`. | No |
 | `onLayoutChange` | Ha cambiado algo del layout. Recibe `{ state, previous, command }`. | Sí |
 | `onAddPanel`, `onRemovePanel` | Un panel ha entrado en el dock o ha salido. Reciben `{ panel }`. | Sí |
 | `onActivePanelChange` | El panel activo es otro. Recibe `{ panel, previous }`. | Sí |
@@ -716,7 +848,11 @@ const HEADERS = { camera: { component: CabeceraCamara, swap: true } };
 
 - El componente se monta la primera vez que su panel se ve y sigue montado
   mientras el panel exista, también detrás de otra pestaña. Moverlo a otro
-  grupo, mover su grupo o cargar un layout que lo conserva no lo desmonta.
+  grupo o a una ventana flotante, mover su grupo o cargar un layout que lo
+  conserva no lo desmonta.
+- El componente de una cabecera propia sí se monta de nuevo cuando su grupo
+  entra en una ventana flotante o sale de ella. Lo que tenga que sobrevivir
+  va en el panel o en el estado de la aplicación.
 - Ocupa todo su hueco sin pedirlo. Si su contenido no cabe, pon
   `overflow: auto` en su elemento raíz.
 - Define los componentes fuera del que pinta `<Dock>`. Uno creado en cada
@@ -814,6 +950,9 @@ dock o en un elemento concreto (un grupo, un splitview):
 | `--dock-tab-active-bg` | Fondo de la pestaña del panel a la vista | El de `--dock-bg` |
 | `--dock-accent` | Marca de la pestaña a la vista en el grupo con el foco, contorno del foco de teclado y borde del sitio donde caería lo que se arrastra | `#0969da` |
 | `--dock-drop-bg` | Fondo del sitio donde caería lo que se arrastra | Azul translúcido |
+| `--dock-window-border-color` | Línea que rodea una ventana flotante | El de `--dock-separator-color` |
+| `--dock-window-shadow` | Sombra de una ventana flotante | `0 8px 24px` gris translúcido |
+| `--dock-window-resize-size` | Grosor de las asas que cambian el tamaño de una ventana | `8px` |
 
 Para un mosaico con las cámaras separadas y sin líneas:
 `--dock-gap: 8px; --dock-separator-size: 0px`. Lo que se ve entre los grupos
@@ -841,5 +980,7 @@ Clases CSS, por si las variables no bastan:
 | `dock-panel` | Envoltorio del contenido de un panel. Lleva el id en `data-panel-id`. Con `dock-panel-hidden` mientras no se ve. |
 | `dock-panel-missing` | Contenido de un panel cuyo componente no está registrado. |
 | `dock-dragging` | En `dock-root`, mientras se arrastra un panel o un grupo. |
-| `dock-drop-overlay` | Sitio donde caería lo que se arrastra. Con `dock-drop-overlay-insert` cuando es la marca entre dos pestañas. |
+| `dock-window` | Marco de una ventana flotante. Lleva el id en `data-window-id`, y `dock-window-active` si tiene el grupo con el foco. Dentro, su propio `dock-grid`. |
+| `dock-window-resize` | Asa que cambia el tamaño de una ventana, del plugin `floating`. Con `dock-window-resize-n`, `-s`, `-e`, `-w`, `-ne`, `-nw`, `-se` o `-sw`, según el lado o la esquina. |
+| `dock-drop-overlay` | Sitio donde caería lo que se arrastra. Con `dock-drop-overlay-insert` cuando es la marca entre dos pestañas y `dock-drop-overlay-free` cuando es una ventana nueva, que sigue al puntero. |
 | `dock-drag-ghost` | Etiqueta que acompaña al puntero, con el título de lo que se arrastra. |

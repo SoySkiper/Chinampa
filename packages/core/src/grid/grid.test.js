@@ -1,12 +1,14 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { LayoutModel } from '../model/layout-model.js';
 import { applyCommand } from '../model/commands.js';
-import { EMPTY_LAYOUT, findGroup, findPanel } from '../model/layout.js';
+import { EMPTY_LAYOUT, findGroup, findPanel, findWindow } from '../model/layout.js';
 import { rootBranch } from '../model/testing.js';
 import { computeLayout } from './geometry.js';
 import { Grid } from './grid.js';
 
 /** @typedef {import('../model/layout.js').GroupNode} GroupNode */
+/** @typedef {import('../model/layout.js').LayoutNode} LayoutNode */
+/** @typedef {import('../model/layout.js').LayoutState} LayoutState */
 /** @typedef {import('../model/layout.js').Orientation} Orientation */
 /** @typedef {import('../model/serialize.js').BranchInput} BranchInput */
 /** @typedef {import('../model/serialize.js').GroupInput} GroupInput */
@@ -74,9 +76,10 @@ function createView(ownerDocument, limits = {}) {
  * @param {LayoutInput | null} [options.layout] `null` para un modelo vacío.
  * @param {Record<string, GroupLimits>} [options.limits] Límites por id de grupo.
  * @param {boolean} [options.locked]
+ * @param {(state: LayoutState) => LayoutNode | null} [options.getRoot]
  * @param {[number, number] | null} [options.size] `null` para no llamar a `layout`.
  */
-function setup({ layout = threePanes(), limits = {}, locked, size = [800, 600] } = {}) {
+function setup({ layout = threePanes(), limits = {}, locked, getRoot, size = [800, 600] } = {}) {
   const model = layout ? new LayoutModel({ layout }) : new LayoutModel();
   /** @type {Map<string, TestView>} */
   const views = new Map();
@@ -88,7 +91,7 @@ function setup({ layout = threePanes(), limits = {}, locked, size = [800, 600] }
 
   const container = document.createElement('div');
   document.body.appendChild(container);
-  const grid = new Grid(container, { model, createGroupView, locked });
+  const grid = new Grid(container, { model, createGroupView, locked, getRoot });
   if (size) grid.layout(size[0], size[1]);
 
   /** @param {string} id */
@@ -508,6 +511,86 @@ describe('layoutOf', () => {
     grid.layout(800, 600);
     expect(grid.layoutOf(model.state)).not.toBeNull();
     expect(grid.layoutOf(EMPTY_LAYOUT)).toBeNull();
+  });
+});
+
+describe('minimumSize', () => {
+  it('sale de los mínimos de los grupos y de cómo los reparte el árbol', () => {
+    const { grid } = setup({
+      limits: {
+        a: { minimumWidth: 100, minimumHeight: 50 },
+        b: { minimumWidth: 200, minimumHeight: 80 },
+        c: { minimumWidth: 150, minimumHeight: 60 },
+      },
+    });
+
+    // `H[a V[b c]]`: de ancho, `a` más el mayor de `b` y `c`; de alto, el mayor de `a` y `b` más `c`.
+    expect(grid.minimumSize).toEqual({ width: 300, height: 140 });
+  });
+
+  it('es cero si los grupos no piden mínimo y con un layout vacío', () => {
+    expect(setup().grid.minimumSize).toEqual({ width: 0, height: 0 });
+    expect(setup({ layout: null }).grid.minimumSize).toEqual({ width: 0, height: 0 });
+  });
+});
+
+describe('getRoot', () => {
+  /**
+   * `H[a b]` y, en la ventana `w1`, `V[c d]` con `c` de 100 de alto.
+   *
+   * @returns {LayoutInput}
+   */
+  const withWindow = () => ({
+    version: 1,
+    root: branch('root', 'horizontal', [group('a'), group('b')]),
+    windows: [{ id: 'w1', root: branch('col', 'vertical', [group('c'), group('d')], [100, 200]) }],
+  });
+
+  /** @param {LayoutState} state */
+  const windowRoot = (state) => findWindow(state, 'w1')?.root ?? null;
+
+  it('sin él, el grid pinta el árbol principal y nada de las ventanas', () => {
+    const { grid, model } = setup({ layout: withWindow() });
+
+    expect(cellIds(grid)).toEqual(['a', 'b']);
+    expect(grid.layoutOf(model.state)?.groups.has('c')).toBe(false);
+  });
+
+  it('con él, pinta el árbol que le indique', () => {
+    const { grid, model } = setup({ layout: withWindow(), getRoot: windowRoot, size: [300, 300] });
+
+    expect(cellIds(grid)).toEqual(['c', 'd']);
+    expect(box(cell(grid, 'c'))).toEqual([0, 0, 300, 100]);
+    expect(box(cell(grid, 'd'))).toEqual([0, 100, 300, 200]);
+    expect([...(grid.layoutOf(model.state)?.groups.keys() ?? [])]).toEqual(['c', 'd']);
+  });
+
+  it('retira la vista del grupo que sale de su árbol y crea la del que entra', () => {
+    const { grid, model, view } = setup({ layout: withWindow(), getRoot: windowRoot, size: [300, 300] });
+
+    model.dispatch({ type: 'moveGroup', groupId: 'c', target: { groupId: 'a', position: 'left' } });
+
+    expect(cellIds(grid)).toEqual(['d']);
+    expect(view('c').dispose).toHaveBeenCalledTimes(1);
+    expect(box(cell(grid, 'd'))).toEqual([0, 0, 300, 300]);
+
+    model.dispatch({ type: 'moveGroup', groupId: 'b', target: { groupId: 'd', position: 'right' } });
+
+    expect(cellIds(grid)).toEqual(['d', 'b']);
+    expect(box(cell(grid, 'b'))).toEqual([150, 0, 150, 300]);
+  });
+
+  it('cuando su árbol desaparece, no pinta nada', () => {
+    const { grid, model } = setup({ layout: withWindow(), getRoot: windowRoot, size: [300, 300] });
+    const listener = vi.fn();
+    grid.onDidRender(listener);
+
+    model.dispatch({ type: 'removeGroup', groupId: 'c' });
+    model.dispatch({ type: 'removeGroup', groupId: 'd' });
+
+    expect(cellIds(grid)).toEqual([]);
+    expect(grid.element.querySelector('.dock-sash')).toBeNull();
+    expect(listener).toHaveBeenLastCalledWith(expect.objectContaining({ layout: null }));
   });
 });
 

@@ -7,6 +7,10 @@
 - **Los adaptadores van en su paquete** (`packages/react`). Solo dependen del
   core y de su framework, como `peerDependencies`, y no reimplementan nada del
   core: lo montan y lo exponen. El de React se escribe sin JSX.
+- **Lo avanzado va en plugins** (`packages/core/src/plugins`). Cada uno es una
+  entrada aparte del paquete (`@chinampa/core/<nombre>`), con su presupuesto
+  en `npm run size`, y solo importa el core por `../index.js`. Si necesita
+  algo interno, se añade un punto de extensión a `PluginContext`.
 - **Código propio.** No se copia código de dockview ni de otras librerías de
   docking, y no se consulta el código de `dockview-enterprise`.
 - **Sin `document` ni `window` globales en el core.** Se usa

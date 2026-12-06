@@ -1,15 +1,19 @@
+import { toDisposable } from '../lifecycle/disposable.js';
 import { applyCommand } from '../model/commands.js';
-import { findGroup, findPanel } from '../model/layout.js';
+import { findGroup, findPanel, findWindow } from '../model/layout.js';
 import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
 
 /** @typedef {import('../dock/group-view.js').Insets} Insets */
+/** @typedef {import('../dock/window-layer.js').WindowArea} WindowArea */
 /** @typedef {import('../grid/geometry.js').GridLayout} GridLayout */
 /** @typedef {import('../grid/geometry.js').Rect} Rect */
 /** @typedef {import('../grid/grid.js').GridRender} GridRender */
+/** @typedef {import('../lifecycle/disposable.js').Disposable} Disposable */
 /** @typedef {import('../model/commands.js').LayoutCommand} LayoutCommand */
 /** @typedef {import('../model/commands.js').LayoutTarget} LayoutTarget */
 /** @typedef {import('../model/layout-model.js').LayoutModel} LayoutModel */
 /** @typedef {import('../model/layout.js').GroupNode} GroupNode */
+/** @typedef {import('../model/layout.js').LayoutNode} LayoutNode */
 /** @typedef {import('../model/layout.js').LayoutState} LayoutState */
 /** @typedef {import('../model/layout.js').NewPanel} NewPanel */
 
@@ -41,14 +45,49 @@ import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
  */
 
 /**
+ * Lo que se le pregunta a un `DropResolver` con cada movimiento del puntero.
+ *
+ * @typedef {Object} DropQuery
+ * @property {DragSource} source Lo que se arrastra.
+ * @property {LayoutState} state Estado del layout.
+ * @property {number} x Posición del puntero, en píxeles desde la esquina del
+ *   dock.
+ * @property {number} y
+ * @property {boolean} shiftKey Si la tecla Mayús está pulsada.
+ */
+
+/**
+ * Destino que propone un `DropResolver`.
+ *
+ * @typedef {Object} DropProposal
+ * @property {string} key Nombre del destino. Mientras no cambie, no se vuelve
+ *   a consultar `canDrop`, aunque `target` siga al puntero.
+ * @property {LayoutTarget} target Dónde iría lo que se arrastra.
+ */
+
+/**
+ * Decide dónde cae lo que se arrastra antes que el dock. Si devuelve un
+ * destino, es el que vale; si no, el dock elige como siempre: el grupo o el
+ * borde que haya bajo el puntero.
+ *
+ * @typedef {(query: DropQuery) => DropProposal | null | undefined | void} DropResolver
+ */
+
+/**
  * Lo que el arrastre necesita del dock.
  *
  * @typedef {Object} DragHost
  * @property {HTMLElement} element Elemento raíz del dock.
  * @property {LayoutModel} model
- * @property {() => GridRender | null} getRender Lo último que se ha pintado.
+ * @property {() => GridRender | null} getRender Lo último que se ha pintado
+ *   del layout principal.
  * @property {(state: LayoutState) => GridLayout | null} layoutOf Geometría que
- *   tendría ese estado con el tamaño actual del dock.
+ *   tendría el layout principal de ese estado con el tamaño actual del dock.
+ * @property {() => WindowArea[]} [getWindows] Ventanas en las que se puede
+ *   soltar, de la de más arriba a la de más abajo.
+ * @property {(state: LayoutState, groupId: string) => Rect | undefined} [rectOf]
+ *   Hueco que tendría en ese estado un grupo que está en una ventana, en
+ *   coordenadas del dock.
  * @property {(groupId: string) => DragGroupView | undefined} getGroupView
  * @property {(candidate: DropCandidate) => boolean} [canDrop] Con `false`,
  *   ese destino no admite soltar. Se consulta cuando cambia el destino, no
@@ -63,6 +102,8 @@ import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
  * @property {Rect} rect Sitio que se enseña, en coordenadas del dock.
  * @property {boolean} insert Si es `true`, `rect` es la marca entre dos
  *   pestañas; si no, el hueco que ocuparía lo que se arrastra.
+ * @property {boolean} [free] Si es `true`, el sitio lo ha propuesto un
+ *   `DropResolver` y puede seguir al puntero.
  */
 
 /**
@@ -73,6 +114,7 @@ import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
  * @property {number} originY
  * @property {number} x Última posición del puntero.
  * @property {number} y
+ * @property {boolean} shiftKey Si la tecla Mayús está pulsada.
  * @property {boolean} active Es `false` mientras el puntero no se ha movido lo
  *   bastante: hasta entonces es una pulsación, no un arrastre.
  * @property {Drop | null} drop
@@ -84,8 +126,18 @@ import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
 /** Píxeles que tiene que moverse el puntero para que la pulsación pase a ser un arrastre. */
 const DRAG_THRESHOLD = 4;
 
-/** Ancho de la franja, junto a cada borde del dock, que suelta en ese borde del layout entero. */
+/**
+ * Ancho de la franja, junto a cada borde del dock o de una ventana, que
+ * suelta en ese borde de todo lo que hay en él.
+ */
 const ROOT_EDGE = 16;
+
+/**
+ * @param {Rect} rect
+ * @param {number} x
+ * @param {number} y
+ */
+const contains = (rect, x, y) => x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
 
 /**
  * @param {GridLayout} layout
@@ -95,9 +147,21 @@ const ROOT_EDGE = 16;
  */
 function groupAt(layout, x, y) {
   for (const [id, rect] of layout.groups) {
-    if (x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height) return id;
+    if (contains(rect, x, y)) return id;
   }
   return undefined;
+}
+
+/**
+ * @param {LayoutNode | null | undefined} root Árbol de una ventana.
+ * @param {DragSource} source
+ * @returns {boolean} `true` si en la ventana no hay nada más que lo que se
+ *   arrastra.
+ */
+function holdsOnly(root, source) {
+  if (root?.type !== 'group') return false;
+  if ('groupId' in source) return root.id === source.groupId;
+  return 'panelId' in source && root.panels.length === 1 && root.panels[0].id === source.panelId;
 }
 
 /**
@@ -150,6 +214,8 @@ export class DragController {
   #overlay = null;
   /** @type {HTMLElement | null} */
   #ghost = null;
+  /** @type {Set<DropResolver>} */
+  #resolvers = new Set();
   #enabled = true;
   #disposed = false;
 
@@ -193,6 +259,7 @@ export class DragController {
       originY: event.clientY,
       x: event.clientX,
       y: event.clientY,
+      shiftKey: event.shiftKey,
       active: false,
       drop: null,
       memo: null,
@@ -205,6 +272,7 @@ export class DragController {
     ownerDocument.addEventListener('pointercancel', this.#onPointerCancel);
     // En fase de captura: Escape cancela el arrastre y nada más.
     ownerDocument.addEventListener('keydown', this.#onKeyDown, true);
+    ownerDocument.addEventListener('keyup', this.#onKeyUp, true);
     ownerDocument.addEventListener('dragstart', this.#onNativeDragStart);
     element.addEventListener('lostpointercapture', this.#onLostCapture);
     return true;
@@ -228,6 +296,18 @@ export class DragController {
     } else if (session.active) {
       this.#update(session);
     }
+  }
+
+  /**
+   * Añade quien decide el destino antes que el dock. Se les pregunta en el
+   * orden en que se añadieron, y vale el primero que proponga uno.
+   *
+   * @param {DropResolver} resolver
+   * @returns {Disposable} Lo retira.
+   */
+  addResolver(resolver) {
+    this.#resolvers.add(resolver);
+    return toDisposable(() => this.#resolvers.delete(resolver));
   }
 
   /** Cancela el arrastre en curso. Después no empieza ninguno más. */
@@ -321,6 +401,7 @@ export class DragController {
     if (!drop) return;
 
     overlay.classList.toggle('dock-drop-overlay-insert', drop.insert);
+    overlay.classList.toggle('dock-drop-overlay-free', drop.free === true);
     overlay.style.left = `${drop.rect.x}px`;
     overlay.style.top = `${drop.rect.y}px`;
     overlay.style.width = `${drop.rect.width}px`;
@@ -338,12 +419,40 @@ export class DragController {
    * @returns {Drop | null} `null` si ahí no se puede soltar.
    */
   #resolve(session, x, y, left, top) {
-    const { source } = session;
-    const render = this.#host.getRender();
-    if (!render) return null;
+    const { source, memo } = session;
+    const main = this.#host.getRender();
+    if (!main || x < 0 || y < 0 || x >= main.width || y >= main.height) return null;
 
-    const { state, layout, width, height } = render;
-    if (x < 0 || y < 0 || x >= width || y >= height) return null;
+    const { state } = main;
+    const query = { source, state, x, y, shiftKey: session.shiftKey };
+    for (const resolver of this.#resolvers) {
+      const proposal = resolver(query);
+      if (!proposal) continue;
+
+      // Con el mismo destino que la última vez no se vuelve a preguntar si
+      // se puede soltar. El sitio sí se calcula otra vez: puede seguir al
+      // puntero.
+      const key = `!${proposal.key}`;
+      const known = memo !== null && memo.key === key && memo.render === main;
+      const drop =
+        known && !memo.drop ? null : this.#dropFor(source, state, commandFor(source, proposal.target), null, !known);
+      if (drop) drop.free = true;
+      session.memo = { key, render: main, drop };
+      return drop;
+    }
+
+    // Se suelta en la ventana de más arriba que haya bajo el puntero y, si no
+    // hay ninguna, en el layout principal. La ventana que solo tiene lo que
+    // se arrastra no cuenta: se suelta en lo que hay debajo de ella.
+    const area = this.#host
+      .getWindows?.()
+      .find(({ windowId, rect }) => contains(rect, x, y) && !holdsOnly(findWindow(state, windowId)?.root, source));
+    const windowId = area?.windowId;
+    const render = area?.render ?? main;
+    const { layout, width, height } = render;
+    // El puntero, en las coordenadas de esa ventana.
+    const ax = x - (area?.rect.x ?? 0);
+    const ay = y - (area?.rect.y ?? 0);
 
     // Sin destino, un panel nuevo va al layout vacío.
     /** @type {LayoutTarget} */
@@ -354,15 +463,15 @@ export class DragController {
     let swap;
 
     if (layout) {
-      const groupId = groupAt(layout, x, y);
+      const groupId = groupAt(layout, ax, ay);
       const group = groupId === undefined ? undefined : findGroup(state, groupId);
       const view = group && this.#host.getGroupView(group.id);
       const rect = group && layout.groups.get(group.id);
       if (!group || !view || !rect) return null;
 
       const header = view.hasHeader ? view.insets.top : 0;
-      const overHeader = y < rect.y + header;
-      const edge = overHeader ? undefined : edgeAt(width, height, x, y, ROOT_EDGE);
+      const overHeader = ay < rect.y + header;
+      const edge = overHeader ? undefined : edgeAt(width, height, ax, ay, ROOT_EDGE);
       if (overHeader && !view.swaps) {
         // Sobre la cabecera: entra en el grupo, entre las pestañas si las hay.
         target = { groupId: group.id, position: 'center' };
@@ -384,17 +493,17 @@ export class DragController {
           mark = { x: (before ? box.left : box.right) - left - 1, y: box.top - top, width: 2, height: box.height };
         }
       } else if (edge) {
-        target = { position: edge };
+        target = windowId === undefined ? { position: edge } : { windowId, position: edge };
       } else {
         // Un grupo que intercambia no apila, porque no deja elegir entre
         // varios paneles: en su centro, y sobre su cabecera si la tiene, lo
         // que se arrastra cambia de sitio con lo que el grupo tiene. Un
         // panel nuevo no tiene con qué, y solo cabe a sus lados.
         const center = !view.swaps || !('panel' in source);
-        const area = overHeader
+        const content = overHeader
           ? rect
           : { x: rect.x, y: rect.y + header, width: rect.width, height: rect.height - header };
-        const position = overHeader && center ? 'center' : zoneAt(area, x, y, center);
+        const position = overHeader && center ? 'center' : zoneAt(content, ax, ay, center);
         target = { groupId: group.id, position };
         if (position === 'center' && view.swaps) swap = swapFor(source, group);
       }
@@ -411,11 +520,14 @@ export class DragController {
     } else if (state.root) {
       // El dock aún no tiene tamaño.
       return null;
+    } else if (state.windows.length > 0) {
+      // El layout principal está vacío, pero hay ventanas: sin un borde, lo
+      // que se suelta iría al grupo que tiene el foco, que está en una.
+      target = { position: 'left' };
     }
 
     // La marca cuenta: dos huecos entre pestañas pueden dar el mismo índice.
-    const key = `${target.groupId ?? ''}:${target.position ?? ''}:${target.index ?? ''}:${mark?.x ?? ''}`;
-    const { memo } = session;
+    const key = `${windowId ?? ''}:${target.groupId ?? ''}:${target.position ?? ''}:${target.index ?? ''}:${mark?.x ?? ''}`;
     if (memo && memo.key === key && memo.render === render) return memo.drop;
 
     const drop = this.#dropFor(source, state, swap ?? commandFor(source, target), mark);
@@ -430,9 +542,11 @@ export class DragController {
    * @param {LayoutState} state
    * @param {LayoutCommand} command
    * @param {Rect | null} mark Marca entre dos pestañas, si la hay.
+   * @param {boolean} [ask] Con `false` no se consulta `canDrop`: ya dijo que
+   *   sí a ese destino.
    * @returns {Drop | null}
    */
-  #dropFor(source, state, command, mark) {
+  #dropFor(source, state, command, mark, ask = true) {
     /** @type {LayoutState} */
     let next;
     try {
@@ -441,10 +555,12 @@ export class DragController {
       // Por ejemplo, un panel nuevo con un id que ya está en el layout.
       return null;
     }
-    if (this.#host.canDrop && !this.#host.canDrop({ source, command })) return null;
+    if (ask && this.#host.canDrop && !this.#host.canDrop({ source, command })) return null;
 
     // El grupo en el que cae lo que se arrastra es el que recibe el foco.
-    const landing = next.activeGroupId === null ? undefined : this.#host.layoutOf(next)?.groups.get(next.activeGroupId);
+    const id = next.activeGroupId;
+    const landing =
+      id === null ? undefined : (this.#host.rectOf?.(next, id) ?? this.#host.layoutOf(next)?.groups.get(id));
     const rect = mark ?? landing;
     return rect ? { command, rect, insert: mark !== null } : null;
   }
@@ -461,6 +577,7 @@ export class DragController {
     ownerDocument.removeEventListener('pointerup', this.#onPointerUp);
     ownerDocument.removeEventListener('pointercancel', this.#onPointerCancel);
     ownerDocument.removeEventListener('keydown', this.#onKeyDown, true);
+    ownerDocument.removeEventListener('keyup', this.#onKeyUp, true);
     ownerDocument.removeEventListener('dragstart', this.#onNativeDragStart);
     element.removeEventListener('lostpointercapture', this.#onLostCapture);
     if (!session.active) return;
@@ -487,6 +604,7 @@ export class DragController {
 
     session.x = event.clientX;
     session.y = event.clientY;
+    session.shiftKey = event.shiftKey;
     if (!session.active) {
       const distance = Math.hypot(session.x - session.originX, session.y - session.originY);
       if (distance < DRAG_THRESHOLD || !this.#begin(session)) return;
@@ -504,6 +622,7 @@ export class DragController {
     if (session.active) {
       session.x = event.clientX;
       session.y = event.clientY;
+      session.shiftKey = event.shiftKey;
       this.#update(session);
       command = session.drop?.command;
     }
@@ -538,10 +657,27 @@ export class DragController {
 
   /** @param {KeyboardEvent} event */
   #onKeyDown = (event) => {
-    if (event.key !== 'Escape' || !this.#session?.active) return;
+    if (event.key !== 'Escape' || !this.#session?.active) {
+      this.#onKeyUp(event);
+      return;
+    }
 
     event.preventDefault();
     event.stopPropagation();
     this.#end();
+  };
+
+  /**
+   * Pulsar o soltar Mayús a mitad del arrastre puede cambiar el destino sin
+   * que el puntero se mueva.
+   *
+   * @param {KeyboardEvent} event
+   */
+  #onKeyUp = (event) => {
+    const session = this.#session;
+    if (!session || session.shiftKey === event.shiftKey) return;
+
+    session.shiftKey = event.shiftKey;
+    if (session.active) this.#update(session);
   };
 }
