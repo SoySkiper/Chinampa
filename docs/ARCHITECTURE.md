@@ -25,7 +25,7 @@ Cada capa solo usa las que tiene debajo.
 | Capa | Contenido | Toca el DOM |
 | --- | --- | --- |
 | Adaptadores | React y Vue, cada uno en su paquete | Sí |
-| API pública | `createDock()`, eventos, `toJSON()` y `fromJSON()` | Sí |
+| API pública | `createDock()`, métodos y consultas del dock, eventos, `toJSON()` y `fromJSON()` | Sí |
 | Plugins | Floating, popout, maximize, teclado, deshacer y rehacer | Sí |
 | Dock y drag & drop | Grupos, cabeceras, paneles, drop targets y overlay | Sí |
 | Grid | Dos dimensiones: un hueco por grupo, colocado según el modelo | Sí |
@@ -74,13 +74,14 @@ Cada capa solo usa las que tiene debajo.
    recibe ese aviso para salir del modo pick.
 6. **Los mensajes son datos planos** (compatibles con structured clone). Así
    el mismo bus puede usar más adelante un transporte `BroadcastChannel` para
-   ventanas que son cargas de página independientes, sin cambiar la API. Hoy
-   es una convención: el bus no lo comprueba.
+   ventanas que son cargas de página independientes, sin cambiar la API. Es
+   una convención: el bus no lo comprueba. Lo hará ese transporte, que no
+   puede enviar otra cosa.
 7. **El estado de negocio vive en la aplicación**, no en el dock. El dock
    aporta el canal y los parámetros de cada panel.
 
-El bus está en `packages/core/src/bus/message-bus.js`. Sus nombres se pueden
-revisar hasta el paso 8, cuando se congela la API pública.
+El bus está en `packages/core/src/bus/message-bus.js`. Sus nombres (`emit`,
+`on`, `handle` y `request`) quedaron fijados con la API pública, en el paso 8.
 
 ## Decisiones derivadas de R3: personalización
 
@@ -97,9 +98,10 @@ revisar hasta el paso 8, cuando se congela la API pública.
    contenido puede ser asa de arrastre, y la API permite iniciar un arrastre
    desde un evento de puntero: `dock.startDrag` (ver
    [Decisiones del drag & drop](#decisiones-del-drag--drop)).
-5. **Los sashes se pueden bloquear u ocultar**, para mosaicos fijos. Hoy se
-   bloquean en todo el dock (`locked`) y se ocultan con CSS; bloquearlos por
-   grupo está pendiente.
+5. **Los sashes se pueden bloquear u ocultar**, para mosaicos fijos. Se
+   bloquean en todo el dock (`locked`) y se ocultan con CSS. Un grupo con su
+   tamaño mínimo igual al máximo queda fijo, y los sashes que solo lo
+   separan de otro grupo fijo dejan de moverse.
 6. **El contenido no se mueve en el DOM.** Un `<iframe>` se recarga al cambiar
    de padre. Por eso ni los grupos ni el contenido de los paneles cambian de
    padre: todo se coloca con coordenadas (ver
@@ -273,7 +275,9 @@ puras y `drag-controller.js` lleva el gesto.
    mosaico de cámaras: al soltar una sobre otra, la cuadrícula no cambia. El
    intercambio es un comando del modelo, no un truco del arrastre, así que
    también se puede pedir por código. Un panel nuevo no tiene con qué
-   intercambiarse y solo cabe a los lados.
+   intercambiarse y solo cabe a los lados. Una cabecera propia que tampoco
+   deja elegir entre paneles lo declara con `swap`: su grupo se comporta
+   igual, y soltar sobre la propia cabecera también intercambia.
 8. **El layout solo cambia al soltar, con un único comando.** Durante el
    arrastre solo se mueven dos elementos de la raíz, que no reciben eventos:
    el sitio de destino (`.dock-drop-overlay`) y la etiqueta que acompaña al
@@ -292,6 +296,68 @@ puras y `drag-controller.js` lleva el gesto.
 12. **No se limita a un cálculo por frame.** El plan lo preveía, pero cada
     movimiento solo busca un punto entre unos pocos rectángulos; lo caro, la
     simulación, ya está acotado por el cambio de destino.
+13. **La aplicación puede vetar un destino** con `canDrop`, que recibe lo que
+    se arrastra y el comando que se despacharía. Se consulta después de
+    comprobar que el modelo admite el comando y antes de calcular lo que se
+    enseña. El arrastre recuerda el resultado del último destino, también
+    cuando es «aquí no», así que la función se llama al cambiar de destino y
+    no con cada movimiento.
+
+## Decisiones de la API pública
+
+Los métodos y los eventos están en `packages/core/src/dock/dock.js`; lo que
+se exporta, en `packages/core/src/index.js`.
+
+1. **El dock es la API y el modelo, la capa de debajo.** Cada comando tiene
+   su método en el dock (`addPanel`, `movePanel`, `updateGroup`...), que lo
+   despacha y nada más: no hay dos caminos con resultados distintos.
+   `dock.model` sigue a la vista para quien quiera los cambios como datos.
+   `setSizes` y `load` no tienen método propio: el primero es cosa de los
+   sashes y el segundo es `fromJSON`.
+2. **Las consultas devuelven datos del estado, no objetos vivos.**
+   `dock.findPanel`, `dock.panels` o `dock.activeGroup` devuelven los nodos
+   inmutables del modelo. No hay una clase «panel» con métodos que mantener
+   al día: para cambiar algo se llama al dock con un id.
+3. **Los eventos salen de comparar estados, no de cada comando.**
+   `onDidAddPanel` y `onDidRemovePanel` se calculan con los ids de los
+   paneles del estado anterior y del nuevo (`diffPanels`). Valen para
+   cualquier comando, también para `load` y para los que se añadan. Se
+   emiten después del pintado y con los estados de ese cambio, no con el del
+   modelo, que puede ir por delante si un listener despacha otro comando.
+4. **Cada evento entrega un objeto**, aunque hoy tenga una sola propiedad:
+   se le pueden añadir datos sin romper a quien escucha.
+5. **Las opciones de un grupo viajan en el modelo.** Los límites de tamaño
+   (`minimumWidth`, `maximumWidth`, `minimumHeight` y `maximumHeight`) son
+   opciones del grupo, como su cabecera: se guardan, se cambian con
+   `updateGroup` y lo acompañan cuando se mueve. El modelo los valida y el
+   dock se los da al grid, donde mandan sobre los mínimos del dock.
+6. **El veto del arrastre es una función, no una lista de reglas.** `canDrop`
+   recibe el comando que se despacharía: la aplicación decide con lo mismo
+   que sabría al ejecutarlo. Solo afecta al arrastre; los métodos del dock
+   no la consultan.
+7. **Una cabecera declara cómo se comporta su grupo** (`swap`), en lugar de
+   que el dock lo deduzca de si hay pestañas.
+8. **Un solo canal para los errores ajenos.** Los de los renderers, las
+   cabeceras propias, `canDrop` y los listeners de los eventos van a
+   `onError`.
+9. **El formato del JSON tiene su propia versión** (`LAYOUT_VERSION`, hoy 1),
+   que no es la del paquete. Añadir opciones opcionales no la cambia: un
+   layout guardado se sigue cargando. Un cambio incompatible la subirá, y
+   entonces `deserializeLayout` traerá la migración desde las anteriores. No
+   hay código de migración mientras solo exista una versión. Una versión
+   desconocida se rechaza.
+10. **Nombres que se quedan como estaban:** los del bus, `Splitview` como
+    pieza pública y los textos por defecto en español, que se cambian con
+    `labels`.
+11. **Versión 0.1.0.** La API pública es lo que exporta el paquete y describe
+    el README, con las clases `dock-*`, las variables `--dock-*` y el formato
+    del JSON. Mientras sea 0.x, un cambio incompatible sube el segundo
+    número. El paquete sigue marcado como privado hasta decidir con qué
+    nombre se publica.
+12. **Lo que queda fuera a propósito**, porque se puede añadir sin romper
+    nada: eventos de grupo y de arrastre, el tamaño inicial de un grupo, las
+    opciones del grupo que crea `addPanel` y la comprobación de datos planos
+    en el bus. Está apuntado en [PENDIENTES.md](PENDIENTES.md).
 
 ## Orden de construcción
 
@@ -302,7 +368,7 @@ puras y `drag-controller.js` lleva el gesto.
 - [x] 5. Grid
 - [x] 6. Dock: grupos, cabeceras opcionales y paneles
 - [x] 7. Drag & drop
-- [ ] 8. API pública, serialización y eventos
+- [x] 8. API pública, serialización y eventos
 - [ ] 9. Adaptador de React
 - [ ] 10. Plugins: floating, maximize, accesibilidad y teclado, popout
 
