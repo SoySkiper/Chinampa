@@ -21,8 +21,10 @@ import { WindowLayer } from './window-layer.js';
 
 /** @typedef {import('../dnd/drag-controller.js').DragSource} DragSource */
 /** @typedef {import('../dnd/drag-controller.js').DropCandidate} DropCandidate */
+/** @typedef {import('../dnd/drag-controller.js').DropResolver} DropResolver */
 /** @typedef {import('../grid/grid.js').GridGroupView} GridGroupView */
 /** @typedef {import('../grid/grid.js').GridRender} GridRender */
+/** @typedef {import('../lifecycle/disposable.js').Disposable} Disposable */
 /** @typedef {import('../model/commands.js').GroupChanges} GroupChanges */
 /** @typedef {import('../model/commands.js').LayoutCommand} LayoutCommand */
 /** @typedef {import('../model/commands.js').LayoutTarget} LayoutTarget */
@@ -41,6 +43,8 @@ import { WindowLayer } from './window-layer.js';
 /** @typedef {import('./panel-layer.js').PanelFactory} PanelFactory */
 /** @typedef {import('./panel-layer.js').PanelRenderer} PanelRenderer */
 /** @typedef {import('./panel-layer.js').Slot} Slot */
+/** @typedef {import('./window-layer.js').Size} Size */
+/** @typedef {import('./window-layer.js').WindowDecorator} WindowDecorator */
 /**
  * @template T
  * @typedef {import('../lifecycle/emitter.js').Subscribe<T>} Subscribe
@@ -51,6 +55,30 @@ import { WindowLayer } from './window-layer.js';
  *
  * @typedef {Object} DockLabels
  * @property {string} close Botón que cierra un panel. Por defecto, `Cerrar`.
+ */
+
+/**
+ * Lo que recibe un plugin: el dock y los puntos por los que se amplía.
+ *
+ * @typedef {Object} PluginContext
+ * @property {Dock} dock
+ * @property {Size} size Tamaño del dock, en píxeles. Es cero mientras no lo
+ *   tiene.
+ * @property {(decorator: WindowDecorator) => Disposable} decorateWindows
+ *   Añade algo al marco de cada ventana, a las que hay y a las que vengan:
+ *   por ejemplo, las asas para cambiarle el tamaño.
+ * @property {(resolver: DropResolver) => Disposable} addDropResolver Decide
+ *   dónde cae lo que se arrastra antes que el dock: por ejemplo, en una
+ *   ventana nueva si Mayús está pulsada.
+ * @property {(error: unknown) => void} onError Donde el dock entrega los
+ *   errores del código que no es suyo.
+ */
+
+/**
+ * Un plugin amplía el dock con algo que el core no trae: recibe el dock y, si
+ * devuelve algo, se libera cuando el dock se desmonta.
+ *
+ * @typedef {(context: PluginContext) => Disposable | void} DockPlugin
  */
 
 /**
@@ -78,9 +106,12 @@ import { WindowLayer } from './window-layer.js';
  * @property {number} [minimumGroupHeight] Alto mínimo de un grupo. Por
  *   defecto, 80.
  * @property {Partial<DockLabels>} [labels]
+ * @property {readonly DockPlugin[]} [plugins] Plugins que se instalan al
+ *   crear el dock, en este orden. Es lo mismo que llamar a `use` con cada
+ *   uno.
  * @property {(error: unknown) => void} [onError] Recibe los errores que
- *   lanzan los renderers, las cabeceras propias y los listeners de los
- *   eventos. Por defecto se relanzan fuera del pintado, como errores no
+ *   lanzan los renderers, las cabeceras propias, los plugins y los listeners
+ *   de los eventos. Por defecto se relanzan fuera del pintado, como errores no
  *   capturados.
  */
 
@@ -187,6 +218,8 @@ import { WindowLayer } from './window-layer.js';
  * @property {Subscribe<LayoutChange>} onDidLayoutChange Ha cambiado algo del
  *   layout: es el momento de guardarlo. Se emite después de los otros eventos
  *   del mismo cambio.
+ * @property {(plugin: DockPlugin) => Dock} use Instala un plugin y devuelve
+ *   el dock, para encadenar: `createDock(el).use(floating())`.
  * @property {(width: number, height: number) => void} layout Ajusta el dock a
  *   ese tamaño. Solo hace falta donde no hay `ResizeObserver`: donde lo hay,
  *   el dock sigue por su cuenta el tamaño de su elemento raíz.
@@ -340,6 +373,11 @@ export function createDock(container, options = {}) {
     onDidRemovePanel: onDidRemovePanel.on,
     onDidActivePanelChange: onDidActivePanelChange.on,
     onDidLayoutChange: onDidLayoutChange.on,
+    use: (plugin) => {
+      const installed = safely(() => plugin(context), onError);
+      if (installed) disposables.add(installed);
+      return dock;
+    },
     layout: (width, height) => {
       // Hacia abajo: con medio píxel de más, el layout se saldría del contenedor.
       const size = { width: Math.floor(width), height: Math.floor(height) };
@@ -497,6 +535,19 @@ export function createDock(container, options = {}) {
     drag.refresh();
   });
 
+  const layers = windows;
+  /** @type {PluginContext} */
+  const context = {
+    dock,
+    get size() {
+      return { width: lastRender?.width ?? 0, height: lastRender?.height ?? 0 };
+    },
+    decorateWindows: (decorator) => layers.decorate(decorator),
+    // Si falla, no propone nada y decide el dock.
+    addDropResolver: (resolver) => drag.addResolver((query) => safely(() => resolver(query), onError)),
+    onError,
+  };
+
   // Después del grid, para que cada evento llegue con su cambio ya pintado.
   // Se calculan con los estados del cambio y no con el del modelo: si un
   // listener despacha otro comando, el modelo ya va por delante.
@@ -511,6 +562,8 @@ export function createDock(container, options = {}) {
 
     onDidLayoutChange.emit(change);
   });
+
+  for (const plugin of options.plugins ?? []) dock.use(plugin);
 
   observer?.observe(element);
   return dock;

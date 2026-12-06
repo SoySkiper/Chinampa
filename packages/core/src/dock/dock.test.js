@@ -8,6 +8,7 @@ import { createDock } from './dock.js';
 /** @typedef {import('../model/serialize.js').WindowInput} WindowInput */
 /** @typedef {import('./dock.js').Dock} Dock */
 /** @typedef {import('./dock.js').DockOptions} DockOptions */
+/** @typedef {import('./dock.js').PluginContext} PluginContext */
 /** @typedef {import('./panel-layer.js').PanelContext} PanelContext */
 /** @typedef {ReturnType<typeof createContent>} TestContent */
 
@@ -1245,6 +1246,146 @@ describe('createDock', () => {
 
       expect(observer().targets.has(body)).toBe(false);
       expect(observer().targets.size).toBe(2);
+    });
+  });
+
+  describe('plugins', () => {
+    /** Layout de dos grupos con `camara` en una ventana de 400 × 300 en (100, 50). */
+    const floatingCamera = () => {
+      const { dock, ...rest } = setup();
+      dock.moveGroup('der', { position: 'window', bounds: { x: 100, y: 50, width: 400, height: 300 } });
+      return { dock, ...rest };
+    };
+
+    it('`use` instala un plugin, que recibe el dock, y devuelve el dock para encadenar', () => {
+      const { dock } = setup();
+      const plugin = vi.fn();
+
+      expect(dock.use(plugin)).toBe(dock);
+
+      expect(plugin).toHaveBeenCalledTimes(1);
+      expect(plugin.mock.calls[0][0].dock).toBe(dock);
+    });
+
+    it('la opción `plugins` los instala al crear el dock, en orden y con el dock ya montado', () => {
+      /** @type {string[]} */
+      const installed = [];
+      /** @param {string} name */
+      const plugin = (name) => (/** @type {PluginContext} */ context) => {
+        installed.push(`${name}:${context.dock.panels.length}:${context.dock.element.isConnected}`);
+      };
+
+      setup({ plugins: [plugin('a'), plugin('b')] });
+
+      expect(installed).toEqual(['a:3:true', 'b:3:true']);
+    });
+
+    it('lo que devuelve un plugin se libera al desmontar el dock', () => {
+      const dispose = vi.fn();
+      const { dock } = setup({ plugins: [() => ({ dispose })] });
+      expect(dispose).not.toHaveBeenCalled();
+
+      dock.dispose();
+      dock.dispose();
+
+      expect(dispose).toHaveBeenCalledTimes(1);
+    });
+
+    it('un plugin que falla al instalarse avisa a `onError` y no impide instalar los demás', () => {
+      const error = new Error('plugin roto');
+      const next = vi.fn();
+      const { dock, onError } = setup({
+        plugins: [
+          () => {
+            throw error;
+          },
+          next,
+        ],
+      });
+
+      expect(onError).toHaveBeenCalledWith(error);
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(visible(dock)).toEqual(['mapa', 'camara']);
+    });
+
+    it('`size` es el tamaño del dock, y cero mientras no lo tiene', () => {
+      /** @type {PluginContext | undefined} */
+      let context;
+      const { dock } = setup({ size: null, plugins: [(received) => void (context = received)] });
+      expect(context?.size).toEqual({ width: 0, height: 0 });
+
+      dock.layout(800.6, 600.2);
+
+      expect(context?.size).toEqual({ width: 800, height: 600 });
+    });
+
+    it('`decorateWindows` añade algo al marco de cada ventana y lo retira con ella', () => {
+      const dispose = vi.fn();
+      const { dock } = floatingCamera();
+      dock.use(({ decorateWindows }) => {
+        decorateWindows((frame) => {
+          const badge = document.createElement('span');
+          badge.className = 'insignia';
+          badge.textContent = `${frame.id}:${frame.rect.width}×${frame.rect.height}`;
+          frame.element.appendChild(badge);
+          return { dispose };
+        });
+      });
+      const [{ id }] = dock.windows;
+
+      expect(find(dock, '.dock-window > .insignia').textContent).toBe(`${id}:400×300`);
+
+      dock.moveGroup('der', { groupId: 'izq', position: 'right' });
+
+      expect(dispose).toHaveBeenCalledTimes(1);
+    });
+
+    it('`addDropResolver` decide dónde cae lo que se arrastra antes que el dock', () => {
+      const { dock } = setup();
+      dock.use(({ addDropResolver }) => {
+        addDropResolver(({ shiftKey }) =>
+          shiftKey ? { key: 'abajo', target: { groupId: 'der', position: 'bottom' } } : undefined,
+        );
+      });
+
+      pointer(tab(dock, 'lista'), 'pointerdown', { clientX: 0, clientY: 0, shiftKey: true });
+      pointer(document.body, 'pointermove', { clientX: 100, clientY: 300, buttons: 1, shiftKey: true });
+      expect(box(find(dock, '.dock-drop-overlay'))).toEqual([300, 300, 500, 300]);
+
+      pointer(document.body, 'pointerup', { clientX: 100, clientY: 300, shiftKey: true });
+      expect(sketch(dock.model.state)).toBe('H[(mapa*) V[(camara*) >(lista*)]]');
+    });
+
+    it('si quien decide el destino falla, avisa a `onError` y decide el dock', () => {
+      const error = new Error('resolver roto');
+      const { dock, onError } = setup();
+      dock.use(({ addDropResolver }) => {
+        addDropResolver(() => {
+          throw error;
+        });
+      });
+
+      dragTo(tab(dock, 'lista'), [550, 300]);
+
+      expect(onError).toHaveBeenCalledWith(error);
+      expect(sketch(dock.model.state)).toBe('H[(mapa*) >(camara lista*)]');
+    });
+
+    it('al retirar lo que añadió, deja de aplicarse', () => {
+      const resolver = vi.fn();
+      const decorator = vi.fn();
+      const { dock } = floatingCamera();
+      dock.use(({ addDropResolver, decorateWindows }) => {
+        addDropResolver(resolver).dispose();
+        decorateWindows(decorator).dispose();
+      });
+      expect(decorator).toHaveBeenCalledTimes(1);
+
+      dock.movePanel('lista', { position: 'window' });
+      dragTo(tab(dock, 'mapa'), [700, 500]);
+
+      expect(decorator).toHaveBeenCalledTimes(1);
+      expect(resolver).not.toHaveBeenCalled();
     });
   });
 

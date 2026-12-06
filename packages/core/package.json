@@ -16,6 +16,10 @@
       "types": "./dist/types/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./floating": {
+      "types": "./dist/types/plugins/floating.d.ts",
+      "default": "./dist/floating.js"
+    },
     "./styles.css": "./dist/styles.css"
   },
   "scripts": {
@@ -23,6 +27,6 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "size": "node ../../scripts/check-size.mjs dist/index.js 25"
+    "size": "node ../../scripts/check-size.mjs dist/index.js 25 && node ../../scripts/check-size.mjs dist/floating.js 2"
   }
 }
