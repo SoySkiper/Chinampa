@@ -1,8 +1,8 @@
 import { Emitter } from '../lifecycle/emitter.js';
-import { findGroup, getGroups } from '../model/layout.js';
+import { findGroup, indexLayout } from '../model/layout.js';
 import { Sash } from '../splitview/sash.js';
 import { moveSash, sashRange } from '../splitview/sizing.js';
-import { computeLayout } from './geometry.js';
+import { computeLayout, createMeasure } from './geometry.js';
 
 /** @typedef {import('../lifecycle/disposable.js').Disposable} Disposable */
 /**
@@ -12,6 +12,7 @@ import { computeLayout } from './geometry.js';
 /** @typedef {import('../model/layout-model.js').LayoutModel} LayoutModel */
 /** @typedef {import('../model/layout.js').BranchNode} BranchNode */
 /** @typedef {import('../model/layout.js').GroupNode} GroupNode */
+/** @typedef {import('../model/layout.js').LayoutNode} LayoutNode */
 /** @typedef {import('../model/layout.js').LayoutState} LayoutState */
 /** @typedef {import('../model/layout.js').Orientation} Orientation */
 /** @typedef {import('./geometry.js').GridLayout} GridLayout */
@@ -38,10 +39,20 @@ import { computeLayout } from './geometry.js';
  */
 
 /**
+ * Lo que el grid usa del modelo: su estado, sus comandos y el aviso de que ha
+ * cambiado. Un `LayoutModel` lo cumple.
+ *
+ * @typedef {Pick<LayoutModel, 'state' | 'dispatch' | 'onDidChange'>} GridModel
+ */
+
+/**
  * @typedef {Object} GridOptions
- * @property {LayoutModel} model Layout que el grid refleja.
+ * @property {GridModel} model Layout que el grid refleja.
  * @property {(group: GroupNode) => GridGroupView} createGroupView Crea la
  *   vista de un grupo. Se llama una vez por grupo, cuando aparece.
+ * @property {(state: LayoutState) => LayoutNode | null} [getRoot] Árbol que
+ *   pinta el grid. Por defecto, el principal (`state.root`); sirve para
+ *   pintar el de una ventana.
  * @property {boolean} [locked] Si es `true`, los sashes no se pueden
  *   arrastrar.
  */
@@ -53,7 +64,7 @@ import { computeLayout } from './geometry.js';
  * @property {LayoutState} state Estado que se ha pintado.
  * @property {GridLayout | null} layout Rectángulo de cada grupo y posición de
  *   cada sash. Es `null` mientras no se haya llamado a `layout` y cuando el
- *   layout está vacío.
+ *   árbol que pinta el grid está vacío.
  * @property {number} width Tamaño del grid. Es 0 mientras no se haya llamado
  *   a `layout`.
  * @property {number} height
@@ -105,10 +116,12 @@ export class Grid {
    */
   element;
 
-  /** @type {LayoutModel} */
+  /** @type {GridModel} */
   #model;
   /** @type {(group: GroupNode) => GridGroupView} */
   #createGroupView;
+  /** @type {(state: LayoutState) => LayoutNode | null} */
+  #getRoot;
   #locked = false;
   /** Id de grupo → su celda. @type {Map<string, Cell>} */
   #cells = new Map();
@@ -144,6 +157,7 @@ export class Grid {
   constructor(container, options) {
     this.#model = options.model;
     this.#createGroupView = options.createGroupView;
+    this.#getRoot = options.getRoot ?? ((state) => state.root);
 
     this.element = container.ownerDocument.createElement('div');
     this.element.className = 'dock-grid';
@@ -191,12 +205,34 @@ export class Grid {
    *
    * @param {LayoutState} state
    * @returns {GridLayout | null} `null` mientras no se haya llamado a
-   *   `layout` y cuando `state` está vacío.
+   *   `layout` y cuando el árbol de este grid está vacío en `state`.
    */
   layoutOf(state) {
-    if (!this.#laidOut || !state.root) return null;
-    return computeLayout(state.root, this.#width, this.#height, (group) => this.#cells.get(group.id)?.view ?? {});
+    const root = this.#getRoot(state);
+    if (!this.#laidOut || !root) return null;
+    return computeLayout(root, this.#width, this.#height, this.#limitsOf);
   }
+
+  /**
+   * Tamaño por debajo del cual los grupos ya no caben: sale de sus mínimos y
+   * de cómo los reparte el árbol.
+   *
+   * @returns {{ width: number, height: number }}
+   */
+  get minimumSize() {
+    const root = this.#getRoot(this.#model.state);
+    if (!root) return { width: 0, height: 0 };
+
+    const measure = createMeasure(this.#limitsOf);
+    return { width: measure(root, 'horizontal').min, height: measure(root, 'vertical').min };
+  }
+
+  /**
+   * Límites de un grupo: los de su vista. Uno que aún no la tiene no limita.
+   *
+   * @param {GroupNode} group
+   */
+  #limitsOf = (group) => this.#cells.get(group.id)?.view ?? {};
 
   /** Quita el grid del DOM y destruye las vistas de los grupos. */
   dispose() {
@@ -253,8 +289,9 @@ export class Grid {
    */
   #syncCells(state) {
     const alive = new Set();
+    const root = this.#getRoot(state);
 
-    for (const group of getGroups(state)) {
+    for (const group of root ? indexLayout(root).groups : []) {
       alive.add(group.id);
 
       let cell = this.#cells.get(group.id);

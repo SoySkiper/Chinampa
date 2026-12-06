@@ -11,10 +11,12 @@ export {
   findBranch,
   findGroup,
   findPanel,
+  findWindow,
   getActiveGroup,
   getActivePanel,
   getGroups,
   getPanels,
+  getWindowOf,
 } from './model/layout.js';
 export { LAYOUT_VERSION, deserializeLayout, serializeLayout } from './model/serialize.js';
 export { Splitview } from './splitview/splitview.js';
@@ -30,15 +32,22 @@ export { Splitview } from './splitview/splitview.js';
 /** @typedef {import('./dock/dock.js').Dock} Dock */
 /** @typedef {import('./dock/dock.js').DockLabels} DockLabels */
 /** @typedef {import('./dock/dock.js').DockOptions} DockOptions */
+/** @typedef {import('./dock/dock.js').DockPlugin} DockPlugin */
 /** @typedef {import('./dock/dock.js').PanelEvent} PanelEvent */
+/** @typedef {import('./dock/dock.js').PluginContext} PluginContext */
 /** @typedef {import('./dock/group-view.js').HeaderContext} HeaderContext */
 /** @typedef {import('./dock/group-view.js').HeaderFactory} HeaderFactory */
 /** @typedef {import('./dock/group-view.js').HeaderRenderer} HeaderRenderer */
 /** @typedef {import('./dock/panel-layer.js').PanelContext} PanelContext */
 /** @typedef {import('./dock/panel-layer.js').PanelFactory} PanelFactory */
 /** @typedef {import('./dock/panel-layer.js').PanelRenderer} PanelRenderer */
+/** @typedef {import('./dock/window-layer.js').WindowDecorator} WindowDecorator */
+/** @typedef {import('./dock/window-layer.js').WindowFrame} WindowFrame */
 /** @typedef {import('./dnd/drag-controller.js').DragSource} DragSource */
 /** @typedef {import('./dnd/drag-controller.js').DropCandidate} DropCandidate */
+/** @typedef {import('./dnd/drag-controller.js').DropProposal} DropProposal */
+/** @typedef {import('./dnd/drag-controller.js').DropQuery} DropQuery */
+/** @typedef {import('./dnd/drag-controller.js').DropResolver} DropResolver */
 /** @typedef {import('./grid/geometry.js').GridLayout} GridLayout */
 /** @typedef {import('./grid/geometry.js').Rect} Rect */
 /** @typedef {import('./grid/grid.js').GridGroupView} GridGroupView */
@@ -55,6 +64,7 @@ export { Splitview } from './splitview/splitview.js';
 /** @typedef {import('./model/commands.js').LayoutPosition} LayoutPosition */
 /** @typedef {import('./model/commands.js').LayoutTarget} LayoutTarget */
 /** @typedef {import('./model/commands.js').PanelChanges} PanelChanges */
+/** @typedef {import('./model/commands.js').WindowChanges} WindowChanges */
 /** @typedef {import('./model/layout-model.js').LayoutChange} LayoutChange */
 /** @typedef {import('./model/layout-model.js').LayoutModelOptions} LayoutModelOptions */
 /** @typedef {import('./model/layout.js').BranchNode} BranchNode */
@@ -63,13 +73,16 @@ export { Splitview } from './splitview/splitview.js';
 /** @typedef {import('./model/layout.js').LayoutErrorCode} LayoutErrorCode */
 /** @typedef {import('./model/layout.js').LayoutNode} LayoutNode */
 /** @typedef {import('./model/layout.js').LayoutState} LayoutState */
+/** @typedef {import('./model/layout.js').LayoutWindow} LayoutWindow */
 /** @typedef {import('./model/layout.js').NewPanel} NewPanel */
 /** @typedef {import('./model/layout.js').PanelLocation} PanelLocation */
 /** @typedef {import('./model/layout.js').PanelState} PanelState */
+/** @typedef {import('./model/layout.js').WindowBounds} WindowBounds */
 /** @typedef {import('./model/serialize.js').BranchInput} BranchInput */
 /** @typedef {import('./model/serialize.js').GroupInput} GroupInput */
 /** @typedef {import('./model/serialize.js').LayoutInput} LayoutInput */
 /** @typedef {import('./model/serialize.js').SerializedLayout} SerializedLayout */
+/** @typedef {import('./model/serialize.js').WindowInput} WindowInput */
 /** @typedef {import('./splitview/splitview.js').AddViewOptions} AddViewOptions */
 /** @typedef {import('./splitview/splitview.js').Orientation} Orientation */
 /** @typedef {import('./splitview/splitview.js').SplitviewOptions} SplitviewOptions */

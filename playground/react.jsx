@@ -1,4 +1,5 @@
 import { getPanels } from '@chinampa/core';
+import { floating } from '@chinampa/core/floating';
 import '@chinampa/core/styles.css';
 import { Dock, useActivePanel, useBusEvent, useDock, useLayoutState } from '@chinampa/react';
 import { StrictMode, createContext, useContext, useEffect, useState } from 'react';
@@ -186,6 +187,9 @@ const COMPONENTS = { contador: Contador, mapa: Mapa, direccion: Direccion, camar
 // No deja elegir entre varios paneles, así que su grupo intercambia.
 const HEADERS = { camara: { component: CabeceraCamara, swap: true } };
 
+// Ventanas flotantes. Los plugins se leen al montar el dock.
+const PLUGINS = [floating()];
+
 /**
  * Lo que la barra dice del layout. Está fuera del dock: lo lee del que le da
  * la `ref` de `<Dock>`.
@@ -219,6 +223,11 @@ function App() {
     dock?.addPanel({ title: 'Contador', component: 'contador' }, { groupId: 'notas' });
   };
 
+  const float = () => {
+    const group = dock?.activeGroup;
+    if (group) dock?.moveGroup(group.id, { position: 'window' });
+  };
+
   const addCamera = () => {
     if (!dock) return;
     const panel = dock.addPanel({ title: `Cámara ${cameras + 1}`, component: 'camara' }, { position: 'right' });
@@ -236,6 +245,14 @@ function App() {
           </button>
           <button type="button" data-testid="add-camera" onClick={addCamera}>
             Cámara nueva
+          </button>
+          <button
+            type="button"
+            data-testid="float"
+            onClick={float}
+            title="Sacar el grupo activo a una ventana flotante. También: arrastrar una pestaña con Mayús"
+          >
+            Flotar
           </button>
           <button type="button" data-testid="theme" onClick={() => setTema(tema === 'claro' ? 'oscuro' : 'claro')}>
             Tema: {tema}
@@ -261,6 +278,7 @@ function App() {
           defaultLayout={LAYOUT}
           components={COMPONENTS}
           headers={HEADERS}
+          plugins={PLUGINS}
           locked={locked}
           onLayoutChange={() => setChanges((count) => count + 1)}
         />

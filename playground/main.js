@@ -1,4 +1,5 @@
 import { createDock } from '@chinampa/core';
+import { floating } from '@chinampa/core/floating';
 import '@chinampa/core/styles.css';
 
 /** @typedef {import('@chinampa/core').GroupNode} GroupNode */
@@ -183,6 +184,9 @@ const dock = createDock(app, {
   layout: initialLayout(),
   components: { texto, camara },
   headers: { camara: cameraHeader },
+  // Ventanas flotantes: se mueven por su cabecera, cambian de tamaño por sus
+  // bordes y se abren al soltar con Mayús lo que se arrastra.
+  plugins: [floating()],
   canDrop: ({ command }) => !swapOnly || command.type === 'swapPanels' || command.type === 'swapGroups',
 });
 
@@ -221,6 +225,10 @@ const actions = {
   },
   'move-right': () => moveActiveGroupTo('right'),
   'move-bottom': () => moveActiveGroupTo('bottom'),
+  float: () => {
+    const group = dock.activeGroup;
+    if (group) dock.moveGroup(group.id, { position: 'window' });
+  },
   mosaic: () => dock.fromJSON(mosaicLayout()),
   reset: () => dock.fromJSON(initialLayout()),
   save: () => {
@@ -336,7 +344,9 @@ function refreshToolbar() {
   const status = document.querySelector('[data-testid="status"]');
   if (status) {
     const count = dock.groups.length;
-    status.textContent = `${count} ${count === 1 ? 'grupo' : 'grupos'} · activo: ${group?.id ?? 'ninguno'}`;
+    const floats = dock.windows.length;
+    const windows = floats === 0 ? '' : ` · ${floats} ${floats === 1 ? 'ventana' : 'ventanas'}`;
+    status.textContent = `${count} ${count === 1 ? 'grupo' : 'grupos'}${windows} · activo: ${group?.id ?? 'ninguno'}`;
   }
 }
 dock.onDidLayoutChange(refreshToolbar);

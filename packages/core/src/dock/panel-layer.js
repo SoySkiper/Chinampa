@@ -2,8 +2,8 @@ import { safely } from '../lifecycle/safely.js';
 import { findPanel, getGroups } from '../model/layout.js';
 
 /** @typedef {import('../grid/geometry.js').Rect} Rect */
-/** @typedef {import('../grid/grid.js').GridRender} GridRender */
 /** @typedef {import('../model/layout-model.js').LayoutModel} LayoutModel */
+/** @typedef {import('../model/layout.js').LayoutState} LayoutState */
 /** @typedef {import('../model/layout.js').PanelState} PanelState */
 /** @typedef {import('./dock.js').Dock} Dock */
 /** @typedef {import('./group-view.js').Insets} Insets */
@@ -35,6 +35,23 @@ import { findPanel, getGroups } from '../model/layout.js';
 /** @typedef {(context: PanelContext) => PanelRenderer} PanelFactory */
 
 /**
+ * Hueco de un grupo. Con `z`, su contenido se apila a ese nivel: es lo que
+ * lo pone encima del marco de su ventana.
+ *
+ * @typedef {Rect & { z?: number }} Slot
+ */
+
+/**
+ * Lo que hay que pintar: el estado y el hueco de cada grupo que ya tiene
+ * sitio. Lo que pinta un grid (`GridRender`) sirve tal cual.
+ *
+ * @typedef {Object} PanelPaint
+ * @property {LayoutState} state
+ * @property {{ groups: ReadonlyMap<string, Slot> } | null} layout Es `null`
+ *   si ningún grupo tiene sitio todavía.
+ */
+
+/**
  * @typedef {Object} PanelLayerOptions
  * @property {LayoutModel} model
  * @property {(panel: PanelState) => PanelRenderer} createRenderer Crea el
@@ -52,6 +69,8 @@ import { findPanel, getGroups } from '../model/layout.js';
  * @property {HTMLElement} element Envoltorio que coloca el contenido.
  * @property {boolean} visible
  * @property {Rect | null} area Último sitio en el que se colocó.
+ * @property {number | undefined} z Nivel al que está apilado, si no es el
+ *   del layout principal.
  */
 
 /**
@@ -84,7 +103,7 @@ export class PanelLayer {
   #entries = new Map();
   #disposed = false;
   #rendering = false;
-  /** Lo último que se ha pedido pintar y aún no se ha pintado. @type {GridRender | null} */
+  /** Lo último que se ha pedido pintar y aún no se ha pintado. @type {PanelPaint | null} */
   #pending = null;
   /** La ventana ha perdido el foco y aún no lo ha recuperado. */
   #blurred = false;
@@ -110,9 +129,9 @@ export class PanelLayer {
   }
 
   /**
-   * Coloca el contenido de los paneles según lo que el grid acaba de pintar.
+   * Coloca el contenido de los paneles según lo que se acaba de pintar.
    *
-   * @param {GridRender} render
+   * @param {PanelPaint} render
    */
   render(render) {
     if (this.#disposed) return;
@@ -134,14 +153,14 @@ export class PanelLayer {
     }
   }
 
-  /** @param {GridRender} render */
+  /** @param {PanelPaint} render */
   #renderOnce({ state, layout }) {
     const { getInsets, onError } = this.#options;
     const groups = getGroups(state);
 
     // Primero se lee del DOM (los márgenes) y después se escribe, para no
     // forzar un cálculo de layout por cada grupo.
-    /** Id de grupo → zona de su contenido. @type {Map<string, Rect>} */
+    /** Id de grupo → zona de su contenido. @type {Map<string, Slot>} */
     const areas = new Map();
     for (const group of groups) {
       const rect = layout?.groups.get(group.id);
@@ -153,6 +172,7 @@ export class PanelLayer {
         y: rect.y + insets.top,
         width: Math.max(0, rect.width - insets.left - insets.right),
         height: Math.max(0, rect.height - insets.top - insets.bottom),
+        z: rect.z,
       });
     }
 
@@ -221,14 +241,14 @@ export class PanelLayer {
 
     this.element.appendChild(element);
     /** @type {Entry} */
-    const entry = { panel, renderer, element, visible: false, area: null };
+    const entry = { panel, renderer, element, visible: false, area: null, z: undefined };
     this.#entries.set(panel.id, entry);
     return entry;
   }
 
   /**
    * @param {Entry} entry
-   * @param {Rect} area
+   * @param {Slot} area
    */
   #show(entry, area) {
     const { renderer, element } = entry;
@@ -237,6 +257,10 @@ export class PanelLayer {
     const becameVisible = !entry.visible;
 
     if (becameVisible) element.classList.remove('dock-panel-hidden');
+    if (entry.z !== area.z) {
+      entry.z = area.z;
+      element.style.zIndex = area.z === undefined ? '' : String(area.z);
+    }
     if (!previous || previous.x !== area.x) element.style.left = `${area.x}px`;
     if (!previous || previous.y !== area.y) element.style.top = `${area.y}px`;
     if (!previous || previous.width !== area.width) element.style.width = `${area.width}px`;
