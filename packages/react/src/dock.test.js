@@ -175,6 +175,24 @@ describe('<Dock>', () => {
       expect(panelElement('lista')?.textContent).toBe('Lista');
     });
 
+    it('pinta un panel nuevo en la misma tarea en que el dock lo crea, sin esperar a otra', async () => {
+      const { dock } = mountDock();
+      // Fuera de `act`, como llega un comando desde un evento del propio dock:
+      // React decide por su cuenta cuándo pintar.
+      /** @type {any} */ (globalThis).IS_REACT_ACT_ENVIRONMENT = false;
+      try {
+        dock.addPanel({ id: 'nuevo', component: 'texto', title: 'Nuevo' }, { position: 'right' });
+        // El dock ya ha colocado el sitio; React aún no ha pintado en él.
+        expect(panelElement('nuevo')?.textContent).toBe('');
+
+        // Solo microtareas: terminan antes de que el navegador vuelva a dibujar.
+        for (let tick = 0; tick < 3; tick++) await Promise.resolve();
+        expect(panelElement('nuevo')?.textContent).toBe('Nuevo');
+      } finally {
+        /** @type {any} */ (globalThis).IS_REACT_ACT_ENVIRONMENT = true;
+      }
+    });
+
     it('cerrar un panel desmonta su componente', () => {
       const unmounted = vi.fn();
       function Efecto(/** @type {PanelProps} */ { panel }) {
@@ -412,6 +430,34 @@ describe('<Dock>', () => {
       });
       expect(onLayoutChange).toHaveBeenCalledTimes(2);
       expect(onLayoutChange.mock.calls[1][0].command).toEqual({ type: 'removePanel', panelId: 'camara' });
+    });
+
+    it('un callback o un `canDrop` que fallan avisan a `onError` y no dejan el dock a medias', () => {
+      const broken = new Error('callback roto');
+      const refused = new Error('canDrop roto');
+      const onError = vi.fn();
+      const { dock } = mountDock({
+        onError,
+        onLayoutChange: () => {
+          throw broken;
+        },
+        canDrop: () => {
+          throw refused;
+        },
+      });
+
+      act(() => dock.removePanel('camara'));
+      expect(onError).toHaveBeenCalledExactlyOnceWith(broken);
+      expect(sketch(dock.model.state)).toBe('>(mapa* lista)');
+      expect(panelElement('camara')).toBeNull();
+
+      act(() => {
+        dock.addPanel({ id: 'camara', component: 'texto', title: 'Cámara 1' }, { position: 'right' });
+      });
+      onError.mockClear();
+      dragTo(tab('lista'), [550, 300]);
+      expect(onError).toHaveBeenCalledWith(refused);
+      expect(sketch(dock.model.state)).toBe('H[>(mapa lista*) (camara*)]');
     });
   });
 });
