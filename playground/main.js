@@ -1,4 +1,4 @@
-import { createDock, findGroup, getGroups } from '@chinampa/core';
+import { createDock } from '@chinampa/core';
 import '@chinampa/core/styles.css';
 
 /** @typedef {import('@chinampa/core').GroupNode} GroupNode */
@@ -146,6 +146,10 @@ const camara = ({ panel, dock }) => {
  * Cabecera propia: una barra con el nombre del panel a la vista y un botón
  * que lo cierra. Un grupo la elige con `header: 'camara'`.
  *
+ * Como no deja elegir entre varios paneles, pide `swap`: lo que se suelta
+ * sobre ella o en el centro de su grupo se intercambia con lo que hay, en
+ * lugar de apilarse detrás.
+ *
  * @type {HeaderFactory}
  */
 const cameraHeader = ({ group, dock }) => {
@@ -168,36 +172,36 @@ const cameraHeader = ({ group, dock }) => {
   };
   update(group);
 
-  close.addEventListener('click', () => dock.model.dispatch({ type: 'removePanel', panelId: current.activePanelId }));
-  return { element, update };
+  close.addEventListener('click', () => dock.removePanel(current.activePanelId));
+  return { element, swap: true, update };
 };
+
+/** Con el mosaico fijo, lo que se arrastra solo puede cambiarse de sitio con otra cosa. */
+let swapOnly = false;
 
 const dock = createDock(app, {
   layout: initialLayout(),
   components: { texto, camara },
   headers: { camara: cameraHeader },
+  canDrop: ({ command }) => !swapOnly || command.type === 'swapPanels' || command.type === 'swapGroups',
 });
-const { model } = dock;
 
 let created = 0;
 const newPanel = () => ({ title: `Panel ${++created}`, component: 'texto' });
 
-/** Grupo que tiene el foco. */
-const activeGroup = () => {
-  const { activeGroupId } = model.state;
-  return activeGroupId === null ? undefined : findGroup(model.state, activeGroupId);
-};
-
 /** @param {LayoutPosition} position */
 const addPanelAt = (position) => {
-  model.dispatch({ type: 'addPanel', panel: newPanel(), target: { groupId: activeGroup()?.id, position } });
+  dock.addPanel(newPanel(), { groupId: dock.activeGroup?.id, position });
 };
 
 /** @param {LayoutPosition} position Borde del layout al que va el grupo activo. */
 const moveActiveGroupTo = (position) => {
-  const group = activeGroup();
-  if (group) model.dispatch({ type: 'moveGroup', groupId: group.id, target: { position } });
+  const group = dock.activeGroup;
+  if (group) dock.moveGroup(group.id, { position });
 };
+
+/** Ancho que toma un grupo con «Ancho fijo». */
+const FIXED_WIDTH = 240;
 
 /** @type {Record<string, () => void>} */
 const actions = {
@@ -205,28 +209,27 @@ const actions = {
   'add-right': () => addPanelAt('right'),
   'add-bottom': () => addPanelAt('bottom'),
   'close-group': () => {
-    const group = activeGroup();
-    if (group) model.dispatch({ type: 'removeGroup', groupId: group.id });
+    const group = dock.activeGroup;
+    if (group) dock.removeGroup(group.id);
   },
   'move-panel': () => {
-    const group = activeGroup();
-    const groups = getGroups(model.state);
+    const { activeGroup: group, groups } = dock;
     if (!group || groups.length < 2) return;
 
     const next = groups[(groups.indexOf(group) + 1) % groups.length];
-    model.dispatch({ type: 'movePanel', panelId: group.activePanelId, target: { groupId: next.id } });
+    dock.movePanel(group.activePanelId, { groupId: next.id });
   },
   'move-right': () => moveActiveGroupTo('right'),
   'move-bottom': () => moveActiveGroupTo('bottom'),
-  mosaic: () => model.fromJSON(mosaicLayout()),
-  reset: () => model.fromJSON(initialLayout()),
+  mosaic: () => dock.fromJSON(mosaicLayout()),
+  reset: () => dock.fromJSON(initialLayout()),
   save: () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(model));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(dock));
     refreshToolbar();
   },
   restore: () => {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) model.fromJSON(JSON.parse(saved));
+    if (saved) dock.fromJSON(JSON.parse(saved));
   },
 };
 
@@ -238,9 +241,20 @@ for (const button of document.querySelectorAll('[data-action]')) {
 const header = document.querySelector('[data-testid="header"]');
 if (header instanceof HTMLSelectElement) {
   header.addEventListener('change', () => {
-    const group = activeGroup();
+    const group = dock.activeGroup;
     // Sin valor, el grupo vuelve a la cabecera por defecto del dock.
-    if (group) model.dispatch({ type: 'updateGroup', groupId: group.id, changes: { header: header.value || undefined } });
+    if (group) dock.updateGroup(group.id, { header: header.value || undefined });
+  });
+}
+
+// Con el mínimo igual al máximo, el grupo activo no cambia de ancho: ni al
+// arrastrar sus sashes ni al cambiar el tamaño de la ventana.
+const fixed = document.querySelector('[data-testid="fixed"]');
+if (fixed instanceof HTMLInputElement) {
+  fixed.addEventListener('change', () => {
+    const group = dock.activeGroup;
+    const width = fixed.checked ? FIXED_WIDTH : undefined;
+    if (group) dock.updateGroup(group.id, { minimumWidth: width, maximumWidth: width });
   });
 }
 
@@ -261,6 +275,13 @@ if (dnd instanceof HTMLInputElement) {
   });
 }
 
+const onlySwap = document.querySelector('[data-testid="swap-only"]');
+if (onlySwap instanceof HTMLInputElement) {
+  onlySwap.addEventListener('change', () => {
+    swapOnly = onlySwap.checked;
+  });
+}
+
 const lock = document.querySelector('[data-testid="lock"]');
 if (lock instanceof HTMLInputElement) {
   lock.addEventListener('change', () => {
@@ -275,8 +296,29 @@ if (spaced instanceof HTMLInputElement) {
   spaced.addEventListener('change', () => app.classList.toggle('demo-spaced', spaced.checked));
 }
 
+// Los eventos del dock: cuántos paneles han entrado y salido, y cuál es el
+// activo.
+let added = 0;
+let removed = 0;
+function refreshEvents() {
+  const events = document.querySelector('[data-testid="events"]');
+  if (!events) return;
+  const active = dock.activePanel;
+  events.textContent = `entran ${added} · salen ${removed} · panel activo: ${active?.title ?? active?.id ?? 'ninguno'}`;
+}
+dock.onDidAddPanel(() => {
+  added++;
+  refreshEvents();
+});
+dock.onDidRemovePanel(() => {
+  removed++;
+  refreshEvents();
+});
+dock.onDidActivePanelChange(refreshEvents);
+refreshEvents();
+
 function refreshToolbar() {
-  const group = activeGroup();
+  const group = dock.activeGroup;
   for (const control of document.querySelectorAll('[data-needs-group]')) {
     if (control instanceof HTMLButtonElement) control.disabled = !group;
   }
@@ -284,17 +326,21 @@ function refreshToolbar() {
     header.disabled = !group;
     header.value = group?.header ?? '';
   }
+  if (fixed instanceof HTMLInputElement) {
+    fixed.disabled = !group;
+    fixed.checked = group?.maximumWidth !== undefined;
+  }
   const restore = document.querySelector('[data-action="restore"]');
   if (restore instanceof HTMLButtonElement) restore.disabled = localStorage.getItem(STORAGE_KEY) === null;
 
   const status = document.querySelector('[data-testid="status"]');
   if (status) {
-    const count = getGroups(model.state).length;
+    const count = dock.groups.length;
     status.textContent = `${count} ${count === 1 ? 'grupo' : 'grupos'} · activo: ${group?.id ?? 'ninguno'}`;
   }
 }
-model.onDidChange(refreshToolbar);
+dock.onDidLayoutChange(refreshToolbar);
 refreshToolbar();
 
 // Para explorar desde la consola y para los tests e2e.
-Object.assign(window, { chinampa: { dock, model } });
+Object.assign(window, { chinampa: { dock, model: dock.model } });

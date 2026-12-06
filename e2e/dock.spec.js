@@ -13,6 +13,7 @@ import {
   panel,
   savedLayout,
   tab,
+  tabTitles,
 } from './helpers.js';
 
 test.beforeEach(async ({ page }) => {
@@ -271,6 +272,50 @@ test.describe('cabeceras', () => {
 
     const lista = await cellBox(page, 'lista');
     await expect.poll(async () => (await boxOf(panel(page, 'p-lista'))).y).toBe(lista.y + 48);
+    await expectPanelsAligned(page);
+  });
+});
+
+test.describe('API del dock', () => {
+  test('avisa de los paneles que entran y salen, y del panel activo', async ({ page }) => {
+    const events = page.getByTestId('events');
+    await expect(events).toHaveText('entran 0 · salen 0 · panel activo: Lista');
+
+    await page.getByTestId('add-tab').click();
+    await expect(events).toHaveText('entran 1 · salen 0 · panel activo: Panel 1');
+
+    await tab(page, 'p-lista').locator('.dock-tab-close').click();
+    await expect(events).toHaveText('entran 1 · salen 1 · panel activo: Panel 1');
+
+    await tab(page, 'p-eventos').click();
+    await expect(events).toHaveText('entran 1 · salen 1 · panel activo: Eventos');
+
+    // Al cargar otro layout salen los cinco que había y entran las cuatro cámaras.
+    await page.getByTestId('mosaic').click();
+    await expect(events).toHaveText('entran 5 · salen 6 · panel activo: Cámara 1');
+  });
+
+  test('`addPanel` devuelve el panel con su id, y `JSON.stringify(dock)` guarda el layout', async ({ page }) => {
+    /** @type {any} */
+    const result = await page.evaluate(`(() => {
+      const { dock } = window.chinampa;
+      const added = dock.addPanel({ title: 'Desde la API', component: 'texto' }, { groupId: 'mapa' });
+      return {
+        added,
+        group: dock.findPanel(added.id)?.group.id,
+        active: dock.activePanel?.id,
+        panels: dock.panels.length,
+        saved: JSON.parse(JSON.stringify(dock)),
+      };
+    })()`);
+
+    expect(result.added).toEqual({ id: expect.any(String), title: 'Desde la API', component: 'texto' });
+    expect(result.group).toBe('mapa');
+    expect(result.active).toBe(result.added.id);
+    expect(result.panels).toBe(6);
+    expect(result.saved).toEqual(await savedLayout(page));
+    await expect(tabTitles(page, 'mapa')).toHaveText(['Mapa', 'Desde la API']);
+    await expect(panel(page, result.added.id)).toBeVisible();
     await expectPanelsAligned(page);
   });
 });

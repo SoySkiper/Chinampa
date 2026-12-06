@@ -275,14 +275,19 @@ test.describe('arrastrar grupos', () => {
 
 test.describe('arrastrar por encima de iframes', () => {
   test('se puede soltar encima de un iframe', async ({ page }) => {
-    await cameraFrame(page, 'p-camara');
+    const frame = await cameraFrame(page, 'p-camara');
+    await frame.evaluate('window.marca = "intacto"');
     const camera = await boxOf(panel(page, 'p-camara'));
 
     await dragTo(page, tab(page, 'p-eventos'), pointIn(camera));
 
-    await expect(cell(page, 'camaras').locator('.demo-camera-title')).toHaveText('Eventos (+1)');
+    // La cabecera de la cámara intercambia: `Eventos` ocupa su sitio y la
+    // cámara pasa al grupo del que venía, sin recargarse.
+    await expect(cell(page, 'camaras').locator('.demo-camera-title')).toHaveText('Eventos');
+    await expect(tabTitles(page, 'detalle')).toHaveText(['Detalle', 'Cámara']);
     await expect(panel(page, 'p-eventos')).toBeVisible();
-    await expect(panel(page, 'p-camara')).toBeHidden();
+    await expect(panel(page, 'p-camara')).toBeVisible();
+    expect(await frame.evaluate('window.marca')).toBe('intacto');
     await expectPanelsAligned(page);
   });
 
@@ -297,6 +302,40 @@ test.describe('arrastrar por encima de iframes', () => {
     expect(camaras.x).toBe(lista.x);
     expect(camaras.y + camaras.height).toBe(lista.y + lista.height);
     expect(await frame.evaluate('window.marca')).toBe('intacto');
+    await expectPanelsAligned(page);
+  });
+});
+
+test.describe('cabecera propia que intercambia', () => {
+  test('soltar una pestaña sobre la cabecera de la cámara las intercambia', async ({ page }) => {
+    const frame = await cameraFrame(page, 'p-camara');
+    await frame.evaluate('window.marca = "intacto"');
+    const camaras = await cellBox(page, 'camaras');
+    const header = await boxOf(cell(page, 'camaras').locator('.demo-camera-header'));
+
+    await dragTo(page, tab(page, 'p-mapa'), pointIn(header), { drop: false });
+    // No enseña una marca entre pestañas: enseña el hueco entero del grupo.
+    await expectOverlayAt(page, camaras);
+    await page.mouse.up();
+
+    await expect(cell(page, 'camaras').locator('.demo-camera-title')).toHaveText('Mapa');
+    await expect(tabTitles(page, 'mapa')).toHaveText(['Cámara']);
+    await expect(cells(page)).toHaveCount(4);
+    expect(await frame.evaluate('window.marca')).toBe('intacto');
+    await expectPanelsAligned(page);
+  });
+
+  test('un panel nuevo no tiene con qué intercambiarse: sobre la cabecera cae al lado más cercano', async ({ page }) => {
+    const camaras = await cellBox(page, 'camaras');
+    const header = await boxOf(cell(page, 'camaras').locator('.demo-camera-header'));
+
+    await dragTo(page, page.getByTestId('new-panel'), pointIn(header));
+
+    // Encima de la cámara, con la mitad de su hueco: si es impar, un píxel va a uno de los dos.
+    await expect(cells(page)).toHaveCount(5);
+    const after = await cellBox(page, 'camaras');
+    expect(Math.abs(after.height - camaras.height / 2)).toBeLessThan(1);
+    expect(after.y + after.height).toBe(camaras.y + camaras.height);
     await expectPanelsAligned(page);
   });
 });
@@ -346,6 +385,28 @@ test.describe('mosaico sin cabeceras', () => {
     await expect(page.locator('.dock-panel:not(.dock-panel-hidden)')).toHaveCount(4);
     expect(await first.evaluate('window.marca')).toBe('una');
     expect(await fourth.evaluate('window.marca')).toBe('cuatro');
+    await expectPanelsAligned(page);
+  });
+
+  test('con «Solo intercambiar», una cámara no abre huecos nuevos pero sí cambia de sitio con otra', async ({ page }) => {
+    await page.getByTestId('swap-only').check();
+    const layout = await savedLayout(page);
+    const target = await cellBox(page, 'cam-4');
+    const grip = panel(page, 'p-cam-1').locator('.demo-grip');
+
+    // A un lado de otra cámara no se puede soltar: no enseña ningún sitio.
+    await dragTo(page, grip, pointIn(target, 0.9, 0.5), { drop: false });
+    await expect(page.locator('.dock-drag-ghost')).toBeVisible();
+    await expect(dropOverlay(page)).toBeHidden();
+    await page.mouse.up();
+    expect(await savedLayout(page)).toEqual(layout);
+
+    // En su centro, sí.
+    await dragTo(page, grip, pointIn(target));
+    await expect(async () => {
+      expect(await boxOf(panel(page, 'p-cam-1'))).toEqual(target);
+    }).toPass({ timeout: 2000 });
+    await expect(cells(page)).toHaveCount(4);
     await expectPanelsAligned(page);
   });
 });
