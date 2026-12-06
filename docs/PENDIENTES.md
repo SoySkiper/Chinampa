@@ -25,7 +25,8 @@ Actualizado el 5 de diciembre de 2026.
   pasos 3 a 7 entraron con los pull requests 1 a 6 de GitHub; el 6 es el
   intercambio de cámaras en un mosaico (D-07).
 - **Hecho:** paso 8, API pública, serialización y eventos, en la rama
-  `feature/api`, sin subir: 722 tests unitarios, 77 e2e y 15,20 KB gzip de
+  `feature/api`, subida a GitHub y a la espera de que el usuario abra y
+  fusione su pull request: 722 tests unitarios, 77 e2e y 15,20 KB gzip de
   25. El paquete pasa a la versión 0.1.0 y sigue marcado como privado (D-04).
   El dock tiene un método por comando, consultas, eventos y `toJSON` y
   `fromJSON`; los grupos, límites de tamaño propios; el arrastre, `canDrop`;
