@@ -415,6 +415,24 @@ describe('GroupView', () => {
       expect(context.view.hasHeader).toBe(true);
     });
 
+    it('`swaps` dice si el grupo intercambia en lugar de apilar', () => {
+      const headers = {
+        camara: () => ({ element: document.createElement('div'), swap: true }),
+        barra: () => ({ element: document.createElement('div') }),
+      };
+      const context = setup({ headers });
+      expect(context.view.swaps).toBe(false);
+
+      setHeader(context, 'none');
+      expect(context.view.swaps).toBe(true);
+
+      setHeader(context, 'camara');
+      expect(context.view.swaps).toBe(true);
+
+      setHeader(context, 'barra');
+      expect(context.view.swaps).toBe(false);
+    });
+
     it('una cabecera propia que falla al crearse no cuenta como cabecera', () => {
       const { view } = setup({
         groupHeader: 'rota',

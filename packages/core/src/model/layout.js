@@ -68,6 +68,12 @@ export class LayoutError extends Error {
  * @typedef {Object} GroupOptions
  * @property {string} [header] Cabecera del grupo: `tabs` para pestañas,
  *   `none` para no tener ninguna, o el nombre de una cabecera propia.
+ * @property {number} [minimumWidth] Ancho mínimo del hueco del grupo, con su
+ *   cabecera, en píxeles. Por defecto, el del dock.
+ * @property {number} [maximumWidth] Ancho máximo. Por defecto no tiene. Si
+ *   es igual que el mínimo, el grupo tiene un ancho fijo.
+ * @property {number} [minimumHeight] Alto mínimo. Por defecto, el del dock.
+ * @property {number} [maximumHeight] Alto máximo. Por defecto no tiene.
  */
 
 /**
@@ -79,6 +85,10 @@ export class LayoutError extends Error {
  * @property {readonly PanelState[]} panels Al menos uno.
  * @property {string} activePanelId Panel a la vista.
  * @property {string} [header] Cabecera del grupo. Ver `GroupOptions`.
+ * @property {number} [minimumWidth] Límites de tamaño. Ver `GroupOptions`.
+ * @property {number} [maximumWidth]
+ * @property {number} [minimumHeight]
+ * @property {number} [maximumHeight]
  */
 
 /**
@@ -128,8 +138,10 @@ export class LayoutError extends Error {
 
 const PANEL_KEYS = ['id', 'component', 'title', 'params'];
 
+const LIMIT_KEYS = /** @type {const} */ (['minimumWidth', 'maximumWidth', 'minimumHeight', 'maximumHeight']);
+
 /** Nombres de las opciones de un grupo. */
-export const GROUP_OPTION_KEYS = /** @type {const} */ (['header']);
+export const GROUP_OPTION_KEYS = /** @type {const} */ (['header', ...LIMIT_KEYS]);
 
 /**
  * @param {unknown} value
@@ -195,12 +207,32 @@ export function createPanel(data, generateId, code) {
  * @returns {GroupOptions}
  */
 export function readGroupOptions(data, code) {
+  /** @type {GroupOptions} */
+  const options = {};
+
   const { header } = data;
-  if (header === undefined) return {};
-  if (typeof header !== 'string' || header === '') {
-    throw new LayoutError(code, 'La cabecera de un grupo (`header`) tiene que ser un texto no vacío');
+  if (header !== undefined) {
+    if (typeof header !== 'string' || header === '') {
+      throw new LayoutError(code, 'La cabecera de un grupo (`header`) tiene que ser un texto no vacío');
+    }
+    options.header = header;
   }
-  return { header };
+
+  for (const key of LIMIT_KEYS) {
+    const value = data[key];
+    if (value === undefined) continue;
+    if (!isSize(value)) {
+      throw new LayoutError(code, `El límite \`${key}\` de un grupo tiene que ser un número finito, cero o positivo`);
+    }
+    options[key] = value;
+  }
+  if (
+    (options.minimumWidth ?? 0) > (options.maximumWidth ?? Infinity) ||
+    (options.minimumHeight ?? 0) > (options.maximumHeight ?? Infinity)
+  ) {
+    throw new LayoutError(code, 'El tamaño mínimo de un grupo no puede superar a su máximo');
+  }
+  return options;
 }
 
 /**
@@ -219,7 +251,10 @@ export function createGroup(id, panels, activePanelId, options = {}) {
     panels: Object.isFrozen(panels) ? panels : Object.freeze([...panels]),
     activePanelId,
   };
-  if (options.header !== undefined) group.header = options.header;
+  for (const key of GROUP_OPTION_KEYS) {
+    const value = options[key];
+    if (value !== undefined) /** @type {Record<string, unknown>} */ (group)[key] = value;
+  }
   return Object.freeze(group);
 }
 
@@ -424,4 +459,48 @@ export function getGroups(state) {
  */
 export function getPanels(state) {
   return getGroups(state).flatMap((group) => group.panels);
+}
+
+/**
+ * Grupo que tiene el foco. Solo falta en un layout vacío.
+ *
+ * @param {LayoutState} state
+ * @returns {GroupNode | undefined}
+ */
+export function getActiveGroup(state) {
+  return state.activeGroupId === null ? undefined : findGroup(state, state.activeGroupId);
+}
+
+/**
+ * Panel activo: el que está a la vista en el grupo que tiene el foco.
+ *
+ * @param {LayoutState} state
+ * @returns {PanelState | undefined}
+ */
+export function getActivePanel(state) {
+  const group = getActiveGroup(state);
+  return group?.panels.find((panel) => panel.id === group.activePanelId);
+}
+
+/** @type {ReadonlyMap<string, GroupNode>} */
+const NO_PANELS = new Map();
+
+/**
+ * Paneles que aparecen y que desaparecen al pasar de un estado a otro. Un
+ * panel es el mismo mientras conserva su id, cambie o no de grupo.
+ *
+ * @param {LayoutState} previous
+ * @param {LayoutState} state
+ * @returns {{ added: PanelState[], removed: PanelState[] }}
+ */
+export function diffPanels(previous, state) {
+  // Lo habitual: el árbol es el mismo y solo ha cambiado el foco.
+  if (previous.root === state.root) return { added: [], removed: [] };
+
+  const before = previous.root ? indexLayout(previous.root).panelGroups : NO_PANELS;
+  const after = state.root ? indexLayout(state.root).panelGroups : NO_PANELS;
+  return {
+    added: getPanels(state).filter((panel) => !before.has(panel.id)),
+    removed: getPanels(previous).filter((panel) => !after.has(panel.id)),
+  };
 }

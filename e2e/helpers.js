@@ -15,6 +15,18 @@ export const cell = (page, id) => page.locator(`.dock-grid-cell[data-group-id="$
 export const cells = (page) => page.locator('.dock-grid-cell');
 
 /**
+ * Abre el playground y espera al primer layout del dock. Hasta que el
+ * navegador le da su tamaño, los huecos están en el DOM pero sin colocar, y
+ * medirlos en ese instante da cualquier cosa.
+ *
+ * @param {Page} page
+ */
+export async function openPlayground(page) {
+  await page.goto('/');
+  await expect(cell(page, 'lista')).toHaveAttribute('style', /width/);
+}
+
+/**
  * Envoltorio del contenido de un panel.
  *
  * @param {Page} page
