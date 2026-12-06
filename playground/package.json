@@ -8,6 +8,7 @@
     "dev": "vite"
   },
   "dependencies": {
-    "@chinampa/core": "*"
+    "@chinampa/core": "*",
+    "@chinampa/react": "*"
   }
 }

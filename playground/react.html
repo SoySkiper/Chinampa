@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>chinampa · React</title>
+    <style>
+      html,
+      body,
+      #app {
+        height: 100%;
+        margin: 0;
+      }
+
+      body {
+        font: 13px/20px system-ui, sans-serif;
+        color: #1f2328;
+      }
+
+      .demo-app {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+      }
+
+      /* El contenedor es el que da tamaño al dock. */
+      .demo-dock {
+        flex: 1;
+        min-height: 0;
+      }
+
+      .demo-toolbar {
+        display: flex;
+        flex: none;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+        padding: 6px 8px;
+        border-bottom: 1px solid #d0d7de;
+      }
+
+      .demo-toolbar button {
+        padding: 3px 10px;
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+        background: #f6f8fa;
+        border: 1px solid #d0d7de;
+        border-radius: 6px;
+      }
+
+      .demo-toolbar button:hover {
+        background: #eaeef2;
+      }
+
+      .demo-toolbar label {
+        display: flex;
+        gap: 4px;
+        align-items: center;
+      }
+
+      .demo-toolbar a {
+        color: #0969da;
+      }
+
+      .demo-status {
+        margin-left: auto;
+        color: #57606a;
+        white-space: nowrap;
+      }
+
+      /* Contenido de un panel: centrado, y con barra de desplazamiento si no cabe. */
+      .demo-content {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        align-items: center;
+        justify-content: center;
+        padding: 8px;
+        overflow: auto;
+        text-align: center;
+      }
+
+      .demo-content[data-theme='oscuro'] {
+        color: #e6edf3;
+        background: #161b22;
+      }
+
+      .demo-content button,
+      .demo-content input {
+        padding: 3px 10px;
+        font: inherit;
+      }
+
+      .demo-note {
+        color: #57606a;
+      }
+
+      .demo-content[data-theme='oscuro'] .demo-note {
+        color: #9198a1;
+      }
+
+      .demo-camera {
+        position: relative;
+        background: #0d1117;
+      }
+
+      .demo-camera iframe {
+        display: block;
+        width: 100%;
+        height: 100%;
+        border: 0;
+      }
+
+      .demo-grip {
+        position: absolute;
+        top: 6px;
+        left: 6px;
+        display: grid;
+        place-items: center;
+        width: 24px;
+        height: 24px;
+        color: #e6edf3;
+        touch-action: none;
+        cursor: grab;
+        user-select: none;
+        background: rgb(110 118 129 / 60%);
+        border-radius: 6px;
+      }
+
+      .demo-camera-header {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        padding: 0 4px 0 10px;
+        font-size: 12px;
+        color: #e6edf3;
+        white-space: nowrap;
+        cursor: grab;
+        background: #24292f;
+      }
+
+      .demo-camera-title {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .demo-camera-header button {
+        flex: none;
+        width: 20px;
+        height: 20px;
+        padding: 0;
+        font: inherit;
+        font-size: 16px;
+        line-height: 1;
+        color: inherit;
+        cursor: pointer;
+        background: none;
+        border: 0;
+        border-radius: 4px;
+      }
+
+      .demo-camera-header button:hover {
+        background: rgb(255 255 255 / 15%);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/react.jsx"></script>
+  </body>
+</html>
