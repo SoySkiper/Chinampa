@@ -1,5 +1,5 @@
 export { Dock } from './dock.js';
-export { useDock } from './hooks.js';
+export { useActivePanel, useBusEvent, useBusHandler, useDock, useLayoutState } from './hooks.js';
 
 /** @typedef {import('./context.js').DockHandle} DockHandle */
 /** @typedef {import('./dock.js').DockProps} DockProps */
