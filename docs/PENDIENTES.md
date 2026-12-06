@@ -30,7 +30,8 @@ Actualizado el 6 de diciembre de 2026.
   (10.3) y popout (10.4). Son cuatro trabajos distintos, y juntos no se
   podrían revisar.
 - **Hecho:** paso 10.1, ventanas flotantes, en la rama `feature/floating`,
-  sin subir. Las ventanas son parte del modelo (`state.windows`, el destino
+  subida a GitHub y a la espera de que el usuario abra y fusione su pull
+  request. Las ventanas son parte del modelo (`state.windows`, el destino
   `position: 'window'` y el comando `updateWindow`), el core las pinta y son
   un destino más del arrastre. El dock tiene plugins (`dock.use` y la opción
   `plugins`), y el primero, `@chinampa/core/floating`, pone los gestos:
