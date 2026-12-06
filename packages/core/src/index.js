@@ -15,6 +15,7 @@ export {
   getActiveGroup,
   getActivePanel,
   getGroups,
+  getMaximizedGroup,
   getPanels,
   getWindowOf,
 } from './model/layout.js';

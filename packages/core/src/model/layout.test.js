@@ -190,7 +190,7 @@ describe('createState', () => {
   it('crea un estado inmutable', () => {
     const { state, root } = sampleState();
 
-    expect(state).toEqual({ root, windows: [], activeGroupId: 'g3', nextId: 10 });
+    expect(state).toEqual({ root, windows: [], activeGroupId: 'g3', maximizedGroupId: null, nextId: 10 });
     expect(Object.isFrozen(state)).toBe(true);
   });
 
@@ -208,11 +208,23 @@ describe('createState', () => {
   });
 
   it('sin árbol no hay grupo activo', () => {
-    expect(createState(null, 'g1', 5)).toEqual({ root: null, windows: [], activeGroupId: null, nextId: 5 });
+    expect(createState(null, 'g1', 5, [], 'g1')).toEqual({
+      root: null,
+      windows: [],
+      activeGroupId: null,
+      maximizedGroupId: null,
+      nextId: 5,
+    });
   });
 
   it('EMPTY_LAYOUT es un layout sin paneles', () => {
-    expect(EMPTY_LAYOUT).toEqual({ root: null, windows: [], activeGroupId: null, nextId: 1 });
+    expect(EMPTY_LAYOUT).toEqual({
+      root: null,
+      windows: [],
+      activeGroupId: null,
+      maximizedGroupId: null,
+      nextId: 1,
+    });
     expect(Object.isFrozen(EMPTY_LAYOUT)).toBe(true);
   });
 });

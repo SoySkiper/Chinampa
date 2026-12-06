@@ -207,6 +207,23 @@ import { deserializeLayout } from './serialize.js';
  */
 
 /**
+ * Maximiza un grupo: le da el foco y lo deja como el único a la vista, con
+ * todo el sitio. El layout no cambia, y vuelve a verse entero con
+ * `restoreGroup` o en cuanto el foco pasa a otro grupo.
+ *
+ * @typedef {Object} MaximizeGroupCommand
+ * @property {'maximizeGroup'} type
+ * @property {string} groupId
+ */
+
+/**
+ * Devuelve a su sitio el grupo maximizado. Si no hay ninguno, no cambia nada.
+ *
+ * @typedef {Object} RestoreGroupCommand
+ * @property {'restoreGroup'} type
+ */
+
+/**
  * Sustituye el layout entero por uno guardado o escrito a mano. Los grupos
  * que conserven su id se consideran los mismos.
  *
@@ -219,7 +236,7 @@ import { deserializeLayout } from './serialize.js';
  * @typedef {AddPanelCommand | RemovePanelCommand | MovePanelCommand | SwapPanelsCommand
  *   | UpdatePanelCommand | MoveGroupCommand | SwapGroupsCommand | UpdateGroupCommand
  *   | RemoveGroupCommand | SetActivePanelCommand | SetActiveGroupCommand | SetSizesCommand
- *   | UpdateWindowCommand | LoadCommand} LayoutCommand
+ *   | UpdateWindowCommand | MaximizeGroupCommand | RestoreGroupCommand | LoadCommand} LayoutCommand
  */
 
 /**
@@ -296,14 +313,17 @@ function idsFor(state) {
  * @param {Forest} forest
  * @param {string | null} activeGroupId
  * @param {number} nextId
+ * @param {string | null} [maximizedGroupId] Por defecto, el que ya lo
+ *   estaba, que deja de estarlo si el foco pasa a otro grupo.
  * @returns {LayoutState}
  */
-function finish(previous, forest, activeGroupId, nextId) {
-  const state = createState(forest.root, activeGroupId, nextId, forest.windows);
+function finish(previous, forest, activeGroupId, nextId, maximizedGroupId = previous.maximizedGroupId) {
+  const state = createState(forest.root, activeGroupId, nextId, forest.windows, maximizedGroupId);
   const unchanged =
     state.root === previous.root &&
     state.windows === previous.windows &&
     state.activeGroupId === previous.activeGroupId &&
+    state.maximizedGroupId === previous.maximizedGroupId &&
     state.nextId === previous.nextId;
   return unchanged ? previous : state;
 }
@@ -880,6 +900,12 @@ export function applyCommand(state, command) {
       return setSizes(state, command);
     case 'updateWindow':
       return updateWindow(state, command);
+    case 'maximizeGroup': {
+      const { id } = requireGroup(state, command.groupId);
+      return finish(state, state, id, state.nextId, id);
+    }
+    case 'restoreGroup':
+      return finish(state, state, state.activeGroupId, state.nextId, null);
     case 'load':
       return deserializeLayout(command.layout);
     default:

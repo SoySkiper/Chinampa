@@ -26,7 +26,7 @@ export function build(...commands) {
  * Dibuja el layout en una línea, para comparar árboles de un vistazo.
  *
  * - Grupo: `(a b*)`, con `*` en el panel a la vista.
- * - Grupo con el foco: `>(a*)`.
+ * - Grupo con el foco: `>(a*)`. Si además está maximizado: `>>(a*)`.
  * - Rama: `H[...]` si es horizontal y `V[...]` si es vertical.
  * - Layout principal vacío: `vacío`.
  * - Ventana: `w3{...}`, detrás del layout principal y en su orden.
@@ -43,7 +43,8 @@ export function sketch(state) {
       return `${node.orientation === 'horizontal' ? 'H' : 'V'}[${node.children.map(draw).join(' ')}]`;
     }
     const panels = node.panels.map((panel) => (panel.id === node.activePanelId ? `${panel.id}*` : panel.id));
-    return `${node.id === state.activeGroupId ? '>' : ''}(${panels.join(' ')})`;
+    const mark = node.id === state.maximizedGroupId ? '>>' : node.id === state.activeGroupId ? '>' : '';
+    return `${mark}(${panels.join(' ')})`;
   };
 
   const main = state.root ? draw(state.root) : 'vacío';
@@ -122,7 +123,7 @@ export function randomCommand(state, random, run) {
   };
 
   // Con pocos paneles se añade más; con muchos, se quita más.
-  const kind = panels.length === 0 ? 0 : panels.length > 14 ? 2 + random(1) : random(13);
+  const kind = panels.length === 0 ? 0 : panels.length > 14 ? 2 + random(1) : random(15);
 
   if (kind <= 1) {
     const id = `n${run}`;
@@ -180,6 +181,12 @@ export function randomCommand(state, random, run) {
   if (kind === 12 && windows.length > 0) {
     const changes = random(1) === 0 ? { x: random(600), y: random(400) } : { width: 100 + random(400) };
     return { command: { type: 'updateWindow', windowId: pick(windows).id, changes }, panelIds };
+  }
+  if (kind === 13) {
+    return { command: { type: 'maximizeGroup', groupId: pick(groups).id }, panelIds };
+  }
+  if (kind === 14) {
+    return { command: { type: 'restoreGroup' }, panelIds };
   }
   return { command: { type: 'setActivePanel', panelId: pick(panels).id }, panelIds };
 }
@@ -274,5 +281,9 @@ export function problems(state) {
   } else {
     check(state.activeGroupId === null, 'hay un grupo con el foco en un layout vacío');
   }
+  check(
+    state.maximizedGroupId === null || state.maximizedGroupId === state.activeGroupId,
+    'el grupo maximizado no es el que tiene el foco',
+  );
   return found;
 }
