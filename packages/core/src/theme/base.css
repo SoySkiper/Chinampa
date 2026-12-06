@@ -22,6 +22,8 @@
  *                             tiene el foco, contorno del foco de teclado y
  *                             borde del sitio donde caería lo que se arrastra.
  *   --dock-drop-bg            Fondo del sitio donde caería lo que se arrastra.
+ *   --dock-window-border-color  Color de la línea que rodea una ventana.
+ *   --dock-window-shadow      Sombra de una ventana.
  */
 
 /*
@@ -351,6 +353,42 @@
   color: var(--dock-tab-fg, #59636e);
 }
 
+/*
+ * Ventanas: flotan sobre el layout principal, cada una con su grid.
+ *
+ * El marco no tiene z-index, para no encerrar a los suyos en un nivel: el
+ * contenido de sus paneles vive fuera, en `.dock-panels`, y tiene que quedar
+ * entre el fondo de la ventana y sus sashes. El dock le da a cada marco su
+ * nivel en `--dock-window-z`, y de él salen tres: el fondo y los grupos, el
+ * contenido de los paneles (lo pone el dock, uno más) y los sashes (dos más).
+ * La ventana que está encima tiene los tres por encima de los de las demás.
+ *
+ * El marco que tiene el grupo con el foco lleva `dock-window-active`.
+ */
+.dock-window {
+  position: absolute;
+}
+
+/* Fondo, línea y sombra. La línea va por fuera: no le quita sitio al grid. */
+.dock-window::before {
+  position: absolute;
+  inset: 0;
+  z-index: var(--dock-window-z, 10);
+  content: '';
+  background: var(--dock-bg, #ffffff);
+  box-shadow:
+    0 0 0 1px var(--dock-window-border-color, var(--dock-separator-color, #d0d7de)),
+    var(--dock-window-shadow, 0 8px 24px rgb(31 35 40 / 24%));
+}
+
+.dock-window > .dock-grid > .dock-grid-cell {
+  z-index: var(--dock-window-z, 10);
+}
+
+.dock-window > .dock-grid > .dock-sash {
+  z-index: calc(var(--dock-window-z, 10) + 2);
+}
+
 /* Arrastrar y soltar */
 
 /* Mientras se arrastra, el puntero lo tiene el dock entero. */
@@ -360,13 +398,13 @@
 }
 
 /*
- * Sitio donde caería lo que se arrastra. Va por encima de los paneles y de los
- * sashes. El dock le da la posición y el tamaño del hueco; el relleno deja la
- * misma separación que tienen los grupos.
+ * Sitio donde caería lo que se arrastra. Va por encima de los paneles, de los
+ * sashes y de todas las ventanas. El dock le da la posición y el tamaño del
+ * hueco; el relleno deja la misma separación que tienen los grupos.
  */
 .dock-drop-overlay {
   position: absolute;
-  z-index: 2;
+  z-index: 100000;
   box-sizing: border-box;
   padding: calc(var(--dock-gap, 0px) / 2);
   pointer-events: none;
@@ -409,7 +447,7 @@
   position: absolute;
   top: 0;
   left: 0;
-  z-index: 3;
+  z-index: 100001;
   max-width: 200px;
   padding: 4px 10px;
   margin: 14px 0 0 14px;

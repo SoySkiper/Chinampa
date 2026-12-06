@@ -90,7 +90,7 @@ function setup({ layout = twoGroups(), insets = {}, size = [800, 600] } = {}) {
   const render = (width = current?.[0] ?? 800, height = current?.[1] ?? 600) => {
     current = [width, height];
     const { state } = model;
-    layer.render({ state, layout: state.root ? computeLayout(state.root, width, height, () => ({})) : null, width, height });
+    layer.render({ state, layout: state.root ? computeLayout(state.root, width, height, () => ({})) : null });
   };
   if (size) {
     render();
@@ -174,8 +174,6 @@ describe('PanelLayer', () => {
       layer.render({
         state: model.state,
         layout: computeLayout(/** @type {any} */ (model.state.root), 800, 600, () => ({})),
-        width: 800,
-        height: 600,
       });
 
       expect(layer.element.ownerDocument).toBe(otherDocument);
@@ -244,7 +242,7 @@ describe('PanelLayer', () => {
     it('sin layout todavía, no crea nada', () => {
       const { model, layer, createRenderer, render } = setup({ size: null });
 
-      layer.render({ state: model.state, layout: null, width: 0, height: 0 });
+      layer.render({ state: model.state, layout: null });
 
       expect(layer.element.childElementCount).toBe(0);
       expect(createRenderer).not.toHaveBeenCalled();
@@ -362,8 +360,6 @@ describe('PanelLayer', () => {
       layer.render({
         state: model.state,
         layout: computeLayout(/** @type {any} */ (model.state.root), 800, 600, () => ({})),
-        width: 800,
-        height: 600,
       });
 
       expect(seen).toEqual([[0, 0, 300, 600], [0], [300, 0, 500, 600], [0]]);
@@ -756,7 +752,7 @@ describe('PanelLayer', () => {
         const { state } = model;
         nested ||= depth > 0;
         depth += 1;
-        layer.render({ state, layout: computeLayout(/** @type {any} */ (state.root), 800, 600, () => ({})), width: 800, height: 600 });
+        layer.render({ state, layout: computeLayout(/** @type {any} */ (state.root), 800, 600, () => ({})) });
         depth -= 1;
       };
       model.onDidChange(render);
