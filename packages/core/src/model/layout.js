@@ -144,6 +144,9 @@ export class LayoutError extends Error {
  *   última.
  * @property {string | null} activeGroupId Grupo que tiene el foco. Solo es
  *   `null` si no hay ningún panel.
+ * @property {string | null} maximizedGroupId Grupo maximizado: quien pinta
+ *   el layout le da todo el sitio y oculta lo demás. Si no es `null`, es el
+ *   grupo con el foco: cuando el foco pasa a otro, deja de estarlo.
  * @property {number} nextId Contador con el que se generan los ids.
  */
 
@@ -410,9 +413,11 @@ export function createWindow(id, root, bounds) {
  * @param {number} nextId
  * @param {readonly LayoutWindow[]} [windows] Si el grupo con el foco está en
  *   una, pasa a ser la última.
+ * @param {string | null} [maximizedGroupId] Solo vale si es el grupo que
+ *   queda con el foco.
  * @returns {LayoutState}
  */
-export function createState(root, activeGroupId, nextId, windows = NO_WINDOWS) {
+export function createState(root, activeGroupId, nextId, windows = NO_WINDOWS, maximizedGroupId = null) {
   /** @param {LayoutNode} tree */
   const hasActive = (tree) => activeGroupId !== null && indexLayout(tree).nodes.get(activeGroupId)?.type === 'group';
 
@@ -442,7 +447,15 @@ export function createState(root, activeGroupId, nextId, windows = NO_WINDOWS) {
   } else if (!Object.isFrozen(windows)) {
     ordered = Object.freeze([...windows]);
   }
-  return Object.freeze({ root, windows: ordered, activeGroupId: active, nextId });
+  return Object.freeze({
+    root,
+    windows: ordered,
+    activeGroupId: active,
+    // Maximizar no sobrevive a un cambio de foco: lo que hay a la vista es
+    // siempre el grupo con el que se está trabajando.
+    maximizedGroupId: maximizedGroupId !== null && maximizedGroupId === active ? active : null,
+    nextId,
+  });
 }
 
 /** Layout sin paneles. */
@@ -648,6 +661,16 @@ export function getPanels(state) {
  */
 export function getActiveGroup(state) {
   return state.activeGroupId === null ? undefined : findGroup(state, state.activeGroupId);
+}
+
+/**
+ * Grupo maximizado, si lo hay.
+ *
+ * @param {LayoutState} state
+ * @returns {GroupNode | undefined}
+ */
+export function getMaximizedGroup(state) {
+  return state.maximizedGroupId === null ? undefined : findGroup(state, state.maximizedGroupId);
 }
 
 /**
