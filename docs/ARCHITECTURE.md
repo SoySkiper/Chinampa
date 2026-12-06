@@ -26,11 +26,11 @@ Cada capa solo usa las que tiene debajo.
 | --- | --- | --- |
 | Adaptadores | React y Vue, cada uno en su paquete | Sí |
 | API pública | `createDock()`, métodos y consultas del dock, eventos, `toJSON()` y `fromJSON()` | Sí |
-| Plugins | Floating, popout, maximize, teclado, deshacer y rehacer | Sí |
-| Dock y drag & drop | Grupos, cabeceras, paneles, drop targets y overlay | Sí |
+| Plugins | Gestos de las ventanas flotantes, popout, maximize, teclado, deshacer y rehacer | Sí |
+| Dock y drag & drop | Grupos, cabeceras, paneles, ventanas flotantes, drop targets y overlay | Sí |
 | Grid | Dos dimensiones: un hueco por grupo, colocado según el modelo | Sí |
 | Splitview | Una dimensión: sashes, tamaños, mínimos y máximos | Sí |
-| Modelo | Árbol del layout, comandos y JSON serializable | No |
+| Modelo | Árbol del layout, ventanas, comandos y JSON serializable | No |
 | Base | `Emitter`, `Disposable`, bus de mensajes | No |
 
 ## Principios
@@ -338,8 +338,8 @@ se exporta, en `packages/core/src/index.js`.
 7. **Una cabecera declara cómo se comporta su grupo** (`swap`), en lugar de
    que el dock lo deduzca de si hay pestañas.
 8. **Un solo canal para los errores ajenos.** Los de los renderers, las
-   cabeceras propias, `canDrop` y los listeners de los eventos van a
-   `onError`.
+   cabeceras propias, `canDrop`, los plugins y los listeners de los eventos
+   van a `onError`.
 9. **El formato del JSON tiene su propia versión** (`LAYOUT_VERSION`, hoy 1),
    que no es la del paquete. Añadir opciones opcionales no la cambia: un
    layout guardado se sigue cargando. Un cambio incompatible la subirá, y
@@ -414,6 +414,67 @@ El adaptador está en `packages/react/src`: `dock.js` es el componente,
 12. **React y el core son `peerDependencies`.** El paquete pesa 2,2 KB gzip,
     con un presupuesto de 3. Funciona con React 18 y 19.
 
+## Decisiones de las ventanas y los plugins
+
+Las ventanas están repartidas por las capas: los datos en `model/`, el pintado
+en `dock/window-layer.js` y su parte del arrastre en `dnd/`. Los plugins están
+en `packages/core/src/plugins/`.
+
+1. **Una ventana es parte del modelo, no de un plugin.** El estado tiene,
+   junto al árbol principal, una lista de ventanas, cada una con su árbol y
+   sus medidas. Se guardan con el layout y se manejan con los mismos comandos:
+   el destino `position: 'window'` abre una y `updateWindow` la mueve. El plan
+   dejaba las ventanas enteras en un plugin; se descartó porque un layout
+   guardado con ventanas no se podría cargar sin él.
+2. **El core pinta las ventanas y el plugin pone los gestos.** Pintarlas lo
+   necesita cualquiera que cargue un layout que las tenga. Moverlas y
+   cambiarles el tamaño con el ratón no lo usa todo el mundo, y va en
+   `floating`.
+3. **El orden de la lista es el orden de apilado**, y la ventana del grupo con
+   el foco es siempre la última. No hay un `z-index` que guardar ni un
+   comando para traer al frente: basta con dar el foco.
+4. **Las medidas del modelo son las que se pidieron.** El dock las ajusta al
+   pintar (`fitWindow`) para que la ventana quepa entera, y no las cambia.
+   Como los pesos de una rama, valen para cualquier tamaño del dock.
+5. **Cada ventana es otro `Grid` sobre el mismo modelo**, con su árbol como
+   raíz. Su marco es hijo directo de la raíz del dock. El contenido de sus
+   paneles sigue en la capa plana de siempre: pasar un panel a una ventana
+   solo cambia sus coordenadas y su nivel, así que un iframe no se recarga.
+   La vista de un grupo, en cambio, es de su grid: una cabecera propia se
+   crea de nuevo al cambiar de árbol.
+6. **El apilado se resuelve con niveles, no con contenedores.** El marco no
+   crea un contexto de apilado. Cada ventana ocupa tres niveles seguidos de la
+   raíz: el fondo y los grupos, el contenido de sus paneles, y los sashes y
+   las asas. Meter el contenido dentro del marco habría sido cambiarlo de
+   padre.
+7. **Las ventanas se sincronizan antes de que pinte el grid principal.** El
+   dock escucha al modelo antes que el grid y crea o retira los marcos; cuando
+   el grid principal avisa de su pintado, los huecos de todas las ventanas ya
+   están listos y la capa de paneles se coloca una sola vez.
+8. **Una ventana es un destino más del arrastre.** El destino se sigue
+   buscando en la geometría: primero en la ventana de más arriba que hay bajo
+   el puntero y, si no hay ninguna, en el layout principal. Una ventana que
+   solo contiene lo que se arrastra no cuenta: se ve lo que tiene debajo.
+9. **Un plugin es una función que recibe el dock y unos pocos puntos de
+   extensión** (`PluginContext`): decorar el marco de las ventanas y proponer
+   destinos al arrastre. No hay una clase que heredar ni acceso a las piezas
+   internas. Cada punto se añade cuando un plugin lo necesita.
+10. **Un plugin solo importa el core por su entrada pública** (`../index.js`)
+    y es una entrada aparte del paquete (`@chinampa/core/floating`). Quien no
+    lo importa no lo carga. El build mide cada entrada con su presupuesto: el
+    core, 25 KB gzip; `floating`, 2. Para que el core siga entero en
+    `dist/index.js`, sin un trozo compartido, el build usa
+    `preserveEntrySignatures: 'allow-extension'`.
+11. **Los gestos de `floating` despachan comandos del modelo.** Mover una
+    ventana o cambiarle el tamaño es un `updateWindow` por movimiento. Abrir
+    una al soltar es el `movePanel` o el `moveGroup` de siempre con otro
+    destino, y pasa por `canDrop`.
+12. **Mayús elige entre acoplar y flotar.** Sin ella, todo se arrastra como
+    antes y la cabecera de una ventana la mueve. Con ella, lo que se arrastra
+    cae en una ventana nueva, y la cabecera de una ventana arrastra su grupo
+    para acoplarlo. Es una tecla y no una zona porque cualquier punto del
+    dock ya es un destino de acople.
+
 ## Orden de construcción
 
 - [x] 1. Herramientas: monorepo, build, tipos, tests unitarios y e2e
@@ -425,7 +486,12 @@ El adaptador está en `packages/react/src`: `dock.js` es el componente,
 - [x] 7. Drag & drop
 - [x] 8. API pública, serialización y eventos
 - [x] 9. Adaptador de React
-- [ ] 10. Plugins: floating, maximize, accesibilidad y teclado, popout
+- [ ] 10. Plugins. Son cuatro trabajos distintos: cada uno va en su rama y
+      su pull request.
+  - [x] 10.1. Ventanas flotantes (`floating`) y sistema de plugins
+  - [ ] 10.2. Maximizar un grupo (`maximize`)
+  - [ ] 10.3. Accesibilidad y teclado
+  - [ ] 10.4. Ventanas popout
 
 ## Licencias
 
