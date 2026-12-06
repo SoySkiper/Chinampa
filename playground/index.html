@@ -48,6 +48,12 @@
         background: #eaeef2;
       }
 
+      .demo-toolbar button[aria-pressed='true'] {
+        color: #ffffff;
+        background: #0969da;
+        border-color: #0969da;
+      }
+
       .demo-toolbar button:disabled {
         color: #8c959f;
         cursor: default;
@@ -261,6 +267,16 @@
         title="Sacar el grupo activo a una ventana flotante. También: arrastrar una pestaña o una cabecera con Mayús"
       >
         Flotar
+      </button>
+      <button
+        type="button"
+        data-testid="maximize"
+        data-action="maximize"
+        data-needs-group
+        aria-pressed="false"
+        title="Darle todo el dock al grupo activo, o devolverlo a su sitio. También: doble clic en su cabecera"
+      >
+        Maximizar
       </button>
       <label title="Cabecera del grupo activo">
         Cabecera

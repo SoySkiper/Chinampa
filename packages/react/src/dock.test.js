@@ -169,6 +169,24 @@ describe('<Dock>', () => {
       expect(node.textContent).toBe('Mapa: 1');
     });
 
+    it('lo conserva mientras lo tapa un grupo maximizado, y cuando vuelve a verse', () => {
+      const { dock } = mountDock({ components: { texto: Contador } });
+      click(button('mapa'));
+      const node = button('mapa');
+
+      act(() => dock.maximizeGroup('der'));
+
+      expect(panelElement('mapa')?.classList.contains('dock-panel-hidden')).toBe(true);
+      expect(panelElement('camara')?.classList.contains('dock-panel-hidden')).toBe(false);
+      expect(button('mapa')).toBe(node);
+
+      act(() => dock.restoreGroup());
+
+      expect(panelElement('mapa')?.classList.contains('dock-panel-hidden')).toBe(false);
+      expect(button('mapa')).toBe(node);
+      expect(node.textContent).toBe('Mapa: 1');
+    });
+
     it('lo conserva detrás de otra pestaña y al cargar un layout que lo mantiene', () => {
       const { dock } = mountDock({ components: { texto: Contador } });
       click(button('mapa'));

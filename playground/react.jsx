@@ -1,5 +1,6 @@
-import { getPanels } from '@chinampa/core';
+import { getMaximizedGroup, getPanels } from '@chinampa/core';
 import { floating } from '@chinampa/core/floating';
+import { maximize } from '@chinampa/core/maximize';
 import '@chinampa/core/styles.css';
 import { Dock, useActivePanel, useBusEvent, useDock, useLayoutState } from '@chinampa/react';
 import { StrictMode, createContext, useContext, useEffect, useState } from 'react';
@@ -166,16 +167,28 @@ function Camara({ panel, dock }) {
 }
 
 /**
- * Cabecera propia de una cámara: su nombre y un botón que la cierra.
+ * Cabecera propia de una cámara: su nombre, un botón que la maximiza y otro
+ * que la cierra. Un doble clic en ella también la maximiza.
  *
  * @param {HeaderProps} props
  */
 function CabeceraCamara({ group, dock }) {
   const active = group.panels.find((panel) => panel.id === group.activePanelId);
+  // Qué grupo está maximizado es parte del estado del layout.
+  const maximized = useLayoutState((state) => state.maximizedGroupId === group.id);
 
   return (
     <div className="demo-camera-header">
       <span className="demo-camera-title">{active?.title}</span>
+      <button
+        type="button"
+        data-testid="camera-maximize"
+        aria-pressed={maximized}
+        title={maximized ? 'Devolver a su sitio' : 'Maximizar'}
+        onClick={() => (maximized ? dock.restoreGroup() : dock.maximizeGroup(group.id))}
+      >
+        {maximized ? '❐' : '□'}
+      </button>
       <button type="button" title={dock.labels.close} onClick={() => dock.removeGroup(group.id)}>
         ×
       </button>
@@ -187,8 +200,9 @@ const COMPONENTS = { contador: Contador, mapa: Mapa, direccion: Direccion, camar
 // No deja elegir entre varios paneles, así que su grupo intercambia.
 const HEADERS = { camara: { component: CabeceraCamara, swap: true } };
 
-// Ventanas flotantes. Los plugins se leen al montar el dock.
-const PLUGINS = [floating()];
+// Ventanas flotantes y maximizar con doble clic en la cabecera. Los plugins
+// se leen al montar el dock.
+const PLUGINS = [floating(), maximize()];
 
 /**
  * Lo que la barra dice del layout. Está fuera del dock: lo lee del que le da
@@ -199,11 +213,40 @@ const PLUGINS = [floating()];
 function Estado({ dock }) {
   const panels = useLayoutState(getPanels, dock);
   const active = useActivePanel(dock);
+  const maximized = useLayoutState(getMaximizedGroup, dock);
 
   return (
     <output className="demo-status" data-testid="status">
       {panels.length} paneles · activo: {active?.title ?? 'ninguno'}
+      {maximized ? ' (maximizado)' : ''}
     </output>
+  );
+}
+
+/**
+ * Botón de la barra que maximiza el grupo activo o lo devuelve a su sitio.
+ *
+ * @param {{ dock: DockHandle | null }} props
+ */
+function Maximizar({ dock }) {
+  const maximized = useLayoutState(getMaximizedGroup, dock);
+
+  const toggle = () => {
+    const group = dock?.activeGroup;
+    if (maximized) dock?.restoreGroup();
+    else if (group) dock?.maximizeGroup(group.id);
+  };
+
+  return (
+    <button
+      type="button"
+      data-testid="maximize"
+      aria-pressed={maximized !== undefined}
+      onClick={toggle}
+      title="Darle todo el dock al grupo activo, o devolverlo a su sitio. También: doble clic en su cabecera"
+    >
+      Maximizar
+    </button>
   );
 }
 
@@ -254,6 +297,7 @@ function App() {
           >
             Flotar
           </button>
+          <Maximizar dock={dock} />
           <button type="button" data-testid="theme" onClick={() => setTema(tema === 'claro' ? 'oscuro' : 'claro')}>
             Tema: {tema}
           </button>
