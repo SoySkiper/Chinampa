@@ -3,13 +3,17 @@
 Motor de docking propio: paneles que se dividen, se agrupan en pestañas y se
 mueven con drag & drop.
 
-Estado: paso 7 de 10 (drag & drop). `createDock` monta un dock completo:
-reparte el espacio entre grupos con separadores arrastrables, pone a cada
-grupo sus pestañas (o la cabecera que elijas, o ninguna) y pinta cada panel
-con tu componente. Los paneles y los grupos se mueven arrastrándolos, con
-ratón o con el dedo. El layout es un árbol de datos que se cambia con comandos
-y se guarda como JSON. El diseño y el orden de construcción están en
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Estado: paso 8 de 10 (API pública), versión 0.1.0. `createDock` monta un dock
+completo: reparte el espacio entre grupos con separadores arrastrables, pone a
+cada grupo sus pestañas (o la cabecera que elijas, o ninguna) y pinta cada
+panel con tu componente. Los paneles y los grupos se mueven arrastrándolos,
+con ratón o con el dedo. El layout se cambia con los métodos del dock, avisa
+de sus cambios con eventos y se guarda como JSON. El diseño y el orden de
+construcción están en [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+La API pública es lo que exporta `@chinampa/core` y describe este documento,
+junto con las clases `dock-*`, las variables `--dock-*` y el formato del JSON.
+Mientras la versión sea 0.x, un cambio incompatible sube el segundo número.
 
 ## Requisitos
 
@@ -59,7 +63,7 @@ import { createDock } from '@chinampa/core';
 import '@chinampa/core/styles.css';
 
 const dock = createDock(document.getElementById('app'), {
-  // Layout inicial: escrito a mano, o el que devolvió `dock.model.toJSON()`.
+  // Layout inicial: escrito a mano, o el que devolvió `dock.toJSON()`.
   layout: {
     version: 1,
     root: {
@@ -90,15 +94,92 @@ const dock = createDock(document.getElementById('app'), {
   },
 });
 
-// El layout se cambia con comandos y se guarda como JSON.
-dock.model.dispatch({ type: 'addPanel', panel: { id: 'eventos', component: 'list', title: 'Eventos' } });
-localStorage.setItem('layout', JSON.stringify(dock.model));
+// El layout se cambia con los métodos del dock...
+dock.addPanel({ id: 'eventos', component: 'list', title: 'Eventos' }, { position: 'bottom' });
+
+// ...y se guarda como JSON cada vez que cambia.
+dock.onDidLayoutChange(() => localStorage.setItem('layout', JSON.stringify(dock)));
 
 dock.dispose();
 ```
 
 El dock ocupa todo su contenedor, que tiene que tener un tamaño, y sigue sus
 cambios por su cuenta.
+
+### API del dock
+
+Cada método aplica un cambio al layout y lo pinta. Si no se puede aplicar,
+por ejemplo porque el panel no existe, lanza `LayoutError` y no cambia nada.
+
+| Método | Qué hace |
+| --- | --- |
+| `addPanel(panel, options?)` | Añade un panel y lo devuelve, con el id que se le haya generado si no traía uno. Sin opciones va al grupo activo. |
+| `removePanel(panelId)` | Quita un panel. Si era el único de su grupo, el grupo desaparece. |
+| `movePanel(panelId, target?)` | Mueve un panel a otro grupo, a otra posición o a un hueco nuevo. |
+| `swapPanels(panelId, withPanelId)` | Intercambia dos paneles: cada uno ocupa el sitio del otro. |
+| `updatePanel(panelId, changes)` | Cambia el título, el componente o los parámetros de un panel. |
+| `setActivePanel(panelId)` | Pone un panel a la vista y da el foco a su grupo. |
+| `moveGroup(groupId, target?)` | Mueve un grupo entero, o pasa sus paneles a otro grupo. |
+| `swapGroups(groupId, withGroupId)` | Intercambia dos grupos de sitio, sin cambiar el reparto del espacio. |
+| `updateGroup(groupId, changes)` | Cambia la cabecera o los límites de tamaño de un grupo. |
+| `removeGroup(groupId)` | Quita un grupo con todos sus paneles. |
+| `setActiveGroup(groupId)` | Da el foco a un grupo. |
+| `fromJSON(layout)` | Sustituye el layout entero por uno guardado o escrito a mano. |
+
+El destino de `addPanel`, `movePanel` y `moveGroup` es
+`{ groupId, position, index }`:
+
+- `position` es `center` (por defecto), `left`, `right`, `top` o `bottom`.
+  Con `center` el panel entra en el grupo; con un borde, ocupa un hueco nuevo
+  a ese lado.
+- Sin `groupId`, `center` se refiere al grupo con el foco y un borde se
+  refiere al layout entero.
+- `index` es la posición entre los paneles del grupo, solo con `center`.
+- `addPanel` admite además `activate: false`, para añadir el panel sin
+  ponerlo a la vista ni mover el foco.
+
+| Consulta | Qué devuelve |
+| --- | --- |
+| `findPanel(panelId)` | `{ panel, group, index }`, o `undefined` si no existe. |
+| `findGroup(groupId)` | El grupo, o `undefined`. |
+| `panels` | Todos los paneles, en el orden de sus grupos. |
+| `groups` | Los grupos, de izquierda a derecha y de arriba abajo. |
+| `activePanel` | El panel a la vista en el grupo con el foco. Solo falta si el dock está vacío. |
+| `activeGroup` | El grupo con el foco. |
+| `toJSON()` | El layout listo para guardar. Es lo que usa `JSON.stringify(dock)`. |
+
+Los paneles y los grupos que devuelven son datos inmutables: una foto del
+layout en ese momento. Para cambiarlos se usan los métodos.
+
+| Evento | Cuándo se emite | Recibe |
+| --- | --- | --- |
+| `onDidAddPanel` | Un panel entra en el dock: se añade, se suelta desde fuera o llega con un layout cargado. | `{ panel }` |
+| `onDidRemovePanel` | Un panel sale del dock. Moverlo de grupo no lo saca. | `{ panel }` |
+| `onDidActivePanelChange` | El panel activo es otro: cambia la pestaña a la vista o el grupo con el foco. | `{ panel, previous }` |
+| `onDidLayoutChange` | Cambia cualquier cosa del layout. Es el momento de guardarlo. | `{ state, previous, command }` |
+
+```js
+const subscription = dock.onDidActivePanelChange(({ panel, previous }) => {
+  if (previous?.component === 'camera') pause(previous.params.cameraId);
+  if (panel?.component === 'camera') play(panel.params.cameraId);
+});
+
+subscription.dispose(); // deja de escuchar
+```
+
+- Los eventos llegan con el cambio ya pintado, y en ese orden: los paneles
+  que salen, los que entran, el panel activo y el cambio de layout.
+- Al cargar otro layout solo salen y entran los paneles que no están en los
+  dos: los que siguen, por su id, conservan su contenido.
+- Desmontar el dock con `dispose()` no emite nada.
+
+El resto del dock: `element`, `model`, `bus`, `labels`, `locked`,
+`dragAndDrop`, `startDrag()` y `dispose()`. Donde no hay `ResizeObserver`, su
+tamaño se da con `dock.layout(width, height)`.
+
+`dock.model` es la capa de debajo, para quien la necesite: el estado inmutable
+del layout y los mismos cambios escritos como datos. Está en
+[Modelo del layout](#modelo-del-layout).
 
 ### Paneles
 
@@ -144,8 +225,8 @@ const dock = createDock(container, {
 });
 
 // Un grupo elige la suya en el layout (`{ type: 'group', header: 'camera', ... }`)
-// o después, con un comando:
-dock.model.dispatch({ type: 'updateGroup', groupId, changes: { header: 'camera' } });
+// o después:
+dock.updateGroup(groupId, { header: 'camera' });
 ```
 
 - Con `tabs`, pulsar una pestaña pone su panel a la vista. Su botón, o el
@@ -154,10 +235,41 @@ dock.model.dispatch({ type: 'updateGroup', groupId, changes: { header: 'camera' 
   mosaico de cámaras.
 - Una cabecera propia devuelve `element` y, si los necesita, `update(group)`
   y `dispose()`.
+- Con `swap: true`, una cabecera propia hace que su grupo intercambie en
+  lugar de apilar, como uno sin cabecera. Es lo que conviene a una cabecera
+  que no deja elegir entre varios paneles, como la barra de título de una
+  cámara: `return { element, swap: true, update: render }`.
 - El alto de la cabecera es CSS (`--dock-header-height`, o una regla sobre
   `.dock-group-header`). El dock mide dónde queda el contenido: no hay que
   decírselo.
 - La cabecera de un grupo se guarda con el layout.
+
+### Tamaño de los grupos
+
+Cada grupo mide al menos `minimumGroupWidth` × `minimumGroupHeight`, las
+opciones del dock. Un grupo puede tener sus propios límites, en píxeles, que
+cuentan todo su hueco, cabecera incluida:
+
+```js
+// En el layout: una barra lateral que no baja de 200 px ni pasa de 400.
+{ type: 'group', minimumWidth: 200, maximumWidth: 400, panels: [/* ... */] }
+
+// O después. Con el mínimo igual al máximo, el ancho queda fijo.
+dock.updateGroup(groupId, { minimumWidth: 280, maximumWidth: 280 });
+
+// `undefined` quita el límite: el grupo vuelve a los del dock.
+dock.updateGroup(groupId, { minimumWidth: undefined, maximumWidth: undefined });
+```
+
+- Las opciones son `minimumWidth`, `maximumWidth`, `minimumHeight` y
+  `maximumHeight`. Se guardan con el layout y acompañan al grupo cuando se
+  mueve.
+- Un grupo de tamaño fijo no cambia al arrastrar sus sashes ni al cambiar el
+  tamaño del dock: el espacio se lo reparten los demás.
+- Los límites mandan sobre el tamaño del dock. Si no da para los mínimos de
+  todos, los grupos se salen por la derecha o por abajo: conviene que su
+  contenedor tenga un tamaño mínimo. Y si todos los grupos de una fila tienen
+  máximo y sobra sitio, el resto queda vacío.
 
 ### Arrastrar y soltar
 
@@ -175,7 +287,8 @@ se arrastra. El layout solo cambia al soltar, con un único comando.
 | --- | --- |
 | Sobre una cabecera | Entra en ese grupo. Entre dos pestañas, en esa posición. |
 | En el centro de un grupo | Entra en ese grupo, detrás de sus paneles. |
-| En el centro de un grupo sin cabecera | Se intercambia con lo que hay: cada uno ocupa el sitio del otro. |
+| En el centro de un grupo sin cabecera, o con una cabecera que pide `swap` | Se intercambia con lo que hay: cada uno ocupa el sitio del otro. |
+| Sobre una cabecera que pide `swap` | Lo mismo: se intercambia con lo que hay en ese grupo. |
 | Cerca de un lado de un grupo (la cuarta parte de su ancho o de su alto) | Ocupa un hueco nuevo a ese lado. |
 | A menos de 16 px de un borde del dock | Ocupa un hueco nuevo a ese lado del layout entero. |
 | Fuera del dock, o después de pulsar Escape | Nada: el arrastre se cancela. |
@@ -184,6 +297,8 @@ se arrastra. El layout solo cambia al soltar, con un único comando.
   de elegir entre ellos. Por eso en un mosaico, al soltar una cámara sobre
   otra, las dos se intercambian y la cuadrícula no cambia. Un panel nuevo no
   tiene con qué intercambiarse: solo cabe a los lados.
+- Una cabecera propia que tampoco deja elegir entre paneles consigue lo mismo
+  devolviendo `swap: true`. Las pestañas siempre apilan.
 - Sobre una cabecera manda la cabecera, también junto al borde del dock.
 - El contenido no se recarga al soltarlo, y el arrastre pasa por encima de
   los iframes sin perderse.
@@ -239,6 +354,27 @@ cameraList.addEventListener('pointerdown', (event) => {
   puede cambiar después con `dock.dragAndDrop`. No depende de `locked`, que
   solo bloquea los sashes.
 
+`canDrop` decide dónde se puede soltar. Recibe lo que se arrastra y el
+comando que se aplicaría al soltarlo; si no devuelve `true`, ese destino ni se
+enseña ni admite soltar. Un mosaico fijo, en el que las cámaras cambian de
+sitio pero no abren huecos nuevos ni se añaden desde fuera:
+
+```js
+const dock = createDock(container, {
+  header: 'none',
+  canDrop: ({ command }) => command.type === 'swapPanels' || command.type === 'swapGroups',
+});
+```
+
+- `source` es lo que se arrastra: `{ panelId }`, `{ groupId }` o `{ panel }`.
+- `command` es uno de los [comandos del modelo](#modelo-del-layout):
+  `movePanel`, `moveGroup` y `addPanel` llevan el destino en `command.target`,
+  y `swapPanels` y `swapGroups`, los dos ids.
+- Se consulta cuando cambia el destino, no con cada movimiento del puntero,
+  así que puede hacer sus cuentas sin miedo. Si lanza, el error va a `onError`
+  y ese destino queda vetado.
+- Solo afecta al arrastre: los métodos del dock no la consultan.
+
 ### Opciones del dock
 
 | Opción | Qué hace | Por defecto |
@@ -249,14 +385,11 @@ cameraList.addEventListener('pointerdown', (event) => {
 | `headers` | Cabeceras propias, por nombre. | `{}` |
 | `locked` | Impide arrastrar los sashes. También es `dock.locked`. | `false` |
 | `dragAndDrop` | Permite arrastrar paneles y grupos. También es `dock.dragAndDrop`. | `true` |
-| `minimumGroupWidth`, `minimumGroupHeight` | Tamaño mínimo de un grupo, en píxeles. | `100`, `80` |
+| `canDrop` | Decide dónde se puede soltar lo que se arrastra. | En cualquier sitio |
+| `minimumGroupWidth`, `minimumGroupHeight` | Tamaño mínimo de los grupos que no traen el suyo, en píxeles. | `100`, `80` |
 | `labels` | Textos del dock. Hoy, `{ close }`. | `{ close: 'Cerrar' }` |
 | `className` | Clases CSS adicionales para el elemento raíz. | Ninguna |
-| `onError` | Recibe los errores de componentes y cabeceras propias. | Se relanzan como errores no capturados |
-
-El dock devuelto tiene `element`, `model`, `bus`, `labels`, `locked`,
-`dragAndDrop`, `startDrag()` y `dispose()`. Donde no hay `ResizeObserver`, su
-tamaño se da con `dock.layout(width, height)`.
+| `onError` | Recibe los errores de componentes, cabeceras propias, `canDrop` y listeners de los eventos. | Se relanzan como errores no capturados |
 
 ### Comunicación entre paneles
 
@@ -322,9 +455,15 @@ new ResizeObserver(() => {
 
 ### Modelo del layout
 
+Es la capa de debajo del dock. Sus métodos bastan para el uso normal; el
+modelo sirve para tratar los cambios como datos (registrarlos, validarlos,
+aplicarlos a un estado sin pintarlo) o para usar el layout sin dock.
+
 `LayoutModel` guarda el layout como un árbol de datos: grupos de paneles y
 ramas que reparten el espacio entre sus hijos. No toca el DOM. El estado es
-inmutable y solo cambia con comandos, que son objetos de datos planos.
+inmutable y solo cambia con comandos, que son objetos de datos planos. Cada
+método del dock despacha uno: `dock.movePanel(id, target)` es
+`dock.model.dispatch({ type: 'movePanel', panelId: id, target })`.
 
 ```js
 import { LayoutModel, findPanel } from '@chinampa/core';
@@ -360,22 +499,16 @@ model.fromJSON(JSON.parse(localStorage.getItem('layout')));
 | `updatePanel` | Cambia el título, el componente o los parámetros de un panel. |
 | `moveGroup` | Mueve un grupo entero, o pasa sus paneles a otro grupo. |
 | `swapGroups` | Intercambia dos grupos de sitio, sin cambiar el reparto del espacio. |
-| `updateGroup` | Cambia opciones de un grupo, como su cabecera. |
+| `updateGroup` | Cambia opciones de un grupo: su cabecera o sus límites de tamaño. |
 | `removeGroup` | Quita un grupo con todos sus paneles. |
 | `setActivePanel` | Pone un panel a la vista y da el foco a su grupo. |
 | `setActiveGroup` | Da el foco a un grupo. |
 | `setSizes` | Fija el reparto del espacio entre los hijos de una rama. |
 | `load` | Sustituye el layout entero. |
 
-El destino de `addPanel`, `movePanel` y `moveGroup` es
-`target: { groupId, position, index }`:
-
-- `position` es `center` (por defecto), `left`, `right`, `top` o `bottom`.
-  Con `center` el panel entra en el grupo; con un borde, ocupa un hueco nuevo
-  a ese lado.
-- Sin `groupId`, `center` se refiere al grupo con el foco y un borde se
-  refiere al layout entero.
-- `index` es la posición entre los paneles del grupo, solo con `center`.
+El destino de `addPanel`, `movePanel` y `moveGroup` va en
+`target: { groupId, position, index }`, con el mismo significado que en los
+[métodos del dock](#api-del-dock).
 
 Los intercambios no llevan destino, sino los dos ids:
 `{ type: 'swapPanels', panelId, withPanelId }` y
@@ -383,7 +516,21 @@ Los intercambios no llevan destino, sino los dos ids:
 que recibe el foco. Sirven para reordenar un mosaico sin cambiar su
 cuadrícula.
 
-Un comando que no es válido lanza `LayoutError` y no cambia nada.
+Un comando que no es válido lanza `LayoutError` y no cambia nada. Su `code`
+dice por qué: `unknown-panel`, `unknown-group`, `unknown-branch`,
+`duplicate-id`, `invalid-command` o `invalid-layout`.
+
+El estado se consulta con funciones puras, las mismas que usa el dock:
+`findPanel`, `findGroup`, `findBranch`, `getPanels`, `getGroups`,
+`getActivePanel` y `getActiveGroup`, todas con el estado como primer
+argumento. `applyCommand(state, command)` calcula el estado que resultaría de
+un comando sin tocar ningún modelo.
+
+El JSON de un layout lleva `version: 1`, la versión del formato. Las opciones
+que se añadan al formato serán opcionales, así que un layout guardado hoy se
+seguirá cargando. Si algún día el formato cambia de forma incompatible, la
+versión subirá y el paquete sabrá leer las anteriores. Un layout con una
+versión que el paquete no conoce se rechaza con `invalid-layout`.
 
 Un layout inicial se puede escribir a mano. Los ids, los pesos y el foco que
 falten se deducen. Por ejemplo, un mosaico de 2 × 2 cámaras:
