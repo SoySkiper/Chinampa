@@ -299,6 +299,36 @@ export class DragController {
   }
 
   /**
+   * Comando con el que `source` iría a `target`, como si se arrastrara
+   * hasta allí y se soltara: en el centro de un grupo que intercambia en
+   * lugar de apilar es un intercambio, y la última palabra la tiene
+   * `canDrop`. Sirve para mover con otro gesto que no sea el puntero.
+   *
+   * @param {DragSource} source
+   * @param {LayoutTarget} [target]
+   * @returns {LayoutCommand | undefined} `undefined` si no se puede: el
+   *   arrastre está desactivado, `source` no está en el layout, el comando no
+   *   vale o `canDrop` dice que no.
+   */
+  resolve(source, target = {}) {
+    if (this.#disposed || !this.#enabled || !this.#exists(source)) return undefined;
+
+    const { state } = this.#host.model;
+    const center = target.position === undefined || target.position === 'center';
+    const group = center && target.groupId !== undefined ? findGroup(state, target.groupId) : undefined;
+    /** @type {LayoutCommand | undefined} */
+    let swap;
+    if (group && this.#host.getGroupView(group.id)?.swaps) {
+      // Un panel nuevo no tiene con qué intercambiarse.
+      if ('panel' in source) return undefined;
+      swap = swapFor(source, group);
+    }
+
+    const command = swap ?? commandFor(source, target);
+    return this.#apply(source, state, command) ? command : undefined;
+  }
+
+  /**
    * Añade quien decide el destino antes que el dock. Se les pregunta en el
    * orden en que se añadieron, y vale el primero que proponga uno.
    *
@@ -547,6 +577,27 @@ export class DragController {
    * @returns {Drop | null}
    */
   #dropFor(source, state, command, mark, ask = true) {
+    const next = this.#apply(source, state, command, ask);
+    if (!next) return null;
+
+    // El grupo en el que cae lo que se arrastra es el que recibe el foco.
+    const id = next.activeGroupId;
+    const landing =
+      id === null ? undefined : (this.#host.rectOf?.(next, id) ?? this.#host.layoutOf(next)?.groups.get(id));
+    const rect = mark ?? landing;
+    return rect ? { command, rect, insert: mark !== null } : null;
+  }
+
+  /**
+   * Estado que dejaría ese comando, si vale y se puede soltar con él.
+   *
+   * @param {DragSource} source
+   * @param {LayoutState} state
+   * @param {LayoutCommand} command
+   * @param {boolean} [ask] Con `false` no se consulta `canDrop`.
+   * @returns {LayoutState | null}
+   */
+  #apply(source, state, command, ask = true) {
     /** @type {LayoutState} */
     let next;
     try {
@@ -555,14 +606,7 @@ export class DragController {
       // Por ejemplo, un panel nuevo con un id que ya está en el layout.
       return null;
     }
-    if (ask && this.#host.canDrop && !this.#host.canDrop({ source, command })) return null;
-
-    // El grupo en el que cae lo que se arrastra es el que recibe el foco.
-    const id = next.activeGroupId;
-    const landing =
-      id === null ? undefined : (this.#host.rectOf?.(next, id) ?? this.#host.layoutOf(next)?.groups.get(id));
-    const rect = mark ?? landing;
-    return rect ? { command, rect, insert: mark !== null } : null;
+    return ask && this.#host.canDrop && !this.#host.canDrop({ source, command }) ? null : next;
   }
 
   /** Recoge el arrastre: suelta el puntero y quita del DOM lo que se enseñaba. */

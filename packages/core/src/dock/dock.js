@@ -23,6 +23,7 @@ import { WindowLayer } from './window-layer.js';
 /** @typedef {import('../dnd/drag-controller.js').DragSource} DragSource */
 /** @typedef {import('../dnd/drag-controller.js').DropCandidate} DropCandidate */
 /** @typedef {import('../dnd/drag-controller.js').DropResolver} DropResolver */
+/** @typedef {import('../grid/geometry.js').Rect} Rect */
 /** @typedef {import('../grid/grid.js').GridGroupView} GridGroupView */
 /** @typedef {import('../grid/grid.js').GridRender} GridRender */
 /** @typedef {import('../lifecycle/disposable.js').Disposable} Disposable */
@@ -74,6 +75,17 @@ import { WindowLayer } from './window-layer.js';
  * @property {(resolver: DropResolver) => Disposable} addDropResolver Decide
  *   dónde cae lo que se arrastra antes que el dock: por ejemplo, en una
  *   ventana nueva si Mayús está pulsada.
+ * @property {(source: DragSource, target?: LayoutTarget) => LayoutCommand | undefined} resolveDrop
+ *   Comando con el que algo iría a ese destino, como si se arrastrara hasta
+ *   allí y se soltara: en el centro de un grupo que intercambia en lugar de
+ *   apilar es un intercambio, y la última palabra la tiene `canDrop`.
+ *   `undefined` si no se puede, o si `dragAndDrop` es `false`. Es con lo
+ *   que se mueve algo con otro gesto, como el teclado, sin saltarse lo que
+ *   el dock permite.
+ * @property {(groupId: string) => Rect | undefined} rectOf Hueco de un grupo
+ *   que está a la vista, en píxeles desde la esquina del dock. `undefined`
+ *   si no lo está, porque lo tapa el grupo maximizado, o si el dock aún no
+ *   tiene tamaño.
  * @property {(error: unknown) => void} onError Donde el dock entrega los
  *   errores del código que no es suyo.
  */
@@ -592,6 +604,8 @@ export function createDock(container, options = {}) {
     decorateWindows: (decorator) => layers.decorate(decorator),
     // Si falla, no propone nada y decide el dock.
     addDropResolver: (resolver) => drag.addResolver((query) => safely(() => resolver(query), onError)),
+    resolveDrop: (source, target) => drag.resolve(source, target),
+    rectOf: (groupId) => lastRender?.layout?.groups.get(groupId) ?? layers.rectOf(model.state, groupId),
     onError,
   };
 

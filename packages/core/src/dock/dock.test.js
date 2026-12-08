@@ -2410,3 +2410,172 @@ describe('createDock y el teclado: sashes', () => {
     expect(sashes.map((sash) => sash.tabIndex)).toEqual([0, 0]);
   });
 });
+
+describe('createDock: mover sin el puntero', () => {
+  /**
+   * Dock con un plugin que solo se queda con su contexto.
+   *
+   * @param {Parameters<typeof setup>[0]} [options]
+   */
+  function withContext(options = {}) {
+    /** @type {PluginContext | undefined} */
+    let context;
+    const result = setup({ ...options, plugins: [(received) => void (context = received)] });
+    if (!context) throw new Error('El plugin no ha recibido su contexto');
+    return { ...result, context };
+  }
+
+  describe('resolveDrop', () => {
+    it('da el comando con el que un panel iría a ese destino, sin despacharlo', () => {
+      const { dock, context } = withContext();
+
+      const command = context.resolveDrop({ panelId: 'lista' }, { groupId: 'der', index: 0 });
+
+      expect(command).toEqual({ type: 'movePanel', panelId: 'lista', target: { groupId: 'der', index: 0 } });
+      expect(sketch(dock.model.state)).toBe('H[>(mapa* lista) (camara*)]');
+    });
+
+    it('vale para un grupo y para un panel nuevo', () => {
+      const { context } = withContext();
+
+      expect(context.resolveDrop({ groupId: 'der' }, { position: 'left' })).toEqual({
+        type: 'moveGroup',
+        groupId: 'der',
+        target: { position: 'left' },
+      });
+      expect(context.resolveDrop({ panel: { id: 'nuevo' } }, { groupId: 'izq' })).toEqual({
+        type: 'addPanel',
+        panel: { id: 'nuevo' },
+        target: { groupId: 'izq' },
+      });
+    });
+
+    it('sin destino, es el grupo que tiene el foco', () => {
+      const { context } = withContext();
+
+      expect(context.resolveDrop({ panelId: 'camara' })).toEqual({ type: 'movePanel', panelId: 'camara', target: {} });
+    });
+
+    it('en el centro de un grupo que intercambia en lugar de apilar, es un intercambio', () => {
+      const { dock, context } = withContext();
+      dock.updateGroup('der', { header: 'none' });
+
+      expect(context.resolveDrop({ panelId: 'lista' }, { groupId: 'der' })).toEqual({
+        type: 'swapPanels',
+        panelId: 'lista',
+        withPanelId: 'camara',
+      });
+      expect(context.resolveDrop({ groupId: 'izq' }, { groupId: 'der' })).toEqual({
+        type: 'swapGroups',
+        groupId: 'izq',
+        withGroupId: 'der',
+      });
+      // A sus lados se sigue pudiendo dejar algo.
+      expect(context.resolveDrop({ panelId: 'lista' }, { groupId: 'der', position: 'top' })?.type).toBe('movePanel');
+      // Un panel nuevo no tiene con qué intercambiarse.
+      expect(context.resolveDrop({ panel: { id: 'nuevo' } }, { groupId: 'der' })).toBeUndefined();
+    });
+
+    it('`canDrop` tiene la última palabra', () => {
+      const canDrop = vi.fn((/** @type {import('../dnd/drag-controller.js').DropCandidate} */ candidate) => {
+        return candidate.command.type !== 'movePanel';
+      });
+      const { context } = withContext({ canDrop });
+
+      expect(context.resolveDrop({ panelId: 'lista' }, { groupId: 'der' })).toBeUndefined();
+      expect(canDrop).toHaveBeenCalledWith({
+        source: { panelId: 'lista' },
+        command: { type: 'movePanel', panelId: 'lista', target: { groupId: 'der' } },
+      });
+      expect(context.resolveDrop({ groupId: 'izq' }, { groupId: 'der' })?.type).toBe('moveGroup');
+    });
+
+    it('si `canDrop` falla, no se puede, y el error va a `onError`', () => {
+      const error = new Error('canDrop roto');
+      const { context, onError } = withContext({
+        canDrop: () => {
+          throw error;
+        },
+      });
+
+      expect(context.resolveDrop({ panelId: 'lista' }, { groupId: 'der' })).toBeUndefined();
+      expect(onError).toHaveBeenCalledWith(error);
+    });
+
+    it('no hay comando para lo que no está en el layout ni para un destino que no vale', () => {
+      const { context } = withContext();
+
+      expect(context.resolveDrop({ panelId: 'fantasma' }, { groupId: 'der' })).toBeUndefined();
+      expect(context.resolveDrop({ groupId: 'fantasma' }, { groupId: 'der' })).toBeUndefined();
+      expect(context.resolveDrop({ panelId: 'lista' }, { groupId: 'fantasma' })).toBeUndefined();
+      // Un panel nuevo con un id que ya está en el layout.
+      expect(context.resolveDrop({ panel: { id: 'mapa' } }, { groupId: 'der' })).toBeUndefined();
+    });
+
+    it('con `dragAndDrop` en false no se mueve nada, tampoco así', () => {
+      const { dock, context } = withContext();
+
+      dock.dragAndDrop = false;
+      expect(context.resolveDrop({ panelId: 'lista' }, { groupId: 'der' })).toBeUndefined();
+
+      dock.dragAndDrop = true;
+      expect(context.resolveDrop({ panelId: 'lista' }, { groupId: 'der' })).toBeDefined();
+    });
+
+    it('no hace falta que el dock tenga tamaño', () => {
+      const { context } = withContext({ size: null });
+
+      expect(context.resolveDrop({ panelId: 'lista' }, { groupId: 'der' })).toBeDefined();
+    });
+  });
+
+  describe('rectOf', () => {
+    it('da el hueco de un grupo, en píxeles desde la esquina del dock', () => {
+      const { context } = withContext();
+
+      expect(context.rectOf('izq')).toEqual({ x: 0, y: 0, width: 300, height: 600 });
+      expect(context.rectOf('der')).toEqual({ x: 300, y: 0, width: 500, height: 600 });
+    });
+
+    it('sigue a los cambios del layout y del tamaño', () => {
+      const { dock, context } = withContext();
+
+      dock.layout(400, 300);
+      expect(context.rectOf('der')).toEqual({ x: 150, y: 0, width: 250, height: 300 });
+
+      dock.removeGroup('izq');
+      expect(context.rectOf('der')).toEqual({ x: 0, y: 0, width: 400, height: 300 });
+      expect(context.rectOf('izq')).toBeUndefined();
+    });
+
+    it('el de un grupo que está en una ventana cuenta desde la esquina del dock', () => {
+      const { dock, context } = withContext();
+
+      dock.moveGroup('der', { position: 'window', bounds: { x: 100, y: 50, width: 400, height: 300 } });
+
+      expect(context.rectOf('der')).toEqual({ x: 100, y: 50, width: 400, height: 300 });
+      expect(context.rectOf('izq')).toEqual({ x: 0, y: 0, width: 800, height: 600 });
+    });
+
+    it('con un grupo maximizado, solo él tiene hueco: el dock entero', () => {
+      const { dock, context } = withContext();
+
+      dock.maximizeGroup('der');
+
+      expect(context.rectOf('der')).toEqual({ x: 0, y: 0, width: 800, height: 600 });
+      expect(context.rectOf('izq')).toBeUndefined();
+    });
+
+    it('mientras el dock no tiene tamaño, ninguno tiene hueco', () => {
+      const { context } = withContext({ size: null });
+
+      expect(context.rectOf('izq')).toBeUndefined();
+    });
+
+    it('no hay hueco para un grupo que no existe', () => {
+      const { context } = withContext();
+
+      expect(context.rectOf('fantasma')).toBeUndefined();
+    });
+  });
+});
