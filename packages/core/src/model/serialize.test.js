@@ -83,6 +83,7 @@ describe('deserializeLayout', () => {
       root: null,
       windows: [],
       activeGroupId: null,
+      maximizedGroupId: null,
       nextId: 8,
     });
   });

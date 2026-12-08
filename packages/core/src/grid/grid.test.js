@@ -851,3 +851,206 @@ function findBranchSizes(model, id) {
   if (found?.type !== 'branch') throw new Error(`No hay ninguna rama "${id}" bajo la raíz`);
   return found.sizes;
 }
+
+describe('grupo maximizado', () => {
+  /**
+   * `H[a b]` y, en la ventana `w1`, `V[c d]` con `c` de 100 de alto.
+   *
+   * @returns {LayoutInput}
+   */
+  const withWindow = () => ({
+    version: 1,
+    root: branch('root', 'horizontal', [group('a'), group('b')]),
+    windows: [{ id: 'w1', root: branch('col', 'vertical', [group('c'), group('d')], [100, 200]) }],
+  });
+
+  /** @param {LayoutState} state */
+  const windowRoot = (state) => findWindow(state, 'w1')?.root ?? null;
+
+  /** @param {Grid} grid */
+  const hiddenIds = (grid) =>
+    [...grid.element.querySelectorAll('.dock-grid-cell-hidden')].map((element) => element.getAttribute('data-group-id'));
+
+  /** @param {Grid} grid */
+  const maximizedIds = (grid) =>
+    [...grid.element.querySelectorAll('.dock-grid-cell-maximized')].map((element) =>
+      element.getAttribute('data-group-id'),
+    );
+
+  it('le da todo el sitio y oculta los demás, sin quitarlos', () => {
+    const { grid, model } = setup();
+
+    model.dispatch({ type: 'maximizeGroup', groupId: 'b' });
+
+    expect(box(cell(grid, 'b'))).toEqual([0, 0, 800, 600]);
+    expect(maximizedIds(grid)).toEqual(['b']);
+    expect(hiddenIds(grid)).toEqual(['a', 'c']);
+    expect(cellIds(grid)).toEqual(['a', 'b', 'c']);
+    // Los ocultos se quedan con las medidas que tenían.
+    expect(box(cell(grid, 'a'))).toEqual([0, 0, 240, 600]);
+    expect(box(cell(grid, 'c'))).toEqual([240, 400, 560, 200]);
+  });
+
+  it('no deja ningún sash mientras dura', () => {
+    const { grid, model } = setup();
+    expect(grid.element.querySelectorAll('.dock-sash')).toHaveLength(2);
+
+    model.dispatch({ type: 'maximizeGroup', groupId: 'a' });
+    expect(grid.element.querySelectorAll('.dock-sash')).toHaveLength(0);
+
+    model.dispatch({ type: 'restoreGroup' });
+    expect(grid.element.querySelectorAll('.dock-sash')).toHaveLength(2);
+  });
+
+  it('al restaurarlo, cada grupo vuelve a verse en su sitio', () => {
+    const { grid, model } = setup();
+    model.dispatch({ type: 'maximizeGroup', groupId: 'b' });
+
+    model.dispatch({ type: 'restoreGroup' });
+
+    expect(maximizedIds(grid)).toEqual([]);
+    expect(hiddenIds(grid)).toEqual([]);
+    expect(box(cell(grid, 'a'))).toEqual([0, 0, 240, 600]);
+    expect(box(cell(grid, 'b'))).toEqual([240, 0, 560, 400]);
+    expect(box(cell(grid, 'c'))).toEqual([240, 400, 560, 200]);
+  });
+
+  it('también vuelve cuando el foco pasa a otro grupo', () => {
+    const { grid, model } = setup();
+    model.dispatch({ type: 'maximizeGroup', groupId: 'b' });
+
+    model.dispatch({ type: 'setActiveGroup', groupId: 'a' });
+
+    expect(maximizedIds(grid)).toEqual([]);
+    expect(hiddenIds(grid)).toEqual([]);
+    expect(box(cell(grid, 'b'))).toEqual([240, 0, 560, 400]);
+  });
+
+  it('avisa a la vista del maximizado de su tamaño nuevo, y a las ocultas no', () => {
+    const { model, view } = setup();
+    view('a').layout.mockClear();
+    view('b').layout.mockClear();
+
+    model.dispatch({ type: 'maximizeGroup', groupId: 'b' });
+
+    expect(view('b').layout).toHaveBeenCalledTimes(1);
+    expect(view('b').layout).toHaveBeenLastCalledWith(800, 600);
+    expect(view('a').layout).not.toHaveBeenCalled();
+
+    model.dispatch({ type: 'restoreGroup' });
+
+    expect(view('b').layout).toHaveBeenLastCalledWith(560, 400);
+    expect(view('a').layout).not.toHaveBeenCalled();
+  });
+
+  it('sigue el tamaño del grid', () => {
+    const { grid, model } = setup();
+    model.dispatch({ type: 'maximizeGroup', groupId: 'c' });
+
+    grid.layout(400, 300);
+
+    expect(box(cell(grid, 'c'))).toEqual([0, 0, 400, 300]);
+  });
+
+  it('en el pintado solo cuenta el grupo maximizado', () => {
+    const { grid, model } = setup();
+    const renders = vi.fn();
+    grid.onDidRender(renders);
+
+    model.dispatch({ type: 'maximizeGroup', groupId: 'a' });
+
+    const [{ layout }] = renders.mock.calls[0];
+    expect(Object.fromEntries(layout.groups)).toEqual({ a: { x: 0, y: 0, width: 800, height: 600 } });
+    expect(layout.sashes).toEqual([]);
+    expect(layout.branches).toEqual([]);
+  });
+
+  it('un layout que se carga con un grupo maximizado ya se pinta así', () => {
+    const { grid } = setup({ layout: { ...threePanes(), maximizedGroupId: 'c' } });
+
+    expect(box(cell(grid, 'c'))).toEqual([0, 0, 800, 600]);
+    expect(hiddenIds(grid)).toEqual(['a', 'b']);
+    expect(grid.element.querySelector('.dock-sash')).toBeNull();
+  });
+
+  it('un grupo que llega mientras hay otro maximizado nace oculto', () => {
+    const { grid, model } = setup();
+    model.dispatch({ type: 'maximizeGroup', groupId: 'a' });
+
+    model.dispatch({
+      type: 'addPanel',
+      panel: { id: 'nuevo' },
+      target: { groupId: 'b', position: 'right' },
+      activate: false,
+    });
+    const created = /** @type {string} */ (findPanel(model.state, 'nuevo')?.group.id);
+
+    expect(model.state.maximizedGroupId).toBe('a');
+    expect(cell(grid, created).classList.contains('dock-grid-cell-hidden')).toBe(true);
+
+    model.dispatch({ type: 'restoreGroup' });
+
+    expect(cell(grid, created).classList.contains('dock-grid-cell-hidden')).toBe(false);
+    expect(box(cell(grid, created))).toEqual([520, 0, 280, 400]);
+  });
+
+  it('`layoutOf` calcula un estado con un grupo maximizado sin pintarlo', () => {
+    const { grid, model } = setup();
+    const state = applyCommand(model.state, { type: 'maximizeGroup', groupId: 'b' });
+
+    const layout = grid.layoutOf(state);
+
+    expect(Object.fromEntries(layout?.groups ?? [])).toEqual({ b: { x: 0, y: 0, width: 800, height: 600 } });
+    expect(hiddenIds(grid)).toEqual([]);
+    expect(box(cell(grid, 'b'))).toEqual([240, 0, 560, 400]);
+  });
+
+  it('el grid de otro árbol oculta todos sus grupos', () => {
+    const { grid, model } = setup({ layout: withWindow() });
+
+    model.dispatch({ type: 'maximizeGroup', groupId: 'c' });
+
+    expect(hiddenIds(grid)).toEqual(['a', 'b']);
+    expect(maximizedIds(grid)).toEqual([]);
+    expect(grid.layoutOf(model.state)?.groups.size).toBe(0);
+    expect(grid.element.querySelector('.dock-sash')).toBeNull();
+  });
+
+  it('el de una ventana le da al suyo todo el marco', () => {
+    const { grid, model } = setup({ layout: withWindow(), getRoot: windowRoot, size: [300, 300] });
+
+    model.dispatch({ type: 'maximizeGroup', groupId: 'd' });
+
+    expect(box(cell(grid, 'd'))).toEqual([0, 0, 300, 300]);
+    expect(hiddenIds(grid)).toEqual(['c']);
+
+    // El marco crece hasta ocupar el dock, y el grupo con él.
+    grid.layout(800, 600);
+
+    expect(box(cell(grid, 'd'))).toEqual([0, 0, 800, 600]);
+  });
+
+  it('no cambia el tamaño mínimo del grid', () => {
+    const { grid, model } = setup({
+      limits: { a: { minimumWidth: 100 }, b: { minimumWidth: 200 }, c: { minimumWidth: 150 } },
+    });
+    const before = grid.minimumSize;
+
+    model.dispatch({ type: 'maximizeGroup', groupId: 'a' });
+
+    expect(grid.minimumSize).toEqual(before);
+  });
+
+  it('cancela el sash que se estaba arrastrando', () => {
+    const { grid, model } = setup();
+    const sash = sashOf(grid, 'horizontal');
+    drag(sash, 240, 300, { release: false });
+    const sizes = /** @type {{ sizes: readonly number[] }} */ (model.state.root).sizes;
+
+    model.dispatch({ type: 'maximizeGroup', groupId: 'a' });
+    pointer(sash, 'pointermove', { clientX: 500, clientY: 500 });
+    pointer(sash, 'pointerup', { clientX: 500, clientY: 500 });
+
+    expect(/** @type {{ sizes: readonly number[] }} */ (model.state.root).sizes).toBe(sizes);
+  });
+});

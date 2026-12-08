@@ -22,27 +22,30 @@ Actualizado el 6 de diciembre de 2026.
 
 - **Hecho:** pasos 1 a 9 del plan (herramientas, base y bus, splitview,
   modelo del árbol, grid, dock, drag & drop, API pública y adaptador de
-  React), fusionados en `main`. Los pasos 3 a 9 entraron con los pull
-  requests 1 a 8 de GitHub. `@chinampa/core` y `@chinampa/react` están en la
-  versión 0.1.0 y siguen marcados como privados (D-04).
+  React) y paso 10.1 (ventanas flotantes y sistema de plugins), fusionados
+  en `main`. Entraron con los pull requests 1 a 9 de GitHub.
+  `@chinampa/core` y `@chinampa/react` están en la versión 0.1.0 (T-61) y
+  siguen marcados como privados (D-04).
 - **El paso 10 va por partes**, cada una en su rama y con su pull request:
   ventanas flotantes (10.1), maximizar (10.2), accesibilidad y teclado
   (10.3) y popout (10.4). Son cuatro trabajos distintos, y juntos no se
   podrían revisar.
-- **Hecho:** paso 10.1, ventanas flotantes, en la rama `feature/floating`,
+- **Hecho:** paso 10.2, maximizar un grupo, en la rama `feature/maximize`,
   subida a GitHub y a la espera de que el usuario abra y fusione su pull
-  request. Las ventanas son parte del modelo (`state.windows`, el destino
-  `position: 'window'` y el comando `updateWindow`), el core las pinta y son
-  un destino más del arrastre. El dock tiene plugins (`dock.use` y la opción
-  `plugins`), y el primero, `@chinampa/core/floating`, pone los gestos:
-  mover una ventana por su cabecera, cambiarle el tamaño por sus bordes y
-  abrir una al soltar con Mayús. `<Dock>` tiene la prop `plugins`. Hay 933
-  tests unitarios (896 del core y 37 del adaptador) y 106 e2e; el core pesa
-  18,26 KB gzip de 25, `floating` 1,50 de 2 y el adaptador 2,17 de 3. Lo que
-  se decidió y por qué está en «Decisiones de las ventanas y los plugins» de
-  [ARCHITECTURE.md](ARCHITECTURE.md).
-- **Siguiente:** paso 10.2, maximizar un grupo. Después, accesibilidad y
-  teclado, y popout. Sus pendientes están en las dos tablas del paso 10.
+  request. Qué grupo está maximizado es parte del modelo
+  (`state.maximizedGroupId`, los comandos `maximizeGroup` y `restoreGroup`,
+  y la clave `maximizedGroupId` del JSON). El grupo maximizado es siempre el
+  que tiene el foco, y moverlo lo restaura. El core lo pinta: ocupa todo el
+  dock, también si está en una ventana flotante, y lo demás se oculta sin
+  desmontarse. El dock tiene `maximizeGroup`, `restoreGroup` y
+  `maximizedGroup`, y el plugin `@chinampa/core/maximize` pone el gesto: doble
+  clic en la cabecera. El adaptador de React no ha cambiado. Hay 1048 tests
+  unitarios (1009 del core y 39 del adaptador) y 122 e2e; el core pesa
+  18,64 KB gzip de 25, `floating` 1,51 de 2, `maximize` 0,46 de 1 y el
+  adaptador 2,17 de 3. Lo que se decidió y por qué está en «Decisiones de
+  maximizar un grupo» de [ARCHITECTURE.md](ARCHITECTURE.md).
+- **Siguiente:** paso 10.3, accesibilidad y teclado. Después, popout. Sus
+  pendientes están en las tablas del paso 10.
 - **Comprobar que todo pasa:** `npm run check` y, para los e2e,
   `PW_CHANNEL=msedge npm run e2e`. Si hay un servidor de desarrollo abierto
   desde hace tiempo, añadir `PW_PORT=5274` para que los e2e levanten el suyo:
@@ -105,7 +108,8 @@ paso 10.
 
 ### Ventanas flotantes y plugins
 
-Lo que dejó abierto el paso 10.1. Nada de esto bloquea el 10.2.
+Lo que dejó abierto el paso 10.1. Nada de esto bloquea lo que queda del
+paso 10.
 
 | Id | Pendiente |
 | --- | --- |
@@ -122,8 +126,22 @@ Lo que dejó abierto el paso 10.1. Nada de esto bloquea el 10.2.
 | T-57 | En una ventana con varios grupos, cualquier cabecera mueve la ventana entera. Para sacar un grupo de ella hay que arrastrarlo con Mayús. Valorar que solo una barra de la ventana la mueva (va con T-48). |
 | T-58 | El modelo solo conoce ventanas que flotan dentro del dock. Para el popout (10.4) habrá que distinguirlas, con un `kind` o con otra lista, y decidir qué significan sus medidas, que serán de pantalla. |
 | T-59 | No hay método para cerrar una ventana con todo lo que tiene, ni para saber desde el dock en qué ventana está un grupo. Hoy es un `removeGroup` por grupo y `getWindowOf(dock.model.state, id)`. Añadir `removeWindow` y una consulta del dock si se echan en falta. |
-| T-60 | Los puntos de extensión de los plugins son dos, los que necesitó `floating`: `decorateWindows` y `addDropResolver`. `maximize` y el teclado pedirán otros (decorar cabeceras, atajos). Se añaden a `PluginContext` cuando haga falta, no antes. |
-| T-61 | Los paquetes siguen en la versión 0.1.0 con las ventanas y los plugins dentro. Nada de lo añadido rompe la API. Subirla al cerrar el paso 10. |
+| T-60 | Los puntos de extensión de los plugins son dos, los que necesitó `floating`: `decorateWindows` y `addDropResolver`. `maximize` no ha necesitado ninguno. Las acciones de cabecera (T-62) y el teclado pedirán otros (decorar cabeceras, atajos). Se añaden a `PluginContext` cuando haga falta, no antes. |
+| T-61 | Los paquetes siguen en la versión 0.1.0 con las ventanas, los plugins y maximizar dentro. Nada de lo añadido rompe la API. Subirla al cerrar el paso 10. |
+
+### Maximizar un grupo
+
+Lo que dejó abierto el paso 10.2. Nada de esto bloquea el 10.3.
+
+| Id | Pendiente |
+| --- | --- |
+| T-62 | Las cabeceras no tienen botón de maximizar: la tira de pestañas no admite acciones. Falta una forma general de añadirlas a la cabecera de un grupo (maximizar, flotar, cerrar el grupo, un menú), que será un punto de extensión para los plugins (T-60). Mientras tanto, la aplicación pone su botón con `dock.maximizeGroup`, como la cabecera de cámara de la demo de React. |
+| T-63 | Maximizar no tiene teclado: ni un atajo para maximizar el grupo con el foco ni Escape para devolverlo a su sitio. Para el paso 10.3, con T-37. |
+| T-64 | Un grupo sin cabecera, como cada cámara de un mosaico, no tiene dónde recibir el doble clic, y es el caso que más lo va a pedir: doble clic en una cámara para verla grande. El plugin no puede escuchar el contenido de los paneles sin más, porque si es un iframe el doble clic no sale de él. Hoy lo resuelve la aplicación: un botón en el contenido, o el panel que lo pide por el bus. Valorar una opción del plugin para el contenido que no es un iframe. |
+| T-65 | Al arrastrar desde el grupo maximizado solo se puede soltar en él y en sus lados, porque los demás grupos no se ven. La vista previa enseña el hueco tal como quedará con el layout entero, que aparece al soltar. Valorar que el layout se restaure al empezar el arrastre, para poder soltar en cualquier grupo. |
+| T-66 | Con `floating`, la ventana que ocupa todo el dock no se mueve ni cambia de tamaño: hay que restaurarla antes. Valorar que arrastrar su cabecera la restaure y la mueva, como en un escritorio. |
+| T-67 | Un dock con un solo grupo y sin ventanas se puede maximizar aunque no se note: el estado lo dice y la raíz lleva `dock-maximized`. Valorar que el comando no haga nada en ese caso. |
+| T-68 | Para el popout (10.4): decidir qué ocupa un grupo maximizado que está en una ventana popout. Lo natural es su ventana, no el dock, y eso cambia la regla de hoy, en la que solo hay un grupo a la vista. Va con T-58. |
 
 ### Sin paso asignado
 

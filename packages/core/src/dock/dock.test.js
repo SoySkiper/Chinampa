@@ -1874,3 +1874,322 @@ describe('createDock', () => {
     });
   });
 });
+
+describe('createDock con un grupo maximizado', () => {
+  /**
+   * El layout de dos grupos y, flotando encima, la ventana `w1` con el grupo
+   * `flota` y el panel `plano`.
+   *
+   * @returns {LayoutInput}
+   */
+  const withWindow = () => ({
+    ...twoGroups(),
+    windows: [
+      {
+        id: 'w1',
+        x: 100,
+        y: 50,
+        width: 400,
+        height: 300,
+        root: { type: 'group', id: 'flota', panels: [{ id: 'plano', component: 'texto', title: 'Plano' }] },
+      },
+    ],
+  });
+
+  /**
+   * @param {Dock} dock
+   * @param {string} name
+   */
+  const marked = (dock, name) => dock.element.classList.contains(name);
+
+  it('`maximizeGroup` deja el grupo solo, con todo el dock, y su contenido con él', () => {
+    fakeHeaderHeight(() => 32);
+    const { dock, content } = setup();
+
+    dock.maximizeGroup('der');
+
+    expect(box(cell(dock, 'der'))).toEqual([0, 0, 800, 600]);
+    expect(box(panel(dock, 'camara'))).toEqual([0, 32, 800, 568]);
+    expect(content('camara').layout).toHaveBeenLastCalledWith(800, 568);
+    expect(visible(dock)).toEqual(['camara']);
+    expect(content('mapa').setVisible).toHaveBeenLastCalledWith(false);
+    expect(cell(dock, 'izq').classList.contains('dock-grid-cell-hidden')).toBe(true);
+    expect(dock.element.querySelector('.dock-sash')).toBeNull();
+    expect(marked(dock, 'dock-maximized')).toBe(true);
+    expect(dock.maximizedGroup?.id).toBe('der');
+    expect(dock.activeGroup?.id).toBe('der');
+  });
+
+  it('`restoreGroup` lo devuelve a su sitio, y los demás vuelven a verse', () => {
+    const { dock, content } = setup();
+    dock.maximizeGroup('der');
+
+    dock.restoreGroup();
+
+    expect(box(cell(dock, 'izq'))).toEqual([0, 0, 300, 600]);
+    expect(box(cell(dock, 'der'))).toEqual([300, 0, 500, 600]);
+    expect(box(panel(dock, 'camara'))).toEqual([300, 0, 500, 600]);
+    expect(visible(dock)).toEqual(['mapa', 'camara']);
+    expect(content('mapa').setVisible).toHaveBeenLastCalledWith(true);
+    expect(dock.element.querySelectorAll('.dock-sash')).toHaveLength(1);
+    expect(marked(dock, 'dock-maximized')).toBe(false);
+    expect(dock.maximizedGroup).toBeUndefined();
+    // El foco se queda donde estaba.
+    expect(dock.activeGroup?.id).toBe('der');
+  });
+
+  it('no vuelve a crear el contenido de ningún panel', () => {
+    const { dock, content, texto } = setup();
+    const elements = ['mapa', 'camara'].map((id) => panel(dock, id));
+    texto.mockClear();
+
+    dock.maximizeGroup('izq');
+    dock.restoreGroup();
+
+    expect(texto).not.toHaveBeenCalled();
+    expect(['mapa', 'camara'].map((id) => panel(dock, id))).toEqual(elements);
+    expect(content('mapa').dispose).not.toHaveBeenCalled();
+    expect(content('camara').dispose).not.toHaveBeenCalled();
+  });
+
+  it('el layout no cambia: al guardarlo solo se añade qué grupo está maximizado', () => {
+    const { dock } = setup();
+    const before = dock.toJSON();
+
+    dock.maximizeGroup('izq');
+
+    expect(dock.toJSON()).toEqual({ ...before, activeGroupId: 'izq', maximizedGroupId: 'izq' });
+
+    dock.restoreGroup();
+
+    expect(dock.toJSON()).toEqual({ ...before, activeGroupId: 'izq' });
+  });
+
+  it('`restoreGroup` sin grupo maximizado no hace nada', () => {
+    const { dock } = setup();
+    const changes = vi.fn();
+    dock.onDidLayoutChange(changes);
+
+    dock.restoreGroup();
+
+    expect(changes).not.toHaveBeenCalled();
+  });
+
+  it('`maximizeGroup` lanza si el grupo no existe, y no cambia nada', () => {
+    const { dock } = setup();
+
+    expect(() => dock.maximizeGroup('no-existe')).toThrow(LayoutError);
+    expect(dock.maximizedGroup).toBeUndefined();
+    expect(marked(dock, 'dock-maximized')).toBe(false);
+  });
+
+  it('avisa del cambio de layout y, si el foco pasa a otro grupo, del panel activo', () => {
+    const { dock } = setup();
+    const changes = vi.fn();
+    const active = vi.fn();
+    dock.onDidLayoutChange(changes);
+    dock.onDidActivePanelChange(active);
+
+    dock.maximizeGroup('der');
+
+    expect(changes).toHaveBeenCalledTimes(1);
+    expect(active).toHaveBeenCalledTimes(1);
+    expect(active.mock.calls[0][0].panel.id).toBe('camara');
+
+    dock.restoreGroup();
+
+    expect(changes).toHaveBeenCalledTimes(2);
+    expect(active).toHaveBeenCalledTimes(1);
+  });
+
+  it('deja de estar maximizado cuando el foco pasa a otro grupo', () => {
+    const { dock } = setup();
+    dock.maximizeGroup('der');
+
+    dock.setActivePanel('lista');
+
+    expect(dock.maximizedGroup).toBeUndefined();
+    expect(marked(dock, 'dock-maximized')).toBe(false);
+    expect(visible(dock).sort()).toEqual(['camara', 'lista']);
+    expect(box(cell(dock, 'der'))).toEqual([300, 0, 500, 600]);
+  });
+
+  it('sigue maximizado al cambiar de pestaña dentro de él y al añadirle un panel', () => {
+    const { dock } = setup();
+    dock.maximizeGroup('izq');
+
+    pointer(tab(dock, 'lista'), 'pointerdown');
+    pointer(document.body, 'pointerup');
+    dock.addPanel({ id: 'nuevo', component: 'texto' });
+
+    expect(dock.maximizedGroup?.id).toBe('izq');
+    expect(visible(dock)).toEqual(['nuevo']);
+    expect(box(panel(dock, 'nuevo'))).toEqual([0, 0, 800, 600]);
+  });
+
+  it('sigue el tamaño del dock', () => {
+    const { dock } = setup();
+    dock.maximizeGroup('der');
+
+    dock.layout(1000, 700);
+
+    expect(box(cell(dock, 'der'))).toEqual([0, 0, 1000, 700]);
+    expect(box(panel(dock, 'camara'))).toEqual([0, 0, 1000, 700]);
+  });
+
+  it('un layout que se carga con un grupo maximizado se pinta así desde el principio', () => {
+    const { dock } = setup({ layout: { ...twoGroups(), maximizedGroupId: 'der' }, size: null });
+
+    expect(marked(dock, 'dock-maximized')).toBe(true);
+    expect(dock.maximizedGroup?.id).toBe('der');
+
+    dock.layout(800, 600);
+
+    expect(box(cell(dock, 'der'))).toEqual([0, 0, 800, 600]);
+    expect(visible(dock)).toEqual(['camara']);
+  });
+
+  it('`fromJSON` con un layout sin grupo maximizado lo restaura', () => {
+    const { dock } = setup();
+    const saved = dock.toJSON();
+    dock.maximizeGroup('der');
+
+    dock.fromJSON(saved);
+
+    expect(dock.maximizedGroup).toBeUndefined();
+    expect(marked(dock, 'dock-maximized')).toBe(false);
+    expect(visible(dock)).toEqual(['mapa', 'camara']);
+  });
+
+  it('quitar el grupo maximizado deja a la vista los demás', () => {
+    const { dock } = setup();
+    dock.maximizeGroup('der');
+
+    dock.removeGroup('der');
+
+    expect(dock.maximizedGroup).toBeUndefined();
+    expect(marked(dock, 'dock-maximized')).toBe(false);
+    expect(box(cell(dock, 'izq'))).toEqual([0, 0, 800, 600]);
+    expect(visible(dock)).toEqual(['mapa']);
+  });
+
+  describe('y ventanas', () => {
+    /**
+     * @param {Dock} dock
+     * @param {string} windowId
+     */
+    const frame = (dock, windowId) => find(dock, `.dock-window[data-window-id="${windowId}"]`);
+
+    it('el grupo de una ventana ocupa todo el dock, y el layout principal se oculta', () => {
+      fakeHeaderHeight(() => 32);
+      const { dock } = setup({ layout: withWindow() });
+
+      dock.maximizeGroup('flota');
+
+      expect(box(frame(dock, 'w1'))).toEqual([0, 0, 800, 600]);
+      expect(frame(dock, 'w1').classList.contains('dock-window-maximized')).toBe(true);
+      expect(box(cell(dock, 'flota'))).toEqual([0, 0, 800, 600]);
+      expect(box(panel(dock, 'plano'))).toEqual([0, 32, 800, 568]);
+      // El contenido sigue por encima de su marco.
+      expect(panel(dock, 'plano').style.zIndex).toBe('11');
+      expect(visible(dock)).toEqual(['plano']);
+      expect(cell(dock, 'izq').classList.contains('dock-grid-cell-hidden')).toBe(true);
+      expect(cell(dock, 'der').classList.contains('dock-grid-cell-hidden')).toBe(true);
+      expect(marked(dock, 'dock-maximized')).toBe(true);
+    });
+
+    it('al restaurarlo, la ventana vuelve a su sitio con las medidas que tenía', () => {
+      const { dock } = setup({ layout: withWindow() });
+      dock.maximizeGroup('flota');
+
+      dock.restoreGroup();
+
+      expect(box(frame(dock, 'w1'))).toEqual([100, 50, 400, 300]);
+      expect(frame(dock, 'w1').classList.contains('dock-window-maximized')).toBe(false);
+      expect(box(panel(dock, 'plano'))).toEqual([100, 50, 400, 300]);
+      expect(dock.findWindow('w1')).toMatchObject({ x: 100, y: 50, width: 400, height: 300 });
+      expect(visible(dock)).toEqual(['mapa', 'camara', 'plano']);
+    });
+
+    it('un grupo del layout principal tapa también las ventanas', () => {
+      const { dock, content } = setup({ layout: withWindow() });
+
+      dock.maximizeGroup('izq');
+
+      expect(frame(dock, 'w1').classList.contains('dock-window-hidden')).toBe(true);
+      expect(visible(dock)).toEqual(['mapa']);
+      expect(content('plano').setVisible).toHaveBeenLastCalledWith(false);
+
+      dock.restoreGroup();
+
+      expect(frame(dock, 'w1').classList.contains('dock-window-hidden')).toBe(false);
+      expect(visible(dock)).toEqual(['mapa', 'camara', 'plano']);
+      expect(box(panel(dock, 'plano'))).toEqual([100, 50, 400, 300]);
+    });
+
+    it('sacar el grupo maximizado a una ventana lo deja flotando, ya sin maximizar', () => {
+      const { dock } = setup();
+      dock.maximizeGroup('der');
+
+      dock.moveGroup('der', { position: 'window', bounds: { x: 20, y: 30, width: 300, height: 200 } });
+
+      const [created] = dock.windows;
+      expect(dock.maximizedGroup).toBeUndefined();
+      expect(box(frame(dock, created.id))).toEqual([20, 30, 300, 200]);
+      expect(box(cell(dock, 'izq'))).toEqual([0, 0, 800, 600]);
+      expect(visible(dock)).toEqual(['mapa', 'camara']);
+    });
+  });
+
+  describe('y arrastrar y soltar', () => {
+    it('soltar una de sus pestañas en un lado le abre un hueco, y el layout vuelve a verse entero', () => {
+      const { dock } = setup();
+      dock.maximizeGroup('izq');
+
+      dragTo(tab(dock, 'lista'), [780, 300]);
+
+      expect(sketch(dock.model.state)).toBe('H[(mapa*) >(lista*) (camara*)]');
+      expect(dock.maximizedGroup).toBeUndefined();
+      expect(visible(dock).sort()).toEqual(['camara', 'lista', 'mapa']);
+    });
+
+    it('mientras se arrastra, el destino se enseña donde quedará con el layout entero', () => {
+      const { dock } = setup();
+      dock.maximizeGroup('izq');
+
+      dragTo(tab(dock, 'lista'), [780, 300], { drop: false });
+
+      // La mitad derecha del hueco de `izq`, que mide 300 de ancho.
+      expect(box(find(dock, '.dock-drop-overlay'))).toEqual([150, 0, 150, 600]);
+      expect(dock.maximizedGroup?.id).toBe('izq');
+
+      pointer(document.body, 'pointerup', { clientX: 780, clientY: 300 });
+    });
+
+    it('cambiar el orden de sus pestañas no lo restaura', () => {
+      const { dock } = setup();
+      dock.maximizeGroup('izq');
+
+      dock.movePanel('lista', { index: 0 });
+
+      expect(sketch(dock.model.state)).toBe('H[>>(lista* mapa) (camara*)]');
+      expect(box(cell(dock, 'izq'))).toEqual([0, 0, 800, 600]);
+    });
+
+    it('los grupos ocultos no son destino: solo lo es el que se ve', () => {
+      const { dock } = setup();
+      dock.maximizeGroup('izq');
+      const handle = document.createElement('button');
+      document.body.appendChild(handle);
+      handle.addEventListener('pointerdown', (event) => {
+        dock.startDrag(event, { panel: { id: 'nuevo', component: 'texto', title: 'Nuevo' } });
+      });
+
+      // En el layout entero, ese punto es del grupo `der`.
+      dragTo(handle, [550, 300]);
+
+      expect(sketch(dock.model.state)).toBe('H[>>(mapa lista nuevo*) (camara*)]');
+      expect(dock.maximizedGroup?.id).toBe('izq');
+    });
+  });
+});

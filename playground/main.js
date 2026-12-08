@@ -1,5 +1,6 @@
 import { createDock } from '@chinampa/core';
 import { floating } from '@chinampa/core/floating';
+import { maximize } from '@chinampa/core/maximize';
 import '@chinampa/core/styles.css';
 
 /** @typedef {import('@chinampa/core').GroupNode} GroupNode */
@@ -185,8 +186,9 @@ const dock = createDock(app, {
   components: { texto, camara },
   headers: { camara: cameraHeader },
   // Ventanas flotantes: se mueven por su cabecera, cambian de tamaño por sus
-  // bordes y se abren al soltar con Mayús lo que se arrastra.
-  plugins: [floating()],
+  // bordes y se abren al soltar con Mayús lo que se arrastra. Y maximizar: un
+  // doble clic en la cabecera de un grupo le da todo el dock.
+  plugins: [floating(), maximize()],
   canDrop: ({ command }) => !swapOnly || command.type === 'swapPanels' || command.type === 'swapGroups',
 });
 
@@ -228,6 +230,11 @@ const actions = {
   float: () => {
     const group = dock.activeGroup;
     if (group) dock.moveGroup(group.id, { position: 'window' });
+  },
+  maximize: () => {
+    const group = dock.activeGroup;
+    if (dock.maximizedGroup) dock.restoreGroup();
+    else if (group) dock.maximizeGroup(group.id);
   },
   mosaic: () => dock.fromJSON(mosaicLayout()),
   reset: () => dock.fromJSON(initialLayout()),
@@ -338,6 +345,9 @@ function refreshToolbar() {
     fixed.disabled = !group;
     fixed.checked = group?.maximumWidth !== undefined;
   }
+  const maximized = dock.maximizedGroup;
+  document.querySelector('[data-action="maximize"]')?.setAttribute('aria-pressed', String(maximized !== undefined));
+
   const restore = document.querySelector('[data-action="restore"]');
   if (restore instanceof HTMLButtonElement) restore.disabled = localStorage.getItem(STORAGE_KEY) === null;
 
@@ -346,7 +356,8 @@ function refreshToolbar() {
     const count = dock.groups.length;
     const floats = dock.windows.length;
     const windows = floats === 0 ? '' : ` · ${floats} ${floats === 1 ? 'ventana' : 'ventanas'}`;
-    status.textContent = `${count} ${count === 1 ? 'grupo' : 'grupos'}${windows} · activo: ${group?.id ?? 'ninguno'}`;
+    const active = `activo: ${group?.id ?? 'ninguno'}${maximized ? ' (maximizado)' : ''}`;
+    status.textContent = `${count} ${count === 1 ? 'grupo' : 'grupos'}${windows} · ${active}`;
   }
 }
 dock.onDidLayoutChange(refreshToolbar);

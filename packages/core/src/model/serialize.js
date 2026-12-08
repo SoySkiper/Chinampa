@@ -41,6 +41,7 @@ export const LAYOUT_VERSION = 1;
  * @property {LayoutNode | null} root
  * @property {readonly LayoutWindow[]} [windows] Solo si hay alguna ventana.
  * @property {string | null} activeGroupId
+ * @property {string} [maximizedGroupId] Solo si hay un grupo maximizado.
  * @property {number} nextId
  */
 
@@ -99,6 +100,8 @@ export const LAYOUT_VERSION = 1;
  * @property {readonly WindowInput[]} [windows] Ventanas que flotan sobre el
  *   layout, de la de más abajo a la de más arriba.
  * @property {string | null} [activeGroupId] Por defecto, el primer grupo.
+ * @property {string | null} [maximizedGroupId] Grupo maximizado, que además
+ *   recibe el foco. Si no existe, no hay ninguno.
  * @property {number} [nextId]
  */
 
@@ -124,6 +127,7 @@ export function serializeLayout(state) {
     // Sin ventanas, el JSON es el mismo que antes de que existieran.
     ...(state.windows.length > 0 ? { windows: state.windows } : null),
     activeGroupId: state.activeGroupId,
+    ...(state.maximizedGroupId !== null ? { maximizedGroupId: state.maximizedGroupId } : null),
     nextId: state.nextId,
   };
 }
@@ -206,7 +210,8 @@ function readNode(data, ids, seen) {
  * puede deducir o si hay ids repetidos. Lo que sí se puede deducir se
  * corrige: genera los ids que faltan, normaliza los árboles, descarta los
  * grupos y las ventanas vacíos y, si el panel a la vista o el grupo con el
- * foco no existen, usa el primero.
+ * foco no existen, usa el primero. Un grupo maximizado que no existe se
+ * ignora.
  *
  * @param {unknown} data
  * @returns {LayoutState}
@@ -223,7 +228,7 @@ export function deserializeLayout(data) {
   const taken = { nodes: new Set(), panels: new Set() };
   collectIds(data.root, taken);
 
-  const { nextId, activeGroupId } = data;
+  const { nextId, activeGroupId, maximizedGroupId } = data;
   const windowsData = data.windows === undefined ? [] : data.windows;
   if (!Array.isArray(windowsData)) throw invalid('`windows` tiene que ser una lista');
   for (const item of windowsData) {
@@ -254,5 +259,13 @@ export function deserializeLayout(data) {
     const bounds = readBounds(item, defaultBounds(windows.length), 'invalid-layout');
     if (tree) windows.push(createWindow(id, tree, bounds));
   }
-  return createState(root, typeof activeGroupId === 'string' ? activeGroupId : null, ids.next(), windows);
+
+  const next = ids.next();
+  // El grupo maximizado es el que tiene el foco, diga lo que diga
+  // `activeGroupId`.
+  if (typeof maximizedGroupId === 'string') {
+    const state = createState(root, maximizedGroupId, next, windows, maximizedGroupId);
+    if (state.maximizedGroupId !== null) return state;
+  }
+  return createState(root, typeof activeGroupId === 'string' ? activeGroupId : null, next, windows);
 }

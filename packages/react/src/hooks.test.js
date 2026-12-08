@@ -1,4 +1,4 @@
-import { BusError, getPanels } from '@chinampa/core';
+import { BusError, getMaximizedGroup, getPanels } from '@chinampa/core';
 import { act, createElement as h, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Dock } from './dock.js';
@@ -7,6 +7,7 @@ import { Catch, Texto, cleanup, mountDock, panelElement, render, twoGroups } fro
 
 /** @typedef {import('@chinampa/core').LayoutState} LayoutState */
 /** @typedef {import('./context.js').DockHandle} DockHandle */
+/** @typedef {import('./dock.js').HeaderProps} HeaderProps */
 /** @typedef {import('./dock.js').PanelProps} PanelProps */
 
 afterEach(() => {
@@ -112,6 +113,47 @@ describe('useLayoutState', () => {
     act(() => dock.removePanel('lista'));
     expect(renders).toBe(before + 1);
     expect(output.textContent).toBe('2');
+  });
+
+  it('con `getMaximizedGroup` sigue al grupo maximizado, fuera del dock y en una cabecera', () => {
+    function Maximizado(/** @type {{ dock: DockHandle | null }} */ { dock }) {
+      return useLayoutState(getMaximizedGroup, dock)?.id ?? 'ninguno';
+    }
+    function Cabecera(/** @type {HeaderProps} */ { group }) {
+      const maximized = useLayoutState((state) => state.maximizedGroupId === group.id);
+      return h('div', { className: `cabecera-${group.id}` }, maximized ? 'maximizado' : 'en su sitio');
+    }
+    /** @type {DockHandle | null} */
+    let dock = null;
+    function Barra() {
+      const [current, setCurrent] = useState(/** @type {DockHandle | null} */ (null));
+      dock = current;
+      return h(
+        'div',
+        null,
+        h('output', null, h(Maximizado, { dock: current })),
+        h(Dock, {
+          ref: setCurrent,
+          defaultLayout: twoGroups('propia'),
+          components: { texto: Texto },
+          headers: { propia: Cabecera },
+        }),
+      );
+    }
+    render(h(Barra));
+    const handle = /** @type {DockHandle} */ (/** @type {unknown} */ (dock));
+    const output = /** @type {HTMLElement} */ (document.querySelector('output'));
+    const header = () => document.querySelector('.cabecera-der')?.textContent;
+    expect(output.textContent).toBe('ninguno');
+    expect(header()).toBe('en su sitio');
+
+    act(() => handle.maximizeGroup('der'));
+    expect(output.textContent).toBe('der');
+    expect(header()).toBe('maximizado');
+
+    act(() => handle.restoreGroup());
+    expect(output.textContent).toBe('ninguno');
+    expect(header()).toBe('en su sitio');
   });
 
   it('`useActivePanel` sigue al panel activo', () => {

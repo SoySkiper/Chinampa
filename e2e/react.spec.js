@@ -52,7 +52,7 @@ test('pinta cada panel y cada cabecera con su componente de React', async ({ pag
   await expect(count(page, 'p-notas')).toHaveText('Pulsado 0 veces');
   await expect(panel(page, 'p-mapa').getByTestId('pick')).toBeVisible();
   await expect(panel(page, 'p-aviso').getByTestId('address')).toBeVisible();
-  await expect(cameraHeader(page, 'cam-1')).toHaveText('Cámara 1×');
+  await expect(cameraHeader(page, 'cam-1')).toHaveText('Cámara 1□×');
   await cameraFrame(page, 'p-cam-2');
 
   // El componente ocupa todo el hueco de su panel sin pedirlo.
@@ -100,7 +100,7 @@ test.describe('estado de los paneles', () => {
       expect(await cellBox(page, 'cam-1')).toEqual(before.second);
       expect(await cellBox(page, 'cam-2')).toEqual(before.first);
     }).toPass({ timeout: 2000 });
-    await expect(cameraHeader(page, 'cam-1')).toHaveText('Cámara 1×');
+    await expect(cameraHeader(page, 'cam-1')).toHaveText('Cámara 1□×');
     expect(await frame.evaluate('window.marca')).toBe('intacto');
   });
 });
@@ -140,7 +140,7 @@ test.describe('árbol de React', () => {
 
 test.describe('cabeceras', () => {
   test('el botón de la cabecera cierra su cámara', async ({ page }) => {
-    await cameraHeader(page, 'cam-2').getByRole('button').click();
+    await cameraHeader(page, 'cam-2').getByTitle('Cerrar').click();
 
     await expect(cell(page, 'cam-2')).toHaveCount(0);
     await expect(status(page)).toContainText('5 paneles');
@@ -151,7 +151,7 @@ test.describe('cabeceras', () => {
 
     await expect(status(page)).toHaveText('7 paneles · activo: Cámara 3');
     await expect(page.locator('.demo-camera-header')).toHaveCount(3);
-    await expect(page.locator('.demo-camera-header').last()).toHaveText('Cámara 3×');
+    await expect(page.locator('.demo-camera-header').last()).toHaveText('Cámara 3□×');
   });
 });
 
@@ -194,7 +194,7 @@ test.describe('ventanas flotantes', () => {
     await page.getByTestId('float').click();
 
     const header = frames(page).locator('.demo-camera-header');
-    await expect(header).toHaveText('Cámara 1×');
+    await expect(header).toHaveText('Cámara 1□×');
     expect(await frame.evaluate('window.marca')).toBe('intacto');
 
     const before = await boxOf(frames(page));
@@ -205,8 +205,61 @@ test.describe('ventanas flotantes', () => {
     await page.mouse.up();
 
     expect(await boxOf(frames(page))).toEqual({ ...before, x: before.x + 70, y: before.y + 40 });
-    await expect(header).toHaveText('Cámara 1×');
+    await expect(header).toHaveText('Cámara 1□×');
     expect(await frame.evaluate('window.marca')).toBe('intacto');
+  });
+});
+
+test.describe('maximizar', () => {
+  /** @param {Page} page */
+  const dockBox = (page) => boxOf(page.locator('.dock-root'));
+
+  test('el botón de la cabecera de una cámara la maximiza sin recargarla, y los demás paneles conservan su estado', async ({
+    page,
+  }) => {
+    await count(page, 'p-notas').click({ clickCount: 2 });
+    const frame = await cameraFrame(page, 'p-cam-1');
+    await frame.evaluate('window.marca = "intacto"');
+    const before = await cellBox(page, 'cam-1');
+    const button = cameraHeader(page, 'cam-1').getByTestId('camera-maximize');
+
+    await button.click();
+
+    // La cabecera, que es de React, sigue al estado del layout.
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await expect(async () => {
+      expect(await cellBox(page, 'cam-1')).toEqual(await dockBox(page));
+      expect(await boxOf(panel(page, 'p-cam-1'))).toEqual(await boxOf(body(page, 'cam-1')));
+    }).toPass({ timeout: 2000 });
+    await expect(status(page)).toHaveText('6 paneles · activo: Cámara 1 (maximizado)');
+    await expect(page.getByTestId('maximize')).toHaveAttribute('aria-pressed', 'true');
+    await expect(count(page, 'p-notas')).toBeHidden();
+
+    await button.click();
+
+    await expect(button).toHaveAttribute('aria-pressed', 'false');
+    await expect(status(page)).toHaveText('6 paneles · activo: Cámara 1');
+    expect(await cellBox(page, 'cam-1')).toEqual(before);
+    await expect(count(page, 'p-notas')).toHaveText('Pulsado 2 veces');
+    expect(await frame.evaluate('window.marca')).toBe('intacto');
+  });
+
+  test('un doble clic en la cabecera de React también, y el botón de la barra la devuelve a su sitio', async ({
+    page,
+  }) => {
+    const before = await cellBox(page, 'cam-2');
+
+    await cameraHeader(page, 'cam-2').locator('.demo-camera-title').dblclick();
+
+    await expect(page.getByTestId('maximize')).toHaveAttribute('aria-pressed', 'true');
+    await expect(async () => {
+      expect(await cellBox(page, 'cam-2')).toEqual(await dockBox(page));
+    }).toPass({ timeout: 2000 });
+
+    await page.getByTestId('maximize').click();
+
+    await expect(page.getByTestId('maximize')).toHaveAttribute('aria-pressed', 'false');
+    expect(await cellBox(page, 'cam-2')).toEqual(before);
   });
 });
 
