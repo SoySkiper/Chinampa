@@ -1,5 +1,6 @@
 import { getMaximizedGroup, getPanels } from '@chinampa/core';
 import { floating } from '@chinampa/core/floating';
+import { keyboard } from '@chinampa/core/keyboard';
 import { maximize } from '@chinampa/core/maximize';
 import '@chinampa/core/styles.css';
 import { Dock, useActivePanel, useBusEvent, useDock, useLayoutState } from '@chinampa/react';
@@ -200,9 +201,10 @@ const COMPONENTS = { contador: Contador, mapa: Mapa, direccion: Direccion, camar
 // No deja elegir entre varios paneles, así que su grupo intercambia.
 const HEADERS = { camara: { component: CabeceraCamara, swap: true } };
 
-// Ventanas flotantes y maximizar con doble clic en la cabecera. Los plugins
-// se leen al montar el dock.
-const PLUGINS = [floating(), maximize()];
+// Ventanas flotantes, maximizar con doble clic en la cabecera y atajos de
+// teclado para mover los paneles sin el puntero. Los plugins se leen al
+// montar el dock.
+const PLUGINS = [floating(), maximize(), keyboard()];
 
 /**
  * Lo que la barra dice del layout. Está fuera del dock: lo lee del que le da

@@ -1,5 +1,6 @@
 import { createDock } from '@chinampa/core';
 import { floating } from '@chinampa/core/floating';
+import { keyboard } from '@chinampa/core/keyboard';
 import { maximize } from '@chinampa/core/maximize';
 import '@chinampa/core/styles.css';
 
@@ -187,8 +188,10 @@ const dock = createDock(app, {
   headers: { camara: cameraHeader },
   // Ventanas flotantes: se mueven por su cabecera, cambian de tamaño por sus
   // bordes y se abren al soltar con Mayús lo que se arrastra. Y maximizar: un
-  // doble clic en la cabecera de un grupo le da todo el dock.
-  plugins: [floating(), maximize()],
+  // doble clic en la cabecera de un grupo le da todo el dock. Y el teclado:
+  // con el foco en una pestaña, lo que hace el puntero se hace con atajos
+  // (F6 cambia de grupo, Mayús+flecha mueve el panel, Mayús+Intro maximiza).
+  plugins: [floating(), maximize(), keyboard()],
   canDrop: ({ command }) => !swapOnly || command.type === 'swapPanels' || command.type === 'swapGroups',
 });
 
