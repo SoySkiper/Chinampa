@@ -56,6 +56,9 @@ import { WindowLayer } from './window-layer.js';
  *
  * @typedef {Object} DockLabels
  * @property {string} close Botón que cierra un panel. Por defecto, `Cerrar`.
+ * @property {string} resize Nombre, para un lector de pantalla, de la línea
+ *   que separa dos grupos y les cambia el tamaño. Por defecto,
+ *   `Cambiar tamaño`.
  */
 
 /**
@@ -388,7 +391,7 @@ export function createDock(container, options = {}) {
     },
     toJSON: () => model.toJSON(),
     fromJSON: (layout) => model.fromJSON(layout),
-    labels: Object.freeze({ close: 'Cerrar', ...options.labels }),
+    labels: Object.freeze({ close: 'Cerrar', resize: 'Cambiar tamaño', ...options.labels }),
     get locked() {
       return locked;
     },
@@ -558,7 +561,8 @@ export function createDock(container, options = {}) {
     windows?.sync(change);
   });
 
-  grid = disposables.add(new Grid(element, { model, createGroupView, locked }));
+  const sashLabel = dock.labels.resize;
+  grid = disposables.add(new Grid(element, { model, createGroupView, locked, sashLabel }));
   layer = disposables.add(
     new PanelLayer(element, {
       model,
@@ -570,7 +574,7 @@ export function createDock(container, options = {}) {
   );
   // Después de la capa de paneles: en el DOM, y en el orden del tabulador,
   // las ventanas van detrás del layout principal.
-  windows = disposables.add(new WindowLayer(element, { model, createGroupView, locked, onError }));
+  windows = disposables.add(new WindowLayer(element, { model, createGroupView, locked, sashLabel, onError }));
   grid.onDidRender((render) => {
     lastRender = render;
     paint();

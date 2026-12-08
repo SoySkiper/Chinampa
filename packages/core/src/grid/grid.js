@@ -55,6 +55,8 @@ import { computeLayout, createMeasure } from './geometry.js';
  *   pintar el de una ventana.
  * @property {boolean} [locked] Si es `true`, los sashes no se pueden
  *   arrastrar.
+ * @property {string} [sashLabel] Nombre de los sashes para un lector de
+ *   pantalla.
  */
 
 /**
@@ -127,6 +129,8 @@ export class Grid {
   #createGroupView;
   /** @type {(state: LayoutState) => LayoutNode | null} */
   #getRoot;
+  /** @type {string | undefined} */
+  #sashLabel;
   #locked = false;
   /** Id de grupo → su celda. @type {Map<string, Cell>} */
   #cells = new Map();
@@ -163,6 +167,7 @@ export class Grid {
     this.#model = options.model;
     this.#createGroupView = options.createGroupView;
     this.#getRoot = options.getRoot ?? ((state) => state.root);
+    this.#sashLabel = options.sashLabel;
 
     this.element = container.ownerDocument.createElement('div');
     this.element.className = 'dock-grid';
@@ -403,7 +408,7 @@ export class Grid {
       }
       entry.item = item;
 
-      const { style, classList } = entry.sash.element;
+      const { style } = entry.sash.element;
       style.left = `${item.x}px`;
       style.top = `${item.y}px`;
       if (horizontal) {
@@ -411,8 +416,7 @@ export class Grid {
       } else {
         style.width = `${item.length}px`;
       }
-      const range = sashRange(sizes, limits, item.index);
-      classList.toggle('dock-sash-disabled', this.#locked || (range.min === 0 && range.max === 0));
+      entry.sash.setRange(sashRange(sizes, limits, item.index), !this.#locked);
     }
 
     for (const [key, entry] of this.#sashes) {
@@ -437,6 +441,7 @@ export class Grid {
   #createSash(key, orientation) {
     return new Sash(this.element.ownerDocument, {
       orientation,
+      label: this.#sashLabel,
       onDragStart: () => {
         const entry = this.#sashes.get(key);
         if (!entry || this.#drag || this.#locked) return false;

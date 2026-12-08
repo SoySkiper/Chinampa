@@ -9,8 +9,9 @@
  *   --dock-sash-size          Grosor de la zona de agarre entre dos vistas.
  *   --dock-separator-size     Grosor de la línea visible entre dos vistas.
  *   --dock-separator-color    Color de esa línea.
- *   --dock-sash-active-size   Grosor de la línea al pasar el ratón o arrastrar.
- *   --dock-sash-active-color  Color de la línea al pasar el ratón o arrastrar.
+ *   --dock-sash-active-size   Grosor de la línea al pasar el ratón, al
+ *                             arrastrar y con el foco de teclado.
+ *   --dock-sash-active-color  Color de la línea en esos mismos casos.
  *   --dock-gap                Separación entre grupos. Por defecto, ninguna.
  *   --dock-header-height      Alto de la cabecera de un grupo.
  *   --dock-header-bg          Fondo de la cabecera.
@@ -167,18 +168,26 @@
 }
 
 .dock-sash:hover::after,
+.dock-sash:focus-visible::after,
 .dock-sash-active::after {
   background: var(--dock-sash-active-color, #0969da);
 }
 
 .dock-sash-horizontal:hover::after,
+.dock-sash-horizontal:focus-visible::after,
 .dock-sash-horizontal.dock-sash-active::after {
   width: var(--dock-sash-active-size, 3px);
 }
 
 .dock-sash-vertical:hover::after,
+.dock-sash-vertical:focus-visible::after,
 .dock-sash-vertical.dock-sash-active::after {
   height: var(--dock-sash-active-size, 3px);
+}
+
+/* El foco de teclado se ve en la línea, igual que al pasar el ratón. */
+.dock-sash:focus-visible {
+  outline: none;
 }
 
 .dock-sash-disabled {

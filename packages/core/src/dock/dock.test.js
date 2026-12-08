@@ -1101,7 +1101,7 @@ describe('createDock', () => {
     it('el botón de cerrar dice `Cerrar` si no se da otro texto', () => {
       const { dock } = setup();
 
-      expect(dock.labels).toEqual({ close: 'Cerrar' });
+      expect(dock.labels.close).toBe('Cerrar');
       expect(find(dock, '.dock-tab-close').title).toBe('Cerrar');
     });
 
@@ -2337,5 +2337,76 @@ describe('createDock y el teclado', () => {
       expect(tab(inner, 'interior').classList.contains('dock-tab-active')).toBe(true);
       expect(document.activeElement).toBe(document.body);
     });
+  });
+});
+
+describe('createDock y el teclado: sashes', () => {
+  /** `twoGroups` con una ventana de dos grupos. @returns {LayoutInput} */
+  const withWindow = () => ({
+    ...twoGroups(),
+    windows: [
+      {
+        id: 'w',
+        x: 40,
+        y: 40,
+        width: 400,
+        height: 300,
+        root: {
+          type: 'branch',
+          orientation: 'horizontal',
+          children: [
+            { type: 'group', id: 'w1', panels: [{ id: 'p1', component: 'texto' }] },
+            { type: 'group', id: 'w2', panels: [{ id: 'p2', component: 'texto' }] },
+          ],
+        },
+      },
+    ],
+  });
+
+  it('los sashes llevan el texto de `labels.resize`', () => {
+    const { dock } = setup();
+    const { dock: english } = setup({ labels: { resize: 'Resize' } });
+
+    expect(dock.labels).toEqual({ close: 'Cerrar', resize: 'Cambiar tamaño' });
+    expect(find(dock, '.dock-sash').getAttribute('aria-label')).toBe('Cambiar tamaño');
+    expect(english.labels).toEqual({ close: 'Cerrar', resize: 'Resize' });
+    expect(find(english, '.dock-sash').getAttribute('aria-label')).toBe('Resize');
+  });
+
+  it('también los de dentro de una ventana', () => {
+    const { dock } = setup({ layout: withWindow(), labels: { resize: 'Resize' } });
+
+    expect(find(dock, '.dock-window .dock-sash').getAttribute('aria-label')).toBe('Resize');
+  });
+
+  it('las flechas sobre un sash cambian el tamaño de los grupos y recolocan su contenido', () => {
+    const { dock } = setup();
+    const sash = find(dock, '.dock-sash');
+    expect(sash.tabIndex).toBe(0);
+
+    keydown(sash, 'ArrowRight');
+
+    expect(box(cell(dock, 'izq'))).toEqual([0, 0, 316, 600]);
+    expect(box(panel(dock, 'camara'))[0]).toBe(316);
+  });
+
+  it('el sash de una ventana reparte los grupos de esa ventana', () => {
+    const { dock } = setup({ layout: withWindow() });
+
+    keydown(find(dock, '.dock-window .dock-sash'), 'ArrowLeft');
+
+    expect(box(cell(dock, 'w1'))).toEqual([0, 0, 184, 300]);
+    expect(box(cell(dock, 'izq'))).toEqual([0, 0, 300, 600]);
+  });
+
+  it('con el dock bloqueado, los sashes no reciben el foco', () => {
+    const { dock } = setup({ layout: withWindow(), locked: true });
+    const sashes = [find(dock, '.dock-grid > .dock-sash'), find(dock, '.dock-window .dock-sash')];
+
+    expect(sashes.map((sash) => sash.hasAttribute('tabindex'))).toEqual([false, false]);
+
+    dock.locked = false;
+
+    expect(sashes.map((sash) => sash.tabIndex)).toEqual([0, 0]);
   });
 });

@@ -1,3 +1,4 @@
+/** @typedef {import('./sizing.js').SashRange} SashRange */
 /** @typedef {import('./splitview.js').Orientation} Orientation */
 
 /**
@@ -5,18 +6,29 @@
  * @property {Orientation} orientation Orientación del reparto al que
  *   pertenece: `horizontal` si separa dos vistas puestas una al lado de otra,
  *   y entonces el sash se arrastra en el eje X.
- * @property {() => boolean} onDragStart Se llama al pulsar sobre el sash. Si
- *   devuelve `false`, no empieza ningún arrastre.
+ * @property {string} [label] Nombre del sash para un lector de pantalla.
+ * @property {() => boolean} onDragStart Se llama al pulsar sobre el sash, y
+ *   antes de cada paso que da con el teclado. Si devuelve `false`, no empieza
+ *   ningún arrastre.
  * @property {(delta: number) => void} onDrag Recibe el desplazamiento total
- *   del puntero desde que empezó el arrastre, en píxeles.
+ *   desde que empezó el arrastre, en píxeles. Con las teclas Inicio y Fin es
+ *   infinito: hasta donde llegue.
  * @property {() => void} [onDragEnd] Se llama cuando el arrastre termina,
  *   también si se cancela.
  */
+
+/** Píxeles que mueve el sash cada pulsación de una flecha. */
+const KEY_STEP = 16;
 
 /**
  * Zona de agarre entre dos vistas: un elemento que se arrastra con el
  * puntero. No sabe nada de tamaños: avisa de cuánto se ha movido y quien lo
  * usa decide qué hacer.
+ *
+ * También se maneja con el teclado, como un separador de ventanas de
+ * WAI-ARIA: con el foco en él, las flechas de su eje lo mueven un paso, e
+ * Inicio y Fin lo llevan a cada extremo de su recorrido. Cada paso es un
+ * arrastre entero: empieza, se mueve y termina.
  */
 export class Sash {
   /**
@@ -29,6 +41,8 @@ export class Sash {
   #options;
   /** @type {{ pointerId: number, origin: number } | null} */
   #drag = null;
+  /** Valor de `aria-valuenow`; `null` mientras no se puede mover. @type {string | null} */
+  #now = null;
 
   /**
    * @param {Document} ownerDocument Documento en el que se crea el elemento.
@@ -42,6 +56,8 @@ export class Sash {
     element.setAttribute('role', 'separator');
     // La orientación de un separador es la de su línea, perpendicular al reparto.
     element.setAttribute('aria-orientation', options.orientation === 'horizontal' ? 'vertical' : 'horizontal');
+    if (options.label) element.setAttribute('aria-label', options.label);
+    element.addEventListener('keydown', this.#onKeyDown);
     element.addEventListener('pointerdown', this.#onPointerDown);
     element.addEventListener('pointermove', this.#onPointerMove);
     element.addEventListener('pointerup', this.#onPointerEnd);
@@ -53,6 +69,35 @@ export class Sash {
   /** `true` mientras se está arrastrando. */
   get dragging() {
     return this.#drag !== null;
+  }
+
+  /**
+   * Refleja el recorrido del sash: cuánto puede moverse hacia cada lado desde
+   * donde está. Mientras no tenga recorrido, o con `enabled` en `false`, ni
+   * se arrastra ni recibe el foco: lleva la clase `dock-sash-disabled`.
+   *
+   * Hasta la primera llamada, el sash no recibe el foco.
+   *
+   * @param {SashRange} range
+   * @param {boolean} [enabled]
+   */
+  setRange({ min, max }, enabled = true) {
+    const usable = enabled && max > min;
+    this.element.classList.toggle('dock-sash-disabled', !usable);
+
+    // Lo que anuncia un lector de pantalla: dónde está dentro de su
+    // recorrido, de 0 a 100.
+    const now = usable ? String(Math.round((-min / (max - min)) * 100)) : null;
+    if (now === this.#now) return;
+    this.#now = now;
+
+    if (now === null) {
+      this.element.removeAttribute('tabindex');
+      this.element.removeAttribute('aria-valuenow');
+    } else {
+      this.element.tabIndex = 0;
+      this.element.setAttribute('aria-valuenow', now);
+    }
   }
 
   /** Termina el arrastre en curso, si lo hay. */
@@ -78,6 +123,27 @@ export class Sash {
   #position(event) {
     return this.#options.orientation === 'horizontal' ? event.clientX : event.clientY;
   }
+
+  /** @param {KeyboardEvent} event */
+  #onKeyDown = (event) => {
+    // Sin modificadores: las combinaciones no son suyas.
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+
+    const horizontal = this.#options.orientation === 'horizontal';
+    const { key } = event;
+    /** @type {number | undefined} */
+    let delta;
+    if (key === (horizontal ? 'ArrowLeft' : 'ArrowUp')) delta = -KEY_STEP;
+    else if (key === (horizontal ? 'ArrowRight' : 'ArrowDown')) delta = KEY_STEP;
+    else if (key === 'Home') delta = -Infinity;
+    else if (key === 'End') delta = Infinity;
+    if (delta === undefined || this.#drag || !this.#options.onDragStart()) return;
+
+    // Sin esto, la tecla desplazaría la página.
+    event.preventDefault();
+    this.#options.onDrag(delta);
+    this.#options.onDragEnd?.();
+  };
 
   /** @param {PointerEvent} event */
   #onPointerDown = (event) => {

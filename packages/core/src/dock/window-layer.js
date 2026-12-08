@@ -69,6 +69,8 @@ import { findWindow, getWindowOf } from '../model/layout.js';
  *   vista de un grupo, igual que para el layout principal.
  * @property {boolean} [locked] Si es `true`, los sashes no se pueden
  *   arrastrar.
+ * @property {string} [sashLabel] Nombre de los sashes para un lector de
+ *   pantalla.
  * @property {(error: unknown) => void} onError Recibe los errores de los
  *   decoradores.
  */
@@ -331,6 +333,7 @@ export class WindowLayer {
       createGroupView: this.#options.createGroupView,
       getRoot: (state) => findWindow(state, id)?.root ?? null,
       locked: this.#locked,
+      sashLabel: this.#options.sashLabel,
     });
 
     /** @type {Entry} */
