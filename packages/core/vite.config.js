@@ -15,6 +15,7 @@ export default defineConfig({
         index: 'src/index.js',
         floating: 'src/plugins/floating.js',
         maximize: 'src/plugins/maximize.js',
+        keyboard: 'src/plugins/keyboard.js',
         styles: 'src/theme/base.css',
       },
       formats: ['es'],
