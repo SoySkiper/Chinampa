@@ -3,14 +3,16 @@
 Motor de docking propio: paneles que se dividen, se agrupan en pestañas y se
 mueven con drag & drop.
 
-Estado: paso 10 de 10 en curso (plugins; las ventanas flotantes y maximizar
-un grupo están hechos), versión 0.1.0. `createDock` monta un dock completo:
+Estado: paso 10 de 10 en curso (plugins; las ventanas flotantes, maximizar un
+grupo y el teclado están hechos), versión 0.1.0. `createDock` monta un dock
+completo:
 reparte el espacio entre grupos con separadores arrastrables, pone a cada
 grupo sus pestañas (o la cabecera que elijas, o ninguna) y pinta cada panel
 con tu componente. Los paneles y los grupos se mueven arrastrándolos, con
 ratón o con el dedo, y un grupo puede salir a una
 [ventana que flota](#ventanas-flotantes) sobre los demás o
-[maximizarse](#maximizar-un-grupo) para ocupar todo el dock. El layout se cambia
+[maximizarse](#maximizar-un-grupo) para ocupar todo el dock. Todo se maneja
+también [con el teclado](#teclado-y-accesibilidad). El layout se cambia
 con los métodos del dock, avisa de sus cambios con eventos y se guarda como
 JSON. Con [React](#react), el dock es un componente y los paneles también. El
 diseño y el orden de construcción están en
@@ -18,8 +20,9 @@ diseño y el orden de construcción están en
 
 Son dos paquetes: `@chinampa/core`, sin dependencias y sin framework, y
 `@chinampa/react`, que lo envuelve. Lo avanzado del core va en
-[plugins](#plugins), que solo carga quien los importa: `@chinampa/core/floating`
-y `@chinampa/core/maximize`. La API pública es lo que exportan y describe este
+[plugins](#plugins), que solo carga quien los importa:
+`@chinampa/core/floating`, `@chinampa/core/maximize` y
+`@chinampa/core/keyboard`. La API pública es lo que exportan y describe este
 documento, junto con las clases `dock-*`, las variables `--dock-*` y el
 formato del JSON. Mientras la versión sea 0.x, un cambio incompatible sube el
 segundo número.
@@ -38,7 +41,7 @@ segundo número.
 | `npm run typecheck` | Comprueba los tipos JSDoc de los dos paquetes con `tsc`. |
 | `npm run test` | Tests unitarios de los dos paquetes con Vitest y jsdom. |
 | `npm run build` | Genera el `dist` de cada paquete: JS, tipos `.d.ts` y, en el core, el CSS. |
-| `npm run size` | Falla si el `dist/index.js` del core supera 25 KB gzip, sus plugins `dist/floating.js` y `dist/maximize.js`, 2 KB y 1 KB, o el `dist/index.js` de React, 3 KB. |
+| `npm run size` | Falla si el `dist/index.js` del core supera 25 KB gzip, sus plugins `dist/floating.js`, `dist/maximize.js` y `dist/keyboard.js`, 2 KB, 1 KB y 2,5 KB, o el `dist/index.js` de React, 3 KB. |
 | `npm run check` | Ejecuta typecheck, test, build y size, en ese orden. |
 | `npm run e2e` | Tests e2e con Playwright contra el playground. |
 
@@ -163,6 +166,7 @@ El destino de `addPanel`, `movePanel` y `moveGroup` es
 | `activePanel` | El panel a la vista en el grupo con el foco. Solo falta si el dock está vacío. |
 | `activeGroup` | El grupo con el foco. |
 | `maximizedGroup` | El grupo maximizado, o `undefined`. |
+| `contentId(panelId)` | El `id` del elemento que envuelve el contenido de un panel, exista ya o no. Sirve para señalarlo desde fuera del dock, por ejemplo con `aria-controls`. |
 | `toJSON()` | El layout listo para guardar. Es lo que usa `JSON.stringify(dock)`. |
 
 Los paneles y los grupos que devuelven son datos inmutables: una foto del
@@ -247,7 +251,9 @@ dock.updateGroup(groupId, { header: 'camera' });
 ```
 
 - Con `tabs`, pulsar una pestaña pone su panel a la vista. Su botón, o el
-  botón central del ratón, lo cierra.
+  botón central del ratón, lo cierra. Con el teclado, las flechas recorren
+  la tira y `Supr` cierra: está en
+  [Teclado y accesibilidad](#teclado-y-accesibilidad).
 - Con `none`, el contenido ocupa todo el hueco del grupo: es lo que pide un
   mosaico de cámaras.
 - Una cabecera propia devuelve `element` y, si los necesita, `update(group)`
@@ -549,6 +555,105 @@ function CabeceraCamara({ group, dock }) {
 }
 ```
 
+### Teclado y accesibilidad
+
+El dock se maneja sin puntero. El core trae lo que hace falta para llegar a
+todo y para que un lector de pantalla lo entienda. Mover los paneles con
+atajos, lo que el puntero hace arrastrando, lo pone el plugin `keyboard`.
+
+Lo que trae el core:
+
+| Con el foco en | Tecla | Qué pasa |
+| --- | --- | --- |
+| Una pestaña | `←` `→` | El foco pasa a la pestaña de al lado, y da la vuelta al llegar al final. No cambia el panel a la vista. |
+| Una pestaña | `Inicio` `Fin` | El foco pasa a la primera pestaña o a la última. |
+| Una pestaña | `Intro` o `Espacio` | Pone su panel a la vista. |
+| Una pestaña | `Supr` | Cierra su panel. El foco pasa a la pestaña que ocupa su sitio. |
+| Un sash | Las flechas de su eje | Lo mueve 16 px. |
+| Un sash | `Inicio` `Fin` | Lo lleva a un tope o al otro. |
+
+- Cada tira de pestañas es una sola parada del tabulador: la pestaña del
+  panel a la vista. A las demás se llega con las flechas. El botón de cerrar
+  no es una parada: para eso está `Supr`.
+- Donde se escribe de derecha a izquierda (`direction: rtl`), las flechas
+  de las pestañas van al revés, como la tira.
+- La tira no atiende las teclas con Ctrl, Alt, Mayús o Meta: quedan para los
+  atajos del plugin y de la aplicación.
+- Si con la última pestaña se va el grupo, el foco pasa al grupo que queda
+  activo: a su pestaña o, si no tiene, a su contenido.
+- Cada sash que se puede mover es una parada del tabulador. Dice su posición
+  en `aria-valuenow`, de 0 a 100 entre sus topes, y su nombre es
+  `labels.resize`. Con `locked`, o entre grupos de tamaño fijo, sale
+  del orden del tabulador.
+- El foco se ve: un contorno de color `--dock-accent` en la pestaña o en el
+  contenido, y en el sash, su línea, como al pasar el ratón.
+- Para un lector de pantalla, la tira es un `tablist`, cada pestaña un
+  `tab` y el contenido de cada panel un `tabpanel` con el título del
+  panel como nombre. La pestaña a la vista señala su contenido con
+  `aria-controls`.
+- `dock.contentId(panelId)` da el `id` del elemento que envuelve el
+  contenido de un panel. No cambia mientras el panel exista, lo muevas a
+  donde lo muevas, y vale aunque el contenido aún no se haya creado.
+- El teclado de una cabecera propia es de quien la escribe: sus botones son
+  paradas del tabulador como en cualquier página.
+
+Los atajos los pone el plugin `keyboard`, que pesa 2,2 KB gzip:
+
+```js
+import { createDock } from '@chinampa/core';
+import { keyboard } from '@chinampa/core/keyboard';
+
+const dock = createDock(container, {
+  plugins: [keyboard()],
+  // ...
+});
+```
+
+| Atajo | Qué hace | Nombre |
+| --- | --- | --- |
+| `F6` | Lleva el foco al grupo siguiente: a su pestaña a la vista o, si no tiene pestañas, a su contenido. | `focusNext` |
+| `Mayús+F6` | Al grupo anterior. | `focusPrevious` |
+| `Tab` | Desde una pestaña, lleva el foco al contenido de su grupo. | `content` |
+| `Mayús+Tab` | Desde el contenido, de vuelta a su pestaña. | `header` |
+| `Mayús+flecha` | Mueve el panel hacia ese lado: dentro de su tira de pestañas, al grupo vecino o, si no hay vecino, a un hueco nuevo. | `move` |
+| `Ctrl+Mayús+flecha` | Saca el panel a un hueco nuevo a ese lado de su grupo. | `split` |
+| `Mayús+Intro` | [Maximiza](#maximizar-un-grupo) el grupo del panel, o lo devuelve a su sitio. | `maximize` |
+| `Escape` | Devuelve a su sitio el grupo maximizado. | `restore` |
+| `Alt+Intro` | Saca el panel a una [ventana flotante](#ventanas-flotantes) o, si ya está en una, lo devuelve al layout. | `float` |
+| `Alt+flecha` | Mueve 16 px la ventana en la que está el panel. | `moveWindow` |
+| `Alt+Mayús+flecha` | Le cambia el tamaño a esa ventana. | `resizeWindow` |
+
+- `F6` y `Mayús+F6` valen con el foco en cualquier parte del dock. Los
+  demás, con el foco en una pestaña, en otra parte de la cabecera de un grupo
+  o en el envoltorio del contenido de un panel, que es adonde lo llevan
+  `F6` y `Tab`. Con el foco dentro del contenido no hacen nada: ahí las
+  teclas son del contenido, y un campo de texto usa `Mayús+flecha` para
+  seleccionar.
+- Actúan sobre el panel de la pestaña que tiene el foco o, desde otra parte
+  de la cabecera o desde el contenido, sobre el que está a la vista.
+- Después de cada atajo el foco sigue al panel: el siguiente actúa sobre el
+  mismo, y un lector de pantalla dice dónde está.
+- `Mayús+flecha` elige el vecino por lo que se ve: el grupo más cercano por
+  ese lado y, entre varios, con el que más linda. Con un grupo que
+  [intercambia en lugar de apilar](#arrastrar-y-soltar), el panel cambia de
+  sitio con el suyo: así se reordena un mosaico de cámaras.
+- Mover respeta lo mismo que arrastrar: la opción `canDrop`, y nada se mueve
+  con `dragAndDrop: false`. Con `locked`, las ventanas no cambian de
+  tamaño.
+- No necesita los otros plugins: maximizar y las ventanas son del core.
+- Cada atajo se cambia o, con `null`, se quita:
+  `keyboard({ keys: { focusNext: 'Ctrl+F6', float: null } })`. Una
+  combinación son los modificadores (`Ctrl`, `Alt`, `Shift`,
+  `Meta`) y, al final, la tecla con el nombre de `KeyboardEvent.key`. En
+  los cuatro que llevan flecha se dan solo los modificadores:
+  `{ move: 'Ctrl+Alt' }`.
+- Conviene revisarlos: alguno puede chocar con los del navegador o del
+  sistema. `Alt+←` es «atrás» en muchos navegadores, y el plugin solo se
+  queda una tecla cuando hace algo con ella.
+- Las teclas no salen de un iframe: con el foco dentro de uno, los atajos no
+  llegan al dock.
+- Un dock que está dentro de un panel de otro atiende sus propias teclas.
+
 ### Plugins
 
 Un plugin es una función que recibe el dock y los puntos por los que se
@@ -569,6 +674,8 @@ dock.use(dockRight);
 | `size` | Tamaño del dock, `{ width, height }`. Es cero mientras no lo tiene. |
 | `decorateWindows(decorator)` | Añade algo al marco de cada ventana flotante, a las que hay y a las que vengan. `decorator` recibe `{ id, element, rect, minimumSize }`, y lo que devuelve se libera cuando la ventana desaparece. |
 | `addDropResolver(resolver)` | Decide dónde cae lo que se arrastra, antes que el dock. `resolver` recibe `{ source, state, x, y, shiftKey }` y devuelve `{ key, target }`, o nada para que decida el dock. |
+| `resolveDrop(source, target?)` | El comando con el que `source` (`{ panelId }`, `{ groupId }` o `{ panel }`, uno nuevo) iría a `target`, como si se arrastrara hasta allí y se soltara: en el centro de un grupo que intercambia es un intercambio, y la última palabra la tiene `canDrop`. `undefined` si no se puede, o si `dragAndDrop` es `false`. Es con lo que se mueve algo con otro gesto, como el teclado, sin saltarse lo que el dock permite. |
+| `rectOf(groupId)` | El hueco de un grupo que está a la vista, `{ x, y, width, height }`, en píxeles desde la esquina del dock. `undefined` si no lo está o si el dock aún no tiene tamaño. |
 | `onError` | El canal de errores del dock, para el código ajeno que llame el plugin. |
 
 - Lo que devuelve el plugin, si devuelve algo con `dispose()`, se libera al
@@ -581,7 +688,8 @@ dock.use(dockRight);
   sigue funcionando.
 - El core solo trae lo que usa todo el mundo. Lo demás va en plugins, cada
   uno en su entrada del paquete (`@chinampa/core/<nombre>`). Por ahora hay
-  dos: [`floating`](#ventanas-flotantes) y [`maximize`](#maximizar-un-grupo).
+  tres: [`floating`](#ventanas-flotantes), [`maximize`](#maximizar-un-grupo)
+  y [`keyboard`](#teclado-y-accesibilidad).
 
 ### Opciones del dock
 
@@ -595,7 +703,7 @@ dock.use(dockRight);
 | `dragAndDrop` | Permite arrastrar paneles y grupos. También es `dock.dragAndDrop`. | `true` |
 | `canDrop` | Decide dónde se puede soltar lo que se arrastra. | En cualquier sitio |
 | `minimumGroupWidth`, `minimumGroupHeight` | Tamaño mínimo de los grupos que no traen el suyo, en píxeles. | `100`, `80` |
-| `labels` | Textos del dock. Hoy, `{ close }`. | `{ close: 'Cerrar' }` |
+| `labels` | Textos del dock: `close`, lo que dice el botón de cerrar una pestaña, y `resize`, el nombre de los sashes para un lector de pantalla. Los que falten se quedan como están. | `{ close: 'Cerrar', resize: 'Cambiar tamaño' }` |
 | `plugins` | [Plugins](#plugins) que se instalan al crear el dock, en orden. | Ninguno |
 | `className` | Clases CSS adicionales para el elemento raíz. | Ninguna |
 | `onError` | Recibe los errores de componentes, cabeceras propias, `canDrop`, plugins y listeners de los eventos. | Se relanzan como errores no capturados |
@@ -659,6 +767,9 @@ new ResizeObserver(() => {
 - Al arrastrar un sash, cuando una vista llega a su límite sigue cediendo la
   siguiente.
 - `splitview.locked = true` impide arrastrar los sashes, para layouts fijos.
+- Los sashes se mueven también con el teclado: las flechas de su eje,
+  `Inicio` y `Fin`. La opción `sashLabel` les da nombre para un lector de
+  pantalla.
 - `splitview.onDidUserResize(listener)` avisa cuando el usuario cambia los
   tamaños.
 
@@ -830,6 +941,8 @@ new ResizeObserver(() => {
 - Pulsar dentro de un grupo, o llevarle el foco con el teclado, despacha
   `setActiveGroup`.
 - `grid.locked = true` impide arrastrar los sashes, para layouts fijos.
+- Los sashes se mueven también con el teclado, y la opción `sashLabel` les
+  da nombre para un lector de pantalla. El dock les pone `labels.resize`.
 - `grid.onDidRender(listener)` avisa después de cada pintado, con el estado
   pintado, el rectángulo de cada grupo y el tamaño del grid.
 - `grid.layoutOf(state)` calcula los rectángulos que tendría otro estado con
@@ -902,7 +1015,7 @@ export function App() {
 | `canDrop` | Decide [dónde se puede soltar](#arrastrar-y-soltar) lo que se arrastra. | Sí |
 | `minimumGroupWidth`, `minimumGroupHeight` | Tamaño mínimo de los grupos que no traen el suyo. | No |
 | `labels` | Textos del dock. | No |
-| `plugins` | [Plugins](#plugins) del dock, como `floating()` de `@chinampa/core/floating` o `maximize()` de `@chinampa/core/maximize`. | No |
+| `plugins` | [Plugins](#plugins) del dock, como `floating()` de `@chinampa/core/floating`, `maximize()` de `@chinampa/core/maximize` o `keyboard()` de `@chinampa/core/keyboard`. | No |
 | `onLayoutChange` | Ha cambiado algo del layout. Recibe `{ state, previous, command }`. | Sí |
 | `onAddPanel`, `onRemovePanel` | Un panel ha entrado en el dock o ha salido. Reciben `{ panel }`. | Sí |
 | `onActivePanelChange` | El panel activo es otro. Recibe `{ panel, previous }`. | Sí |
@@ -1028,8 +1141,8 @@ dock o en un elemento concreto (un grupo, un splitview):
 | `--dock-sash-size` | Grosor de la zona de agarre entre vistas | `8px` |
 | `--dock-separator-size` | Grosor de la línea visible entre vistas | `1px` |
 | `--dock-separator-color` | Color de esa línea | `#d0d7de` |
-| `--dock-sash-active-size` | Grosor de la línea al pasar el ratón o arrastrar | `3px` |
-| `--dock-sash-active-color` | Color de la línea al pasar el ratón o arrastrar | `#0969da` |
+| `--dock-sash-active-size` | Grosor de la línea al pasar el ratón, al arrastrar o con el foco del teclado | `3px` |
+| `--dock-sash-active-color` | Color de la línea en esos mismos casos | `#0969da` |
 | `--dock-gap` | Separación entre grupos | `0px` |
 | `--dock-header-height` | Alto de la cabecera de un grupo | `32px` |
 | `--dock-header-bg` | Fondo de la cabecera | `#f6f8fa` |
@@ -1067,7 +1180,7 @@ Clases CSS, por si las variables no bastan:
 | `dock-tabs` | Tira de pestañas. |
 | `dock-tab` | Pestaña. Lleva el id del panel en `data-panel-id`. Con `dock-tab-active` si su panel está a la vista. Dentro, `dock-tab-title` y `dock-tab-close`. |
 | `dock-panels` | Capa con el contenido de todos los paneles. |
-| `dock-panel` | Envoltorio del contenido de un panel. Lleva el id en `data-panel-id`. Con `dock-panel-hidden` mientras no se ve. |
+| `dock-panel` | Envoltorio del contenido de un panel. Lleva el id en `data-panel-id`. Con `dock-panel-hidden` mientras no se ve. Es el `tabpanel` de su pestaña y admite el foco. |
 | `dock-panel-missing` | Contenido de un panel cuyo componente no está registrado. |
 | `dock-dragging` | En `dock-root`, mientras se arrastra un panel o un grupo. |
 | `dock-window` | Marco de una ventana flotante. Lleva el id en `data-window-id`, y `dock-window-active` si tiene el grupo con el foco. Dentro, su propio `dock-grid`. Con `dock-window-maximized` si tiene el grupo maximizado y ocupa todo el dock, y con `dock-window-hidden` si la tapa el de otro árbol. |

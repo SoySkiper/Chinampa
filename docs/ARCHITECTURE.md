@@ -458,11 +458,13 @@ en `packages/core/src/plugins/`.
 9. **Un plugin es una función que recibe el dock y unos pocos puntos de
    extensión** (`PluginContext`): decorar el marco de las ventanas y proponer
    destinos al arrastre. No hay una clase que heredar ni acceso a las piezas
-   internas. Cada punto se añade cuando un plugin lo necesita.
+   internas. Cada punto se añade cuando un plugin lo necesita: el teclado
+   trajo otros dos.
 10. **Un plugin solo importa el core por su entrada pública** (`../index.js`)
     y es una entrada aparte del paquete (`@chinampa/core/floating`). Quien no
     lo importa no lo carga. El build mide cada entrada con su presupuesto: el
-    core, 25 KB gzip; `floating`, 2; `maximize`, 1. Para que el core siga entero en
+    core, 25 KB gzip; `floating`, 2; `maximize`, 1; `keyboard`, 2,5. Para que
+    el core siga entero en
     `dist/index.js`, sin un trozo compartido, el build usa
     `preserveEntrySignatures: 'allow-extension'`.
 11. **Los gestos de `floating` despachan comandos del modelo.** Mover una
@@ -521,8 +523,86 @@ y en `dock/window-layer.js`, y el gesto en `plugins/maximize.js`.
    marco de una ventana al pulsar su cabecera.
 9. **Sin botón propio en la cabecera.** Un botón de maximizar en la tira de
    pestañas pide antes una forma general de añadir acciones a las cabeceras
-   (T-62). Mientras tanto, la aplicación pone el suyo con el API, y el
-   teclado llega con el paso 10.3.
+   (T-62). Mientras tanto, la aplicación pone el suyo con el API. El atajo
+   de teclado lo pone `keyboard`.
+
+## Decisiones de accesibilidad y teclado
+
+Sigue el reparto de siempre. Lo que hace falta para llegar a todo sin puntero
+va en el core: `dock/tabs-header.js`, `dock/panel-layer.js` y
+`splitview/sash.js`. Los atajos que mueven paneles van en
+`plugins/keyboard.js`. Los patrones son los de las WAI-ARIA Authoring
+Practices para pestañas y para el separador entre dos zonas; el código es
+propio.
+
+1. **El core trae lo imprescindible y el plugin, los atajos.** Recorrer las
+   pestañas, cerrarlas y mover un sash con el teclado lo necesita cualquiera:
+   sin eso hay partes del dock que no se pueden usar. Mover paneles con
+   atajos es el equivalente del arrastre y ocupa teclas que una aplicación
+   puede querer para otra cosa: va en `keyboard`, y cada atajo se cambia o
+   se quita.
+2. **Cada tira de pestañas es una sola parada del tabulador:** la pestaña del
+   panel a la vista. Las flechas mueven el foco y no cambian de panel; lo
+   cambian Intro y Espacio. Activar al mover el foco se descartó porque
+   enseñar un panel puede salir caro: una cámara empieza a reproducir.
+3. **`Supr` cierra, y el botón de cerrar no es una parada.** Con el botón en
+   el orden del tabulador, una tira de diez pestañas serían once paradas. La
+   pestaña lo dice con `aria-keyshortcuts`. El foco pasa a la pestaña que
+   ocupa su sitio y, si el grupo se va con ella, al grupo que queda activo: a
+   su pestaña o, si no tiene, a su contenido.
+4. **La tira no atiende las teclas con modificador.** Quedan para los atajos
+   del plugin y de la aplicación, que así no tienen que adelantarse a ella.
+5. **El contenido de un panel es el `tabpanel` de su pestaña, aunque viva en
+   otra capa.** El envoltorio lleva un `id` propio (`dock.contentId`), que
+   no se repite entre docks ni cambia al mover el panel. `aria-controls`
+   solo lo lleva la pestaña a la vista: el contenido de las demás puede no
+   existir todavía, y señalar un id que no está en la página es un error
+   para quien audita la accesibilidad. El envoltorio admite el foco
+   (`tabindex="-1"`), para que haya adónde llevarlo en un panel sin nada
+   enfocable.
+6. **Un sash es un `separator` con valor.** `aria-valuenow` va de 0 a 100
+   entre sus topes, que cambian con cada reparto: los píxeles no dicen nada
+   a quien no ve. Cada pulsación es un arrastre entero (empieza, mueve 16 px
+   y termina), así que pasa por el mismo código que el puntero, despacha el
+   mismo `setSizes` y respeta los mismos límites. Un sash que no se puede
+   mover sale del orden del tabulador.
+7. **El foco de un sash se ve en su línea**, como al pasar el ratón, y no con
+   un contorno: su zona de agarre mide 8 px y monta sobre los dos grupos.
+8. **Mover con el teclado es resolver un arrastre sin puntero.** El plugin no
+   construye comandos: pide a `resolveDrop` el que resultaría de soltar el
+   panel en un destino, y lo despacha. Así el teclado hace lo mismo que el
+   puntero en los casos especiales, como intercambiar con un grupo que no
+   apila, y respeta lo mismo (`canDrop`, `dragAndDrop`) sin repetir esas
+   reglas.
+9. **El vecino se busca en la geometría pintada** (`rectOf`), no en el
+   árbol: «a la derecha» es lo que se ve a la derecha, el grupo más cercano
+   por ese lado y, entre varios, con el que más linda. En el árbol, el
+   hermano de una rama anidada no siempre es el que parece.
+10. **`Mayús+flecha` hace lo más cercano que tenga sentido:** reordena la
+    pestaña en su tira, la pasa al grupo vecino o abre un hueco. Con el
+    puntero es un solo gesto, y aquí también. Abrir un hueco a propósito,
+    habiendo vecino, es `Ctrl+Mayús+flecha`.
+11. **Los atajos actúan sobre el panel que tiene el foco, no sobre el grupo
+    activo.** Valen con el foco en una pestaña, en la cabecera o en el
+    envoltorio del contenido. Con el foco dentro del contenido, no: esas
+    teclas son suyas, y un campo de texto usa `Mayús+flecha` para
+    seleccionar. Solo `F6`, que no escribe nada, vale en cualquier parte
+    del dock. Y el plugin solo se queda una tecla (`preventDefault`) cuando
+    hace algo con ella.
+12. **El foco sigue al panel.** Después de cada atajo queda en la pestaña del
+    panel o, si su grupo no tiene, en su contenido: el siguiente atajo actúa
+    sobre el mismo, y un lector de pantalla dice dónde está. No hay región
+    `aria-live` (T-70).
+13. **`Tab` lleva de la pestaña a su contenido, con el plugin.** Sin él, el
+    orden del tabulador es el del DOM: todas las cabeceras y después todos
+    los contenidos (T-09). El DOM no se reordena porque eso recarga los
+    iframes.
+14. **Dos puntos de extensión nuevos**, `resolveDrop` y `rectOf`: los que ha
+    pedido `keyboard`. Maximizar, flotar y mover las ventanas los hace con
+    el API del dock, sin depender de los otros plugins. Su presupuesto es
+    2,5 KB gzip.
+15. **Un dock dentro de un panel atiende sus teclas.** La tira y el plugin
+    comprueban que el elemento es de su dock antes de actuar.
 
 ## Orden de construcción
 
@@ -539,7 +619,7 @@ y en `dock/window-layer.js`, y el gesto en `plugins/maximize.js`.
       su pull request.
   - [x] 10.1. Ventanas flotantes (`floating`) y sistema de plugins
   - [x] 10.2. Maximizar un grupo (`maximize`)
-  - [ ] 10.3. Accesibilidad y teclado
+  - [x] 10.3. Accesibilidad y teclado (`keyboard`)
   - [ ] 10.4. Ventanas popout
 
 ## Licencias
