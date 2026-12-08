@@ -58,6 +58,8 @@ import { findPanel, getGroups } from '../model/layout.js';
  *   contenido de un panel. No puede lanzar.
  * @property {(groupId: string) => Insets} getInsets Márgenes del contenido
  *   dentro del hueco de ese grupo.
+ * @property {(panelId: string) => string} getId Id que lleva en el DOM el
+ *   envoltorio de ese panel: es al que apunta su pestaña.
  * @property {(error: unknown) => void} onError Recibe los errores de los
  *   renderers.
  */
@@ -89,6 +91,10 @@ const FOCUS_POLL_MS = 150;
  *
  * El contenido de un panel se crea la primera vez que se ve y se conserva,
  * oculto, mientras no esté a la vista.
+ *
+ * Para un lector de pantalla, cada envoltorio es el panel de su pestaña
+ * (`role="tabpanel"`), con el título del panel como nombre. Se le puede dar
+ * el foco, pero no es una parada del tabulador.
  */
 export class PanelLayer {
   /**
@@ -193,6 +199,7 @@ export class PanelLayer {
         const renderer = entry?.renderer;
         if (entry && renderer && entry.panel !== panel) {
           entry.panel = panel;
+          entry.element.setAttribute('aria-label', panel.title ?? panel.id);
           safely(() => renderer.update?.(panel), onError);
         }
 
@@ -230,6 +237,10 @@ export class PanelLayer {
     const element = this.element.ownerDocument.createElement('div');
     element.className = 'dock-panel dock-panel-hidden';
     element.dataset.panelId = panel.id;
+    element.id = this.#options.getId(panel.id);
+    element.setAttribute('role', 'tabpanel');
+    element.setAttribute('aria-label', panel.title ?? panel.id);
+    element.tabIndex = -1;
 
     const renderer = this.#options.createRenderer(panel);
     element.appendChild(renderer.element);

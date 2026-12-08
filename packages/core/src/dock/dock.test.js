@@ -2193,3 +2193,149 @@ describe('createDock con un grupo maximizado', () => {
     });
   });
 });
+
+/**
+ * @param {HTMLElement} target
+ * @param {string} key
+ * @param {KeyboardEventInit} [init] Por ejemplo, un modificador.
+ */
+function keydown(target, key, init = {}) {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+  target.dispatchEvent(event);
+  return event;
+}
+
+describe('createDock y el teclado', () => {
+  describe('pestañas', () => {
+    it('cada pestaña apunta al contenido de su panel, exista ya o no', () => {
+      const { dock } = setup();
+
+      expect(tab(dock, 'mapa').getAttribute('aria-controls')).toBe(panel(dock, 'mapa').id);
+      expect(panel(dock, 'mapa').getAttribute('role')).toBe('tabpanel');
+      expect(panel(dock, 'mapa').getAttribute('aria-label')).toBe('Mapa');
+
+      // El contenido de `lista` no se crea hasta que se ve.
+      const id = dock.contentId('lista');
+      expect(tab(dock, 'lista').getAttribute('aria-controls')).toBe(id);
+      expect(document.getElementById(id)).toBeNull();
+
+      dock.setActivePanel('lista');
+
+      expect(panel(dock, 'lista').id).toBe(id);
+    });
+
+    it('los ids no se repiten entre paneles ni entre docks, y no llevan espacios', () => {
+      const { dock } = setup();
+      const { dock: other } = setup();
+      dock.addPanel({ id: 'con espacios', component: 'texto' });
+
+      const ids = ['mapa', 'lista', 'camara', 'con espacios'].map(dock.contentId);
+      ids.push(other.contentId('mapa'));
+
+      expect(new Set(ids).size).toBe(5);
+      for (const id of ids) expect(id).toMatch(/^\S+$/);
+      expect(panel(dock, 'con espacios').id).toBe(ids[3]);
+    });
+
+    it('el id del contenido no cambia al mover el panel a otro grupo', () => {
+      const { dock } = setup();
+      dock.setActivePanel('lista');
+      const id = panel(dock, 'lista').id;
+
+      dock.movePanel('lista', { groupId: 'der' });
+
+      expect(panel(dock, 'lista').id).toBe(id);
+      expect(tab(dock, 'lista').getAttribute('aria-controls')).toBe(id);
+    });
+
+    it('un panel que se cierra y vuelve con el mismo id sigue enlazado con su pestaña', () => {
+      const { dock } = setup();
+
+      dock.removePanel('lista');
+      dock.addPanel({ id: 'lista', component: 'texto' }, { groupId: 'izq' });
+
+      expect(tab(dock, 'lista').getAttribute('aria-controls')).toBe(panel(dock, 'lista').id);
+      expect(panel(dock, 'lista').id).toBe(dock.contentId('lista'));
+    });
+
+    it('con un layout cargado, los paneles que siguen conservan su id', () => {
+      const { dock } = setup();
+      const id = panel(dock, 'mapa').id;
+
+      dock.fromJSON(dock.toJSON());
+
+      expect(panel(dock, 'mapa').id).toBe(id);
+      expect(tab(dock, 'mapa').getAttribute('aria-controls')).toBe(id);
+    });
+
+    it('las flechas llevan el foco por la tira sin cambiar el panel a la vista', () => {
+      const { dock } = setup();
+      tab(dock, 'mapa').focus();
+
+      keydown(tab(dock, 'mapa'), 'ArrowRight');
+
+      expect(document.activeElement).toBe(tab(dock, 'lista'));
+      expect(visible(dock).sort()).toEqual(['camara', 'mapa']);
+    });
+
+    it('Supr cierra el panel y deja el foco en la pestaña que queda', () => {
+      const { dock } = setup();
+      tab(dock, 'mapa').focus();
+
+      keydown(tab(dock, 'mapa'), 'Delete');
+
+      expect(sketch(dock.model.state)).toBe('H[>(lista*) (camara*)]');
+      expect(document.activeElement).toBe(tab(dock, 'lista'));
+    });
+
+    it('Supr en la única pestaña de un grupo deja el foco en la del grupo que lo recibe', () => {
+      const { dock } = setup();
+      tab(dock, 'camara').focus();
+      expect(dock.activeGroup?.id).toBe('der');
+
+      keydown(tab(dock, 'camara'), 'Delete');
+
+      expect(sketch(dock.model.state)).toBe('>(mapa* lista)');
+      expect(document.activeElement).toBe(tab(dock, 'mapa'));
+    });
+
+    it('ese foco no entra en un dock que esté dentro de un panel', () => {
+      /** @type {Dock | undefined} */
+      let inner;
+      const { dock } = setup({
+        layout: {
+          version: 1,
+          root: {
+            type: 'branch',
+            orientation: 'horizontal',
+            children: [
+              { type: 'group', id: 'izq', header: 'none', panels: [{ id: 'anidado', component: 'anidado' }] },
+              { type: 'group', id: 'der', panels: [{ id: 'camara', component: 'texto' }] },
+            ],
+          },
+        },
+        components: {
+          anidado: () => {
+            const element = document.createElement('div');
+            inner = createDock(element, {
+              layout: { version: 1, root: { type: 'group', id: 'dentro', panels: [{ id: 'interior' }] } },
+            });
+            docks.push(inner);
+            return { element };
+          },
+        },
+      });
+      if (!inner) throw new Error('No se ha creado el dock de dentro');
+      inner.layout(300, 600);
+      tab(dock, 'camara').focus();
+
+      keydown(tab(dock, 'camara'), 'Delete');
+
+      // El grupo que recibe el foco no tiene pestañas: la única que hay a la
+      // vista es la del dock de dentro, y no es de este.
+      expect(dock.activeGroup?.id).toBe('izq');
+      expect(tab(inner, 'interior').classList.contains('dock-tab-active')).toBe(true);
+      expect(document.activeElement).toBe(document.body);
+    });
+  });
+});

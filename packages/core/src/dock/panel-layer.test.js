@@ -83,7 +83,8 @@ function setup({ layout = twoGroups(), insets = {}, size = [800, 600] } = {}) {
 
   const container = document.createElement('div');
   document.body.appendChild(container);
-  const layer = createLayer(container, { model, createRenderer, getInsets, onError });
+  const getId = (/** @type {string} */ panelId) => `contenido-${panelId}`;
+  const layer = createLayer(container, { model, createRenderer, getInsets, getId, onError });
 
   let current = size;
   /** Pinta el estado actual del modelo, como hace el dock tras cada pintado del grid. */
@@ -169,6 +170,7 @@ describe('PanelLayer', () => {
         model,
         createRenderer: (panel) => ({ element: otherDocument.createElement(panel.id === 'a' ? 'section' : 'div') }),
         getInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+        getId: (panelId) => panelId,
         onError: vi.fn(),
       });
       layer.render({
@@ -354,6 +356,7 @@ describe('PanelLayer', () => {
           };
         },
         getInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+        getId: (panelId) => panelId,
         onError: vi.fn(),
       });
 
@@ -743,6 +746,7 @@ describe('PanelLayer', () => {
           },
         }),
         getInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+        getId: (panelId) => panelId,
         onError: vi.fn(),
       });
       /** Pintados en curso, para comprobar que no se anidan. */
@@ -812,5 +816,49 @@ describe('PanelLayer', () => {
       window.dispatchEvent(new Event('blur'));
       expect(vi.getTimerCount()).toBe(0);
     });
+  });
+});
+
+describe('PanelLayer y los lectores de pantalla', () => {
+  it('cada envoltorio es el panel de su pestaña, con el título como nombre', () => {
+    const { layer } = setup();
+
+    expect(wrapper(layer, 'a').getAttribute('role')).toBe('tabpanel');
+    expect(wrapper(layer, 'a').getAttribute('aria-label')).toBe('Mapa');
+    // Sin título, su id.
+    expect(wrapper(layer, 'c').getAttribute('aria-label')).toBe('c');
+  });
+
+  it('lleva el id que el dock le da a ese panel', () => {
+    const { model, layer } = setup();
+
+    expect(wrapper(layer, 'a').id).toBe('contenido-a');
+
+    model.dispatch({ type: 'setActivePanel', panelId: 'b' });
+
+    expect(wrapper(layer, 'b').id).toBe('contenido-b');
+  });
+
+  it('el nombre sigue al título del panel', () => {
+    const { model, layer } = setup();
+
+    model.dispatch({ type: 'updatePanel', panelId: 'a', changes: { title: 'Plano' } });
+    expect(wrapper(layer, 'a').getAttribute('aria-label')).toBe('Plano');
+
+    model.dispatch({ type: 'updatePanel', panelId: 'a', changes: { title: undefined } });
+    expect(wrapper(layer, 'a').getAttribute('aria-label')).toBe('a');
+  });
+
+  it('se le puede dar el foco, pero no es una parada del tabulador', () => {
+    const { model, layer } = setup();
+    model.dispatch({ type: 'setActiveGroup', groupId: 'izq' });
+
+    expect(wrapper(layer, 'c').tabIndex).toBe(-1);
+
+    wrapper(layer, 'c').focus();
+
+    expect(document.activeElement).toBe(wrapper(layer, 'c'));
+    // Como al pulsar dentro: el foco del dock pasa a su grupo.
+    expect(model.state.activeGroupId).toBe('der');
   });
 });

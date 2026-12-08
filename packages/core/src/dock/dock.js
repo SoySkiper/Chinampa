@@ -189,6 +189,9 @@ import { WindowLayer } from './window-layer.js';
  *   un panel y dice en qué grupo y en qué posición está.
  * @property {(groupId: string) => GroupNode | undefined} findGroup
  * @property {(windowId: string) => LayoutWindow | undefined} findWindow
+ * @property {(panelId: string) => string} contentId Id que lleva en el DOM
+ *   el elemento que envuelve el contenido de un panel, exista ya o no. Es lo
+ *   que una cabecera propia pone en el `aria-controls` de su pestaña.
  * @property {readonly PanelState[]} panels Todos los paneles, en el orden de
  *   sus grupos.
  * @property {readonly GroupNode[]} groups Los grupos del layout principal, de
@@ -238,6 +241,9 @@ import { WindowLayer } from './window-layer.js';
 
 const ROOT_CLASS = 'dock-root';
 
+/** Docks creados. Da a cada uno un prefijo distinto para los ids de sus elementos. */
+let created = 0;
+
 /** @type {Insets} */
 const NO_INSETS = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
 
@@ -273,6 +279,13 @@ export function createDock(container, options = {}) {
   disposables.add(toDisposable(() => element.remove()));
 
   const bus = disposables.add(new MessageBus());
+
+  // El id de un panel puede llevar espacios, y un id del DOM no: cada panel
+  // recibe un número.
+  const prefix = `dock-${++created}-panel-`;
+  /** Id de panel → id de su contenido en el DOM. @type {Map<string, string>} */
+  const contentIds = new Map();
+  let contents = 0;
 
   /** @type {Emitter<PanelEvent>} */
   const onDidAddPanel = disposables.add(new Emitter({ onListenerError: onError }));
@@ -347,6 +360,14 @@ export function createDock(container, options = {}) {
     findPanel: (panelId) => findPanel(model.state, panelId),
     findGroup: (groupId) => findGroup(model.state, groupId),
     findWindow: (windowId) => findWindow(model.state, windowId),
+    contentId: (panelId) => {
+      let id = contentIds.get(panelId);
+      if (id === undefined) {
+        id = prefix + ++contents;
+        contentIds.set(panelId, id);
+      }
+      return id;
+    },
     get panels() {
       return getPanels(model.state);
     },
@@ -543,6 +564,7 @@ export function createDock(container, options = {}) {
       model,
       createRenderer,
       getInsets: (groupId) => views.get(groupId)?.insets ?? NO_INSETS,
+      getId: dock.contentId,
       onError,
     }),
   );
@@ -574,7 +596,11 @@ export function createDock(container, options = {}) {
   // listener despacha otro comando, el modelo ya va por delante.
   model.onDidChange((change) => {
     const { added, removed } = diffPanels(change.previous, change.state);
-    for (const panel of removed) onDidRemovePanel.emit({ panel });
+    for (const panel of removed) {
+      // Salvo que otro comando ya lo haya traído de vuelta.
+      if (!findPanel(model.state, panel.id)) contentIds.delete(panel.id);
+      onDidRemovePanel.emit({ panel });
+    }
     for (const panel of added) onDidAddPanel.emit({ panel });
 
     const previous = getActivePanel(change.previous);
