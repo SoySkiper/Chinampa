@@ -173,14 +173,21 @@ describe('createTabsHeader', () => {
       expect(tab(element, 'a').getAttribute('aria-label')).toBe('Plano');
     });
 
-    it('cada pestaña apunta al contenido de su panel', () => {
+    it('la pestaña a la vista apunta al contenido de su panel; las demás, que aún no lo tienen, no', () => {
       const { model, element } = setup();
 
       expect(tab(element, 'a').getAttribute('aria-controls')).toBe('contenido-a');
+      expect(tab(element, 'b').hasAttribute('aria-controls')).toBe(false);
+
+      model.dispatch({ type: 'setActivePanel', panelId: 'b' });
+
+      expect(tab(element, 'b').getAttribute('aria-controls')).toBe('contenido-b');
+      expect(tab(element, 'a').hasAttribute('aria-controls')).toBe(false);
 
       model.dispatch({ type: 'addPanel', panel: { id: 'd' }, target: { groupId: 'g' } });
 
       expect(tab(element, 'd').getAttribute('aria-controls')).toBe('contenido-d');
+      expect(tab(element, 'b').hasAttribute('aria-controls')).toBe(false);
     });
 
     it('el botón de cerrar no es una parada del tabulador: la pestaña dice qué tecla cierra', () => {

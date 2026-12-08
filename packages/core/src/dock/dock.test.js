@@ -2207,7 +2207,7 @@ function keydown(target, key, init = {}) {
 
 describe('createDock y el teclado', () => {
   describe('pestañas', () => {
-    it('cada pestaña apunta al contenido de su panel, exista ya o no', () => {
+    it('la pestaña a la vista apunta al contenido de su panel; ninguna, a uno que aún no existe', () => {
       const { dock } = setup();
 
       expect(tab(dock, 'mapa').getAttribute('aria-controls')).toBe(panel(dock, 'mapa').id);
@@ -2216,12 +2216,17 @@ describe('createDock y el teclado', () => {
 
       // El contenido de `lista` no se crea hasta que se ve.
       const id = dock.contentId('lista');
-      expect(tab(dock, 'lista').getAttribute('aria-controls')).toBe(id);
+      expect(tab(dock, 'lista').hasAttribute('aria-controls')).toBe(false);
       expect(document.getElementById(id)).toBeNull();
 
       dock.setActivePanel('lista');
 
       expect(panel(dock, 'lista').id).toBe(id);
+      expect(tab(dock, 'lista').getAttribute('aria-controls')).toBe(id);
+      expect(tab(dock, 'mapa').hasAttribute('aria-controls')).toBe(false);
+      for (const element of dock.element.querySelectorAll('[aria-controls]')) {
+        expect(document.getElementById(element.getAttribute('aria-controls') ?? '')).not.toBeNull();
+      }
     });
 
     it('los ids no se repiten entre paneles ni entre docks, y no llevan espacios', () => {
@@ -2332,9 +2337,22 @@ describe('createDock y el teclado', () => {
       keydown(tab(dock, 'camara'), 'Delete');
 
       // El grupo que recibe el foco no tiene pestañas: la única que hay a la
-      // vista es la del dock de dentro, y no es de este.
+      // vista es la del dock de dentro, y no es de este. Se lo queda el
+      // contenido del panel, que sí lo es.
       expect(dock.activeGroup?.id).toBe('izq');
       expect(tab(inner, 'interior').classList.contains('dock-tab-active')).toBe(true);
+      expect(document.activeElement).toBe(panel(dock, 'anidado'));
+    });
+
+    it('Supr en la última pestaña del dock no deja el foco en ninguna parte suya', () => {
+      const { dock } = setup({
+        layout: { version: 1, root: { type: 'group', id: 'solo', panels: [{ id: 'mapa', component: 'texto' }] } },
+      });
+      tab(dock, 'mapa').focus();
+
+      keydown(tab(dock, 'mapa'), 'Delete');
+
+      expect(dock.panels).toEqual([]);
       expect(document.activeElement).toBe(document.body);
     });
   });

@@ -54,8 +54,6 @@ export function createTabsHeader({ group, dock }) {
     const tab = ownerDocument.createElement('div');
     tab.className = 'dock-tab';
     tab.setAttribute('role', 'tab');
-    // El contenido del panel vive en otra capa del dock.
-    tab.setAttribute('aria-controls', dock.contentId(panelId));
     // Lo que cierra la pestaña sin ratón: su botón no es una parada del tabulador.
     tab.setAttribute('aria-keyshortcuts', 'Delete');
     tab.dataset.panelId = panelId;
@@ -97,6 +95,10 @@ export function createTabsHeader({ group, dock }) {
       const active = panel.id === current.activePanelId;
       tab.element.classList.toggle('dock-tab-active', active);
       tab.element.setAttribute('aria-selected', String(active));
+      // El contenido vive en otra capa del dock y no se crea hasta que se ve:
+      // solo lo señala la pestaña que lo tiene a la vista.
+      if (active) tab.element.setAttribute('aria-controls', dock.contentId(panel.id));
+      else tab.element.removeAttribute('aria-controls');
       // A las demás se llega con las flechas.
       tab.element.tabIndex = active ? 0 : -1;
 
@@ -138,12 +140,16 @@ export function createTabsHeader({ group, dock }) {
    */
   const focusAt = (index) => {
     const strip = element.children;
+    const active = dock.activePanel;
     const next = element.isConnected
       ? strip[Math.min(index, strip.length - 1)]
-      : // Solo de este dock: un panel puede tener otro dock dentro.
-        [...dock.element.querySelectorAll('.dock-grid-cell-active .dock-tab-active')].find(
+      : // El grupo se ha ido con su última pestaña: el foco pasa al que queda
+        // activo. Solo de este dock: un panel puede tener otro dock dentro.
+        ([...dock.element.querySelectorAll('.dock-grid-cell-active .dock-tab-active')].find(
           (tab) => tab.closest('.dock-root') === dock.element,
-        );
+        ) ??
+        // Si no tiene pestañas, a su contenido.
+        (active && dock.element.querySelector(`#${dock.contentId(active.id)}`)));
     /** @type {HTMLElement | undefined} */ (next)?.focus();
   };
 
