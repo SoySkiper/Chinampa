@@ -35,7 +35,8 @@
       }
 
       .demo-toolbar button {
-        padding: 3px 10px;
+        /* Justo para que la barra quepa en dos filas con 1280 px de ancho. */
+        padding: 3px 8px;
         font: inherit;
         color: inherit;
         cursor: pointer;
@@ -267,6 +268,15 @@
         title="Sacar el grupo activo a una ventana flotante. También: arrastrar una pestaña o una cabecera con Mayús"
       >
         Flotar
+      </button>
+      <button
+        type="button"
+        data-testid="popout"
+        data-action="popout"
+        data-needs-group
+        title="Sacar el grupo activo a una ventana del navegador. También: soltar una pestaña fuera de esta ventana"
+      >
+        Popout
       </button>
       <button
         type="button"
