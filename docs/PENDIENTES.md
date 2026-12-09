@@ -49,8 +49,10 @@ Actualizado el 9 de diciembre de 2026.
   «Accesibilidad y teclado» de más abajo. No se ha probado con un lector de
   pantalla (T-75).
 - **Hecho:** paso 10.4, ventanas popout, el último del plan, en la rama
-  `feature/popout`, que sale de `feature/a11y`. Está sin subir: se sube
-  cuando el usuario lo pida. Una ventana del layout con `popout: true` se
+  `feature/popout`, subida a GitHub y a la espera de que el usuario abra y
+  fusione su pull request. Sale de `feature/a11y`, así que su pull request
+  va después del 10.3: hasta que ese se fusione, enseña también sus commits.
+  Una ventana del layout con `popout: true` se
   pinta en una ventana propia del navegador, para llevarla a otra pantalla.
   El core sabe pintar una ventana en una raíz de otro documento
   (`hostWindow`) y arrastrar entre raíces guiándose por la pantalla; el
