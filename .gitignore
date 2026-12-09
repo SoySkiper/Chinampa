@@ -5,3 +5,26 @@ test-results/
 playwright-report/
 *.log
 .DS_Store
+
+# Documentos y configuración de asistentes de IA: son de cada persona, no del
+# repo.
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+.mcp.json
+AGENTS.md
+AGENTS.override.md
+.codex/
+GEMINI.md
+.gemini/
+.cursor/
+.cursorrules
+.cursorignore
+.windsurf/
+.windsurfrules
+.github/copilot-instructions.md
+.github/instructions/
+.aider*
+.clinerules
+.roo/
+.continue/
