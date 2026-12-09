@@ -290,6 +290,21 @@ describe('keyboard: foco entre grupos', () => {
   });
 });
 
+describe('keyboard: con otro dock dentro de un panel', () => {
+  it('la pestaña de ese dock no cuenta, aunque sea de un panel que se llama igual', () => {
+    const { dock } = setup({ layout: mosaic() });
+    // Dentro de `a`, lo que pinta otro dock: una pestaña de su panel `b`.
+    const nested = content(dock, 'a').appendChild(document.createElement('div'));
+    nested.className = 'dock-root';
+    nested.innerHTML = '<div class="dock-group-header"><button data-panel-id="b"></button></div>';
+
+    press(content(dock, 'a'), 'F6');
+
+    // El grupo de `b` no tiene pestañas: el foco va a su contenido.
+    expect(document.activeElement).toBe(content(dock, 'b'));
+  });
+});
+
 describe('keyboard: de la pestaña al contenido', () => {
   it('Tab pasa de la pestaña al contenido de su grupo', () => {
     const { dock } = setup();
@@ -712,6 +727,174 @@ describe('keyboard: ventanas', () => {
     expect(press(tab(dock, 'nota'), 'Alt+ArrowRight').defaultPrevented).toBe(false);
     expect(press(tab(dock, 'nota'), 'Alt+Shift+ArrowRight').defaultPrevented).toBe(false);
     expect(dock.windows[0]).toMatchObject({ x: 100, y: 50, width: 400, height: 300 });
+  });
+});
+
+describe('keyboard: en una ventana que se pinta fuera del dock', () => {
+  /**
+   * El dock de siempre, con la ventana `w1` (el grupo `flota` y el panel
+   * `nota`) pintada por otro plugin en una raíz propia.
+   *
+   * @param {DockOptions & { another?: boolean }} [options] Con `another`, esa
+   *   raíz está en otra ventana del navegador.
+   */
+  function setupHosted({ another = false, ...options } = {}) {
+    /** @type {PluginContext | undefined} */
+    let received;
+    const result = setup({
+      layout: layout(true),
+      ...options,
+      plugins: [keyboard(), (context) => void (received = context)],
+    });
+    if (!received) throw new Error('El plugin no ha recibido su contexto');
+
+    const frame = another ? document.body.appendChild(document.createElement('iframe')) : null;
+    const doc = frame?.contentDocument ?? document;
+    const view = /** @type {Window} */ (doc.defaultView);
+    // jsdom no sabe poner delante una ventana.
+    const raise = vi.spyOn(view, 'focus').mockImplementation(() => {});
+
+    const host = doc.body.appendChild(doc.createElement('div'));
+    const hosted = received.hostWindow('w1', host);
+    hosted.layout(500, 400);
+
+    /** @param {string} selector */
+    const inside = (selector) => {
+      const element = hosted.element.querySelector(selector);
+      if (!element) throw new Error(`No hay ningún elemento "${selector}" en la ventana`);
+      return /** @type {HTMLElement} */ (element);
+    };
+    return { ...result, hosted, inside, doc, raise };
+  }
+
+  const NOTE_TAB = '.dock-tab[data-panel-id="nota"]';
+  const NOTE_CONTENT = '.dock-panels > .dock-panel[data-panel-id="nota"]';
+
+  it('los atajos valen dentro de ella', () => {
+    const { dock, inside } = setupHosted();
+
+    const event = press(inside(NOTE_TAB), 'Shift+Enter');
+
+    expect(dock.maximizedGroup?.id).toBe('flota');
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it('F6 pasa por sus grupos, y el foco entra en ella', () => {
+    const { dock, inside } = setupHosted();
+
+    press(tab(dock, 'plano'), 'F6');
+
+    expect(dock.activeGroup?.id).toBe('flota');
+    expect(document.activeElement).toBe(inside(NOTE_TAB));
+
+    press(inside(NOTE_TAB), 'F6');
+
+    expect(document.activeElement).toBe(tab(dock, 'mapa'));
+  });
+
+  it('Tab pasa de su pestaña a su contenido, y Mayús+Tab vuelve', () => {
+    const { inside } = setupHosted();
+
+    press(inside(NOTE_TAB), 'Tab');
+    expect(document.activeElement).toBe(inside(NOTE_CONTENT));
+
+    press(inside(NOTE_CONTENT), 'Shift+Tab');
+    expect(document.activeElement).toBe(inside(NOTE_TAB));
+  });
+
+  it('Mayús+flecha recorre su tira de pestañas', () => {
+    const { dock, inside } = setupHosted();
+    dock.movePanel('lista', { groupId: 'flota' });
+
+    press(inside('.dock-tab[data-panel-id="lista"]'), 'Shift+ArrowLeft');
+
+    expect(dock.findGroup('flota')?.panels.map((panel) => panel.id)).toEqual(['lista', 'nota']);
+    expect(document.activeElement).toBe(inside('.dock-tab[data-panel-id="lista"]'));
+  });
+
+  it('donde se escribe de derecha a izquierda, la recorre al revés', () => {
+    const { dock, inside, hosted } = setupHosted();
+    dock.movePanel('lista', { groupId: 'flota' });
+    // Solo esa raíz: la dirección es la de donde está el foco.
+    hosted.element.style.direction = 'rtl';
+
+    press(inside(NOTE_TAB), 'Shift+ArrowLeft');
+
+    expect(dock.findGroup('flota')?.panels.map((panel) => panel.id)).toEqual(['lista', 'nota']);
+  });
+
+  it('ni se mueve ni cambia de tamaño con el teclado: eso es cosa del sistema', () => {
+    const { dock, inside } = setupHosted();
+
+    const moved = press(inside(NOTE_TAB), 'Alt+ArrowRight');
+    const resized = press(inside(NOTE_TAB), 'Alt+Shift+ArrowRight');
+
+    expect(dock.findWindow('w1')).toMatchObject({ x: 100, y: 50, width: 400, height: 300 });
+    expect(moved.defaultPrevented).toBe(false);
+    expect(resized.defaultPrevented).toBe(false);
+  });
+
+  it('Alt+Enter devuelve el panel al layout, y el foco va con él', () => {
+    const { dock, inside } = setupHosted();
+
+    press(inside(NOTE_TAB), 'Alt+Enter');
+
+    expect(draw(dock)).toBe('H[(mapa* lista eventos) V[(camara*) (plano*)] >(nota*)]');
+    expect(document.activeElement).toBe(tab(dock, 'nota'));
+  });
+
+  it('las teclas de un dock que está dentro de uno de sus paneles no son suyas', () => {
+    const { inside } = setupHosted();
+    const nested = inside(NOTE_CONTENT).appendChild(document.createElement('div'));
+    nested.className = 'dock-root';
+    const inner = nested.appendChild(document.createElement('button'));
+    inner.className = 'dock-group-header';
+
+    const event = press(inner, 'F6');
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(inner);
+  });
+
+  it('cuando deja de pintarse fuera, su raíz deja de escuchar', () => {
+    const { hosted } = setupHosted();
+    const remove = vi.spyOn(hosted.element, 'removeEventListener');
+
+    hosted.dispose();
+
+    expect(remove).toHaveBeenCalledWith('keydown', expect.any(Function));
+  });
+
+  describe('en otra ventana del navegador', () => {
+    it('F6 lleva el foco a su pestaña y le pide a esa ventana que pase delante', () => {
+      const { dock, inside, doc, raise } = setupHosted({ another: true });
+
+      press(tab(dock, 'plano'), 'F6');
+
+      expect(doc.activeElement).toBe(inside(NOTE_TAB));
+      expect(raise).toHaveBeenCalledTimes(1);
+    });
+
+    it('con el foco ya en ella, no se lo vuelve a pedir', () => {
+      const { inside, doc, raise } = setupHosted({ another: true });
+
+      press(inside(NOTE_TAB), 'Tab');
+
+      expect(doc.activeElement).toBe(inside(NOTE_CONTENT));
+      expect(raise).not.toHaveBeenCalled();
+    });
+
+    it('de vuelta al dock, se lo pide a la ventana del dock', () => {
+      const { dock, inside } = setupHosted({ another: true });
+      const raise = vi.spyOn(window, 'focus').mockImplementation(() => {});
+      // jsdom da siempre por enfocado su documento principal.
+      vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+
+      press(inside(NOTE_TAB), 'F6');
+
+      expect(document.activeElement).toBe(tab(dock, 'mapa'));
+      expect(raise).toHaveBeenCalledTimes(1);
+    });
   });
 });
 

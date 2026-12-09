@@ -16,14 +16,16 @@ const INTERACTIVE = 'button, a, input, select, textarea';
  * Los botones y demás controles de la cabecera no cuentan, y un doble clic
  * que la cabecera ya ha atendido con `preventDefault` tampoco.
  *
+ * Vale también en las ventanas que se pintan fuera del dock, como las popout:
+ * ahí el grupo ocupa toda su ventana, y el dock sigue a la vista.
+ *
  * Sin el plugin, un grupo se maximiza con el API: `dock.maximizeGroup(id)` y
  * `dock.restoreGroup()`.
  *
  * @returns {DockPlugin}
  */
 export function maximize() {
-  return ({ dock }) => {
-    const { element } = dock;
+  return ({ dock, decorateRoots }) => {
     /** Grupo en cuya cabecera cayó el primer clic. @type {string | undefined} */
     let first;
 
@@ -31,14 +33,15 @@ export function maximize() {
      * Grupo de este dock en cuya cabecera ha caído el evento.
      *
      * @param {MouseEvent} event
+     * @param {HTMLElement} element Raíz en la que se ha oído.
      * @returns {string | undefined}
      */
-    const groupAt = (event) => {
+    const groupAt = (event, element) => {
       // No usa `instanceof`: el evento puede venir de otra ventana.
       let origin = /** @type {Partial<Element> | null} */ (event.target);
       // El elemento que tiene capturado el puntero se queda también con sus
-      // clics: lo que cuenta es lo que hay debajo. Se busca desde la raíz del
-      // dock, que puede ser un shadow root.
+      // clics: lo que cuenta es lo que hay debajo. Se busca desde donde
+      // cuelga la raíz, que puede ser un shadow root.
       if (!origin?.closest?.('.dock-group-header')) {
         const root = /** @type {Partial<DocumentOrShadowRoot>} */ (element.getRootNode());
         origin = root.elementFromPoint?.(event.clientX, event.clientY) ?? null;
@@ -52,37 +55,41 @@ export function maximize() {
       return cell?.dataset.groupId;
     };
 
-    /**
-     * Un doble clic cuenta si sus dos clics caen en la misma cabecera. Así,
-     * dos clics seguidos en el botón que cierra una pestaña no maximizan el
-     * grupo si el segundo, ya sin pestaña, cae en la cabecera.
-     *
-     * @param {MouseEvent} event
-     */
-    const onClick = (event) => {
-      if (event.detail <= 1) first = groupAt(event);
-    };
+    // En cada raíz en la que pinta el dock: los eventos de una ventana que
+    // está en otro documento no llegan a la del dock.
+    return decorateRoots((element) => {
+      /**
+       * Un doble clic cuenta si sus dos clics caen en la misma cabecera. Así,
+       * dos clics seguidos en el botón que cierra una pestaña no maximizan el
+       * grupo si el segundo, ya sin pestaña, cae en la cabecera.
+       *
+       * @param {MouseEvent} event
+       */
+      const onClick = (event) => {
+        if (event.detail <= 1) first = groupAt(event, element);
+      };
 
-    /** @param {MouseEvent} event */
-    const onDoubleClick = (event) => {
-      const groupId = groupAt(event);
-      const armed = first;
-      first = undefined;
-      if (groupId === undefined || groupId !== armed || event.defaultPrevented || !dock.findGroup(groupId)) return;
+      /** @param {MouseEvent} event */
+      const onDoubleClick = (event) => {
+        const groupId = groupAt(event, element);
+        const armed = first;
+        first = undefined;
+        if (groupId === undefined || groupId !== armed || event.defaultPrevented || !dock.findGroup(groupId)) return;
 
-      if (dock.maximizedGroup?.id === groupId) dock.restoreGroup();
-      else dock.maximizeGroup(groupId);
-    };
+        if (dock.maximizedGroup?.id === groupId) dock.restoreGroup();
+        else dock.maximizeGroup(groupId);
+      };
 
-    // El clic, en fase de captura: cuenta aunque la cabecera lo detenga.
-    element.addEventListener('click', onClick, true);
-    element.addEventListener('dblclick', onDoubleClick);
+      // El clic, en fase de captura: cuenta aunque la cabecera lo detenga.
+      element.addEventListener('click', onClick, true);
+      element.addEventListener('dblclick', onDoubleClick);
 
-    return {
-      dispose: () => {
-        element.removeEventListener('click', onClick, true);
-        element.removeEventListener('dblclick', onDoubleClick);
-      },
-    };
+      return {
+        dispose: () => {
+          element.removeEventListener('click', onClick, true);
+          element.removeEventListener('dblclick', onDoubleClick);
+        },
+      };
+    });
   };
 }

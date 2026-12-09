@@ -7,6 +7,7 @@ import { floating } from './floating.js';
 /** @typedef {import('../index.js').DockOptions} DockOptions */
 /** @typedef {import('../index.js').LayoutInput} LayoutInput */
 /** @typedef {import('../index.js').PanelContext} PanelContext */
+/** @typedef {import('../index.js').PluginContext} PluginContext */
 /** @typedef {import('../index.js').WindowInput} WindowInput */
 /** @typedef {import('./floating.js').FloatingOptions} FloatingOptions */
 
@@ -649,5 +650,100 @@ describe('floating con un grupo maximizado', () => {
     expect(sketch(dock.model.state)).toBe('(camara*) w1{(plano*)} w2{>(mapa* lista)}');
     expect(dock.maximizedGroup).toBeUndefined();
     expect(box(frame(dock, 'w2'))).toEqual([400, 284, 400, 300]);
+  });
+});
+
+describe('floating con una ventana que se pinta fuera del dock', () => {
+  /**
+   * El dock de siempre y, además, la ventana `w2`, popout, con el grupo
+   * `fuera` y el panel `visor`. Otro plugin la pinta en una raíz de
+   * 500 × 400 que, en jsdom, queda en la esquina de la página, por encima
+   * del dock.
+   */
+  function setupHosted() {
+    /** @type {PluginContext | undefined} */
+    let received;
+    const result = setup({
+      layout: layoutWith({ ...windowOf('w2', 'fuera', 'visor', [900, 100, 500, 400]), popout: true }),
+      plugins: [floating(), (context) => void (received = context)],
+    });
+    if (!received) throw new Error('El plugin no ha recibido su contexto');
+
+    const host = document.body.appendChild(document.createElement('div'));
+    const hosted = received.hostWindow('w2', host);
+    hosted.layout(500, 400);
+
+    /** @param {string} selector */
+    const inside = (selector) => {
+      const element = hosted.element.querySelector(selector);
+      if (!(element instanceof HTMLElement)) throw new Error(`No hay ningún elemento "${selector}" en la ventana`);
+      return element;
+    };
+    return { ...result, hosted, inside };
+  }
+
+  it('no le pone asas', () => {
+    const { dock, hosted } = setupHosted();
+
+    expect(hosted.element.querySelectorAll('.dock-window-resize')).toHaveLength(0);
+    expect(dock.element.querySelectorAll('.dock-window-resize')).toHaveLength(8);
+  });
+
+  it('su cabecera no la mueve: arrastra el grupo, que se acopla donde se suelte', () => {
+    const { dock, inside } = setupHosted();
+
+    dragTo(inside('.dock-tabs'), [550, 300]);
+
+    expect(shown(dock)).toEqual([300, 0, 500, 600]);
+    expect(dock.findWindow('w2')).toMatchObject({ x: 900, y: 100 });
+
+    drop([550, 300]);
+
+    expect(sketch(dock.model.state)).toBe('H[(mapa* lista) >(camara visor*)] w1{(plano*)}');
+  });
+
+  it('con Mayús, lo que sale de ella flota sobre el dock con el tamaño que tenía', () => {
+    const { dock, inside } = setupHosted();
+    const shift = { shiftKey: true };
+
+    dragTo(inside('.dock-tabs'), [650, 300], shift);
+    // El sitio se enseña en el dock, donde va a flotar, y no en su raíz.
+    expect(shown(dock)).toEqual([300, 200, 500, 400]);
+
+    drop([650, 300], shift);
+
+    expect(dock.findWindow('w2')).toMatchObject({ x: 300, y: 200, width: 500, height: 400 });
+    expect(dock.findWindow('w2')?.popout).toBeUndefined();
+  });
+
+  it('sobre ella no flota nada: con Mayús, lo que se suelta también se acopla en lo que tiene', () => {
+    const { dock } = setupHosted();
+    const shift = { shiftKey: true };
+
+    dragTo(tab(dock, 'lista'), [250, 200], shift);
+    drop([250, 200], shift);
+
+    expect(sketch(dock.model.state)).toBe('H[(mapa*) (camara*)] w1{(plano*)} w2^{>(visor lista*)}');
+  });
+
+  it('el grupo maximizado en ella no tapa el dock: las que flotan se siguen moviendo', () => {
+    const { dock } = setupHosted();
+    dock.maximizeGroup('fuera');
+
+    pull(header(dock, 'flota'), 50, 30, { capture: frame(dock) });
+
+    expect(box(frame(dock))).toEqual([150, 80, 400, 300]);
+  });
+
+  it('cuando deja de pintarse fuera, vuelve a ser una ventana flotante más', () => {
+    const { dock, hosted } = setupHosted();
+
+    hosted.dispose();
+
+    expect(dock.element.querySelectorAll('[data-window-id="w2"] > .dock-window-resize')).toHaveLength(8);
+    // Sin Mayús, su cabecera la mueve: no arrastra el grupo.
+    pull(header(dock, 'fuera'), -50, -30, { capture: frame(dock, 'w2') });
+    expect(dock.findWindow('w2')).toMatchObject({ x: 250, y: 70 });
+    expect(dock.element.querySelector('.dock-drag-ghost')).toBeNull();
   });
 });

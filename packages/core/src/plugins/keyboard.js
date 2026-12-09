@@ -133,6 +133,10 @@ const spans = ({ x, y, width, height }, horizontal) =>
  * se mueve con `dragAndDrop` en `false`. Con `locked` no cambia el tamaño de
  * las ventanas. Después de cada atajo, el foco sigue al panel.
  *
+ * Los atajos valen también en las ventanas que se pintan fuera del dock, como
+ * las popout, y `F6` pasa por sus grupos. Esas ventanas no se mueven ni
+ * cambian de tamaño con el teclado: eso es cosa del sistema.
+ *
  * @param {KeyboardOptions} [options]
  * @returns {DockPlugin}
  */
@@ -152,7 +156,9 @@ export function keyboard(options = {}) {
 
   return (context) => {
     const { dock } = context;
-    const { element } = dock;
+
+    /** Raíces en las que pinta el dock: la suya y las de las ventanas que se pintan fuera. @type {Set<HTMLElement>} */
+    const roots = new Set();
 
     /** Id de ventana → su marco. @type {Map<string, WindowFrame>} */
     const frames = new Map();
@@ -162,25 +168,36 @@ export function keyboard(options = {}) {
     });
 
     /**
+     * El elemento de un panel que encaja con `selector`, en la raíz en la
+     * que esté.
+     *
+     * @param {string} selector
+     * @param {string} panelId
+     */
+    const query = (selector, panelId) => {
+      for (const root of roots) {
+        const found = /** @type {HTMLElement[]} */ ([...root.querySelectorAll(selector)]).find(
+          // Solo de este dock: un panel puede tener otro dock dentro.
+          (item) => item.dataset.panelId === panelId && item.closest('.dock-root') === root,
+        );
+        if (found) return found;
+      }
+      return undefined;
+    };
+
+    /**
      * Pestaña de un panel en la cabecera de su grupo, si la tiene.
      *
      * @param {string} panelId
      */
-    const tabOf = (panelId) =>
-      /** @type {HTMLElement[]} */ ([...element.querySelectorAll('.dock-group-header [data-panel-id]')]).find(
-        // Solo de este dock: un panel puede tener otro dock dentro.
-        (tab) => tab.dataset.panelId === panelId && tab.closest('.dock-root') === element,
-      );
+    const tabOf = (panelId) => query('.dock-group-header [data-panel-id]', panelId);
 
     /**
      * Envoltorio del contenido de un panel, si ya se ha creado.
      *
      * @param {string} panelId
      */
-    const contentOf = (panelId) =>
-      /** @type {HTMLElement[]} */ ([...element.querySelectorAll(':scope > .dock-panels > .dock-panel')]).find(
-        (content) => content.dataset.panelId === panelId,
-      );
+    const contentOf = (panelId) => query(':scope > .dock-panels > .dock-panel', panelId);
 
     /**
      * Da el foco a un elemento.
@@ -189,8 +206,14 @@ export function keyboard(options = {}) {
      * @returns {boolean} `false` si no lo ha recibido.
      */
     const focus = (target) => {
-      target?.focus();
-      return target !== undefined && /** @type {Document | ShadowRoot} */ (element.getRootNode()).activeElement === target;
+      if (!target) return false;
+
+      const { ownerDocument } = target;
+      // El teclado es de la ventana del navegador que tiene el foco: si el
+      // elemento está en otra, se le pide que pase delante.
+      if (!ownerDocument.hasFocus()) ownerDocument.defaultView?.focus();
+      target.focus();
+      return /** @type {Document | ShadowRoot} */ (target.getRootNode()).activeElement === target;
     };
 
     /**
@@ -207,12 +230,13 @@ export function keyboard(options = {}) {
      * el foco dentro del contenido, ninguno: esas teclas son suyas.
      *
      * @param {HTMLElement} target
+     * @param {HTMLElement} root Raíz en la que está.
      * @returns {PanelLocation | undefined}
      */
-    const anchorOf = (target) => {
+    const anchorOf = (target, root) => {
       const header = target.closest('.dock-group-header');
       if (!header) {
-        const own = target.classList.contains('dock-panel') && target.parentElement?.parentElement === element;
+        const own = target.classList.contains('dock-panel') && target.parentElement?.parentElement === root;
         return own ? dock.findPanel(target.dataset.panelId ?? '') : undefined;
       }
       if (target.closest(EDITABLE)) return undefined;
@@ -330,7 +354,7 @@ export function keyboard(options = {}) {
       if (name === 'split') return group.panels.length > 1 && drop({ groupId: group.id, position: side });
       if (name === 'move') {
         // Donde se escribe de derecha a izquierda, las tiras se ven al revés.
-        const rtl = element.ownerDocument.defaultView?.getComputedStyle(element).direction === 'rtl';
+        const rtl = target.ownerDocument.defaultView?.getComputedStyle(target).direction === 'rtl';
         const forward = horizontal && (side === 'right') !== rtl;
         // Con pestañas, primero recorre su tira.
         const to = index + (forward ? 1 : -1);
@@ -343,10 +367,11 @@ export function keyboard(options = {}) {
       }
 
       // Lo que queda es de la ventana. La que tiene el grupo maximizado ocupa
-      // todo el dock: ni se mueve ni cambia de tamaño.
+      // todo el dock: ni se mueve ni cambia de tamaño. Tampoco la que se pinta
+      // fuera del dock, que es del sistema.
       const frame = owner && frames.get(owner.id);
       // Sin medidas, el dock aún no tiene tamaño.
-      if (!frame || !frame.rect.width || dock.maximizedGroup) return false;
+      if (!frame || frame.hosted || !frame.rect.width || dock.maximizedGroup) return false;
 
       const { x, y, width, height } = frame.rect;
       const size = context.size;
@@ -369,8 +394,11 @@ export function keyboard(options = {}) {
       return true;
     };
 
-    /** @param {KeyboardEvent} event */
-    const onKeyDown = (event) => {
+    /**
+     * @param {KeyboardEvent} event
+     * @param {HTMLElement} root Raíz en la que se ha oído.
+     */
+    const onKeyDown = (event, root) => {
       if (event.defaultPrevented) return;
 
       const binding = bindings.get(
@@ -385,21 +413,33 @@ export function keyboard(options = {}) {
       // No usa `instanceof`: el evento puede venir de otra ventana.
       const target = /** @type {HTMLElement | null} */ (event.target);
       // Las teclas de un dock que está dentro de un panel son de ese dock.
-      if (!binding || target?.closest?.('.dock-root') !== element) return;
+      if (!binding || target?.closest?.('.dock-root') !== root) return;
 
       const [name, side] = binding;
-      const at = anchorOf(target);
+      const at = anchorOf(target, root);
       const handled =
         name === 'focusNext' || name === 'focusPrevious'
           ? cycle(name === 'focusNext' ? 1 : -1)
           : at !== undefined && run(name, side, at, target);
       if (handled) event.preventDefault();
     };
-    element.addEventListener('keydown', onKeyDown);
+    // En cada raíz: las teclas de una ventana que está en otro documento no
+    // llegan a la del dock.
+    const listening = context.decorateRoots((root) => {
+      const listener = (/** @type {KeyboardEvent} */ event) => onKeyDown(event, root);
+      roots.add(root);
+      root.addEventListener('keydown', listener);
+      return {
+        dispose: () => {
+          roots.delete(root);
+          root.removeEventListener('keydown', listener);
+        },
+      };
+    });
 
     return {
       dispose: () => {
-        element.removeEventListener('keydown', onKeyDown);
+        listening.dispose();
         decoration.dispose();
       },
     };

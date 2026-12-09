@@ -20,9 +20,12 @@ export function cleanup() {
   document.body.replaceChildren();
 }
 
-/** @param {import('react').ReactNode} node */
-export function render(node) {
-  const container = document.body.appendChild(document.createElement('div'));
+/**
+ * @param {import('react').ReactNode} node
+ * @param {HTMLElement} [container] Dónde montarlo. Por defecto, en un
+ *   elemento nuevo del documento.
+ */
+export function render(node, container = document.body.appendChild(document.createElement('div'))) {
   const root = createRoot(container);
   roots.add(root);
   act(() => root.render(node));

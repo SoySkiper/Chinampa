@@ -12,6 +12,8 @@
  *   React pinta.
  * @property {PanelState} panel
  * @property {boolean} visible
+ * @property {Document} ownerDocument Documento en el que está `element`:
+ *   cambia si el panel sale a una ventana popout o vuelve de ella.
  */
 
 /**

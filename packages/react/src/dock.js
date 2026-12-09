@@ -42,10 +42,20 @@ import { MountStore } from './mounts.js';
  * @property {boolean} visible `false` mientras el panel está detrás de otra
  *   pestaña de su grupo. El componente sigue montado y conserva su estado:
  *   sirve para pausar lo que no hace falta mientras no se ve.
+ * @property {Document} ownerDocument Documento en el que está pintado el
+ *   panel: el de la página o, si está en una ventana popout, el de esa
+ *   ventana. Cambia cuando el panel sale a una o vuelve, sin que el componente
+ *   se desmonte: lo que cuelgue de `document` o de `window`, como un listener
+ *   o un menú, tiene que ir al de aquí (`ownerDocument.defaultView` es su
+ *   ventana).
  */
 
 /**
  * Props que recibe el componente de una cabecera.
+ *
+ * Una cabecera no cambia de documento: si su grupo sale a una ventana popout,
+ * se monta otra allí. El documento en el que está es el de cualquiera de sus
+ * elementos (`element.ownerDocument`).
  *
  * @typedef {Object} HeaderProps
  * @property {GroupNode} group El grupo, con sus paneles y el que está a la
@@ -220,7 +230,8 @@ const renderInto = (content, fallback, onError, element) =>
 const PanelSlot = memo(function PanelSlot(/** @type {PanelSlotProps} */ { mount, component, dock, onError }) {
   // Lo mismo que enseña el dock en un panel cuyo componente no existe.
   const missing = createElement('div', { className: 'dock-panel-missing' }, mount.name);
-  const content = component ? createElement(component, { panel: mount.panel, dock, visible: mount.visible }) : missing;
+  const { panel, visible, ownerDocument } = mount;
+  const content = component ? createElement(component, { panel, dock, visible, ownerDocument }) : missing;
   return renderInto(content, missing, onError, mount.element);
 });
 
@@ -291,11 +302,14 @@ export const Dock = forwardRef(
       for (const name of Object.keys(initial.components ?? {})) {
         panelFactories[name] = ({ panel, dock: owner }) => {
           const host = createHost(owner);
-          const key = store.add({ kind: 'panel', name, element: host, panel, visible: false });
+          const { ownerDocument } = host;
+          const key = store.add({ kind: 'panel', name, element: host, panel, visible: false, ownerDocument });
           return {
             element: host,
             update: (next) => store.update(key, { panel: next }),
             setVisible: (visible) => store.update(key, { visible }),
+            // El portal sigue al elemento: React no desmonta el componente.
+            setDocument: (next) => store.update(key, { ownerDocument: next }),
             dispose: () => store.remove(key),
           };
         };
