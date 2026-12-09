@@ -108,7 +108,9 @@ El bus está en `packages/core/src/bus/message-bus.js`. Sus nombres (`emit`,
    [Decisiones del grid](#decisiones-del-grid) y
    [Decisiones del dock](#decisiones-del-dock)). No hay modos de render que
    elegir por panel: el plan inicial preveía un modo `always` solo para el
-   contenido delicado, y se descartó a favor de un único mecanismo.
+   contenido delicado, y se descartó a favor de un único mecanismo. La
+   excepción es el paso a una ventana popout, que es otro documento (ver
+   [Decisiones de las ventanas popout](#decisiones-de-las-ventanas-popout)).
 
 ## Decisiones del splitview
 
@@ -459,12 +461,12 @@ en `packages/core/src/plugins/`.
    extensión** (`PluginContext`): decorar el marco de las ventanas y proponer
    destinos al arrastre. No hay una clase que heredar ni acceso a las piezas
    internas. Cada punto se añade cuando un plugin lo necesita: el teclado
-   trajo otros dos.
+   trajo otros dos, y el popout, tres.
 10. **Un plugin solo importa el core por su entrada pública** (`../index.js`)
     y es una entrada aparte del paquete (`@chinampa/core/floating`). Quien no
     lo importa no lo carga. El build mide cada entrada con su presupuesto: el
-    core, 25 KB gzip; `floating`, 2; `maximize`, 1; `keyboard`, 2,5. Para que
-    el core siga entero en
+    core, 25 KB gzip; `floating`, 2; `maximize`, 1; `keyboard`, 2,5;
+    `popout`, 3. Para que el core siga entero en
     `dist/index.js`, sin un trozo compartido, el build usa
     `preserveEntrySignatures: 'allow-extension'`.
 11. **Los gestos de `floating` despachan comandos del modelo.** Mover una
@@ -510,7 +512,10 @@ y en `dock/window-layer.js`, y el gesto en `plugins/maximize.js`.
    grupo es del árbol principal, se ocultan todos. Las medidas de la ventana
    en el modelo no cambian, como al ajustarla con `fitWindow`. Maximizar
    solo dentro de la ventana se descartó: una ventana pequeña con un grupo
-   maximizado dentro no es lo que se espera de «maximizar».
+   maximizado dentro no es lo que se espera de «maximizar». Una ventana
+   popout es otra cosa: tiene su ventana del navegador, y es eso lo que
+   ocupa (ver
+   [Decisiones de las ventanas popout](#decisiones-de-las-ventanas-popout)).
 7. **El arrastre no necesita saber nada.** Busca el destino en la geometría
    pintada, donde solo está el grupo maximizado, y enseña la vista previa
    con el estado que resultaría: si soltar abre otro grupo, ese estado ya no
@@ -604,6 +609,98 @@ propio.
 15. **Un dock dentro de un panel atiende sus teclas.** La tira y el plugin
     comprueban que el elemento es de su dock antes de actuar.
 
+## Decisiones de las ventanas popout
+
+Sigue el reparto de las ventanas flotantes: el dato en `model/`, el pintado
+fuera del dock en `dock/dock.js` y `dock/window-layer.js`, el arrastre entre
+ventanas en `dnd/drag-controller.js` y lo que toca al navegador en
+`plugins/popout.js`. Es la decisión 1 de R2 llevada a código: la ventana del
+navegador la dirige el JS de la página.
+
+1. **Una popout es una ventana del modelo con `popout: true`.** No hay otra
+   lista ni otro tipo de nodo. Se abre con el destino `position: 'window'` y
+   `popout: true`, y `updateWindow` la saca o la devuelve: una ventana pasa
+   de flotar a popout sin cambiar de id ni de árbol. Un layout con popout se
+   carga sin el plugin, y entonces flotan.
+2. **Sus medidas son de pantalla, y el modelo no las interpreta.** Son las
+   que se le piden a `window.open`: la esquina de la ventana y el tamaño de
+   su interior. Pueden ser negativas. Al dejar de ser popout no valen para
+   el dock, y quien la devuelve le da otras.
+3. **El core pinta una ventana donde le digan; el plugin decide dónde.**
+   `hostWindow(windowId, container)` pinta la ventana en una raíz propia
+   dentro de `container`, que puede ser de otro documento. El core no llama
+   a `window.open` ni sabe qué es un navegador: eso, los estilos y el
+   bloqueo de las ventanas emergentes son del plugin. Es el mismo corte que
+   con las flotantes, y deja el core probado con dos documentos de jsdom.
+4. **Cada raíz es un dock pequeño:** su `Grid`, su capa de paneles y su
+   `ResizeObserver`, que sale de la ventana a la que pertenece. El contenido
+   de un panel solo cambia de padre al cambiar de raíz, y entonces el
+   renderer recibe `setDocument`. Ahí un iframe se recarga: no hay forma de
+   llevar un nodo a otro documento sin que pase.
+5. **Una ventana que cambia de raíz estrena marco.** Las vistas de sus
+   grupos y sus cabeceras se crean de nuevo en el otro documento, como al
+   pasar de un árbol a otro. `WindowFrame.hosted` no cambia mientras el
+   marco exista, así que los decoradores no tienen que seguirlo.
+6. **Un grupo maximizado ocupa la raíz en la que se pinta.** Sigue habiendo
+   un solo `maximizedGroupId`, el del grupo con el foco. Si está en una
+   popout, llena su ventana del navegador y el dock no oculta nada; si está
+   en el dock, las popout siguen a la vista. Un grupo maximizado por raíz
+   pediría otro estado en el modelo, y se dejó (T-79).
+7. **El arrastre se guía por la pantalla.** El puntero queda capturado en el
+   documento en el que empezó, que recibe sus eventos también fuera de su
+   ventana. Dónde cae en otra ventana sale de su posición en la pantalla y
+   de dónde está la página de esa ventana, que se apunta cada vez que el
+   puntero entra en una raíz (`calibrate`); hasta entonces se estima con el
+   marco de la ventana. Donde dos ventanas se pisan gana la del arrastre,
+   que es la última que se pulsó. El sitio se enseña en la raíz del destino.
+8. **Soltar fuera de todo no es de nadie, salvo que un plugin lo pida.**
+   `addDropResolver(resolver, { outside: true })` se consulta solo cuando el
+   puntero no está en ninguna ventana del navegador en la que pinte el dock,
+   que es donde el dock cancela. Es el aviso de «se soltó fuera» con la
+   forma de un destino: pasa por `canDrop` y despacha el comando de siempre.
+9. **El plugin reconcilia, no reacciona.** Con cada cambio del layout
+   compara las ventanas con `popout` con las del navegador que tiene
+   abiertas: cierra las que sobran y abre las que faltan. No le importa qué
+   comando lo cambió, y vale igual para `fromJSON`.
+10. **La ventana que no se puede abrir espera flotando.** El navegador solo
+    deja abrir ventanas durante un gesto, y una por gesto. La que no se abre
+    sigue en el layout como popout y el dock la pinta flotando, que es lo
+    que hace sin plugin. Se reintenta en el siguiente `pointerup` o `keyup`
+    de la página, una por gesto (`navigator.userActivation`). Se atiende al
+    soltar y no al pulsar, porque abrirla cambia de documento lo que hay
+    bajo el puntero. Si con un gesto en curso tampoco se abre, deja de ser
+    popout: mejor a la vista en el dock que perdida.
+11. **Cerrar la ventana del navegador no cierra los paneles.** Vuelven al
+    dock en una ventana flotante, centrada: sus medidas eran de pantalla.
+    Cerrar una ventana que tiene una cámara dentro no debe perder la cámara.
+    Se detecta con `pagehide` y, por si no llega, mirando `closed` cada
+    medio segundo.
+12. **Las medidas van de la ventana al layout, no al revés.** El plugin mira
+    cada medio segundo dónde está cada ventana, porque no hay evento que
+    avise de que se ha movido, y apunta lo que cambia. Lo primero que dice
+    una ventana recién abierta no se apunta: es lo que el navegador hizo con
+    lo que se le pidió, y si no coincide por un borde o por el zoom, apuntarlo
+    la iría desplazando en cada carga. Mover una popout abierta con
+    `updateWindow` no mueve la del navegador (T-80).
+13. **Al salir de la página se cierran sin tocar el layout.** Lo que pintan
+    es de la página, y sin ella quedarían en blanco. El layout guardado las
+    conserva y, al volver, esperan al primer gesto.
+14. **La ventana se viste copiando.** Se abre en blanco (`window.open('')`),
+    que es del mismo origen, y el plugin le copia las hojas de estilo, los
+    atributos de `<html>` y `<body>` y las clases y las variables del
+    contenedor del dock, y sigue sus cambios con un `MutationObserver`.
+    Abrir una página propia del paquete pediría a cada aplicación servirla,
+    y se descartó.
+15. **Tres puntos de extensión nuevos:** `hostWindow`, `decorateRoots` y la
+    opción `outside` de `addDropResolver`. `decorateRoots` lo usan también
+    `maximize` y `keyboard`: los eventos de otro documento no llegan a la
+    raíz del dock, así que cada gesto se escucha en cada raíz. El
+    presupuesto de `popout` es 3 KB gzip.
+16. **El adaptador de React no cambia de forma.** Un portal sigue montado
+    cuando su sitio pasa a otro documento, con su estado y su contexto. El
+    componente de un panel recibe `ownerDocument` para lo que dependa del
+    documento.
+
 ## Orden de construcción
 
 - [x] 1. Herramientas: monorepo, build, tipos, tests unitarios y e2e
@@ -615,12 +712,12 @@ propio.
 - [x] 7. Drag & drop
 - [x] 8. API pública, serialización y eventos
 - [x] 9. Adaptador de React
-- [ ] 10. Plugins. Son cuatro trabajos distintos: cada uno va en su rama y
+- [x] 10. Plugins. Son cuatro trabajos distintos: cada uno va en su rama y
       su pull request.
   - [x] 10.1. Ventanas flotantes (`floating`) y sistema de plugins
   - [x] 10.2. Maximizar un grupo (`maximize`)
   - [x] 10.3. Accesibilidad y teclado (`keyboard`)
-  - [ ] 10.4. Ventanas popout
+  - [x] 10.4. Ventanas popout (`popout`)
 
 ## Licencias
 
