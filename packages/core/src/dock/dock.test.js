@@ -2987,4 +2987,130 @@ describe('createDock: una ventana pintada fuera del dock', () => {
       expect(context.rectOf('der')).toBeUndefined();
     });
   });
+
+  describe('arrastrar y soltar', () => {
+    // En jsdom, dos raíces del mismo documento quedan en la esquina de la
+    // página. La de la ventana, de 500 × 400, va por encima de la del dock.
+
+    it('lo que se arrastra desde el dock se puede soltar en la ventana', () => {
+      const { dock, inside } = hosting({ hostDocument: document });
+
+      dragTo(tab(dock, 'lista'), [250, 200]);
+
+      expect(sketch(dock.model.state)).toBe('(mapa*) w1{>(camara lista*)}');
+      expect(inside('.dock-tab[data-panel-id="lista"]')).toBeDefined();
+    });
+
+    it('mientras tanto, el sitio y la etiqueta se enseñan en la raíz de la ventana', () => {
+      const { dock, inside } = hosting({ hostDocument: document });
+
+      dragTo(tab(dock, 'lista'), [250, 200], { drop: false });
+
+      expect(box(inside('.dock-drop-overlay'))).toEqual([0, 0, 500, 400]);
+      expect(inside('.dock-drag-ghost').textContent).toBe('Lista');
+      expect(dock.element.querySelector('.dock-drop-overlay, .dock-drag-ghost')).toBeNull();
+      // El puntero lo tiene la raíz en la que se pulsó.
+      expect(dock.element.classList.contains('dock-dragging')).toBe(true);
+    });
+
+    it('lo que se arrastra desde la ventana se puede soltar en el dock', () => {
+      const { dock, hosted, inside } = hosting({ hostDocument: document });
+      dock.movePanel('lista', { groupId: 'der' });
+
+      dragTo(inside('.dock-tab[data-panel-id="lista"]'), [700, 500], { drop: false });
+
+      expect(hosted.element.classList.contains('dock-dragging')).toBe(true);
+      expect(box(find(dock, '.dock-drop-overlay'))).toEqual([400, 0, 400, 600]);
+
+      pointer(document.body, 'pointerup', { clientX: 700, clientY: 500 });
+
+      expect(sketch(dock.model.state)).toBe('H[(mapa*) >(lista*)] w1{(camara*)}');
+      expect(hosted.element.classList.contains('dock-dragging')).toBe(false);
+    });
+
+    it('en otra ventana del navegador, cuenta dónde se vio el puntero al entrar en su raíz', () => {
+      const frame = document.body.appendChild(document.createElement('iframe'));
+      const view = /** @type {Window} */ (frame.contentWindow);
+      // Su página mide 600 × 500 y la ventana, lo mismo: a ojo, no tiene marco.
+      for (const [name, value] of Object.entries({
+        screenX: 2000,
+        screenY: 100,
+        innerWidth: 600,
+        innerHeight: 500,
+        outerWidth: 600,
+        outerHeight: 500,
+      })) {
+        Object.defineProperty(view, name, { configurable: true, value });
+      }
+      const { dock, hosted } = hosting({ hostDocument: view.document });
+      // Pero lo tiene: 40 px a la izquierda y 100 px arriba.
+      hosted.element.dispatchEvent(
+        new PointerEvent('pointerenter', { view, clientX: 10, clientY: 10, screenX: 2050, screenY: 210 }),
+      );
+
+      // Fuera de la página del dock, a 5 px del borde de arriba de la ventana.
+      pointer(tab(dock, 'lista'), 'pointerdown', { clientX: 0, clientY: 0 });
+      pointer(document.body, 'pointermove', { clientX: 3000, clientY: 300, screenX: 2290, screenY: 205, buttons: 1 });
+      pointer(document.body, 'pointerup', { clientX: 3000, clientY: 300, screenX: 2290, screenY: 205 });
+
+      expect(sketch(dock.model.state)).toBe('(mapa*) w1{V[>(lista*) (camara*)]}');
+    });
+
+    it('fuera de todas las ventanas decide quien se apunta con `outside`', () => {
+      const { dock, context } = hosting();
+      const inside = vi.fn();
+      const outside = vi.fn(() => ({
+        key: 'fuera',
+        target: { position: /** @type {const} */ ('window'), bounds: { x: 30, y: 40, width: 300, height: 200 } },
+      }));
+      context.addDropResolver(inside);
+      context.addDropResolver(outside, { outside: true });
+
+      dragTo(tab(dock, 'lista'), [-50, 300]);
+
+      expect(inside).not.toHaveBeenCalled();
+      const query = expect.objectContaining({ source: { panelId: 'lista' }, x: -50, y: 300 });
+      expect(outside).toHaveBeenLastCalledWith(query);
+      expect(dock.windows.at(-1)).toMatchObject({ x: 30, y: 40, width: 300, height: 200 });
+      expect(dock.windows.at(-1)?.root).toMatchObject({ panels: [{ id: 'lista' }] });
+    });
+
+    it('si quien decide fuera falla, avisa a `onError` y no se suelta nada', () => {
+      const error = new Error('boom');
+      const { dock, context, onError } = hosting();
+      context.addDropResolver(
+        () => {
+          throw error;
+        },
+        { outside: true },
+      );
+
+      dragTo(tab(dock, 'lista'), [-50, 300]);
+
+      expect(onError).toHaveBeenCalledWith(error);
+      expect(dock.windows).toHaveLength(1);
+    });
+
+    it('si se libera la raíz en la que empezó el arrastre, el arrastre termina', () => {
+      const { dock, hosted, inside } = hosting({ hostDocument: document });
+      dock.movePanel('lista', { groupId: 'der' });
+      dragTo(inside('.dock-tab[data-panel-id="lista"]'), [100, 100], { drop: false });
+      expect(inside('.dock-drag-ghost')).toBeDefined();
+
+      hosted.dispose();
+      pointer(document.body, 'pointerup', { clientX: 700, clientY: 500 });
+
+      expect(document.querySelector('.dock-drag-ghost, .dock-drop-overlay')).toBeNull();
+      expect(sketch(dock.model.state)).toBe('(mapa*) w1{>(camara lista*)}');
+    });
+
+    it('al cambiar el tamaño de la raíz de la ventana a mitad del arrastre, el sitio se ajusta', () => {
+      const { dock, hosted, inside } = hosting({ hostDocument: document });
+      dragTo(tab(dock, 'lista'), [250, 200], { drop: false });
+
+      hosted.layout(640, 480);
+
+      expect(box(inside('.dock-drop-overlay'))).toEqual([0, 0, 640, 480]);
+    });
+  });
 });

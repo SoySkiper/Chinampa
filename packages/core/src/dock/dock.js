@@ -98,9 +98,13 @@ import { WindowLayer } from './window-layer.js';
  *   popout. La ventana ocupa `container` entero y el contenido de sus paneles
  *   pasa a él; un grupo maximizado ocupa el sitio en el que se pinta, sin
  *   ocultar lo que hay en los demás. Vale aunque la ventana aún no exista.
- * @property {(resolver: DropResolver) => Disposable} addDropResolver Decide
- *   dónde cae lo que se arrastra antes que el dock: por ejemplo, en una
- *   ventana nueva si Mayús está pulsada.
+ * @property {(resolver: DropResolver, options?: { outside?: boolean }) => Disposable} addDropResolver
+ *   Decide dónde cae lo que se arrastra antes que el dock: por ejemplo, en
+ *   una ventana nueva si Mayús está pulsada. Se le pregunta mientras el
+ *   puntero está sobre el dock o sobre una ventana que se pinta fuera de él.
+ *   Con `outside: true`, solo cuando está fuera de todo, que es donde el dock
+ *   no deja soltar: por ejemplo, para sacar lo que se arrastra a una ventana
+ *   popout.
  * @property {(source: DragSource, target?: LayoutTarget) => LayoutCommand | undefined} resolveDrop
  *   Comando con el que algo iría a ese destino, como si se arrastrara hasta
  *   allí y se soltara: en el centro de un grupo que intercambia en lugar de
@@ -332,6 +336,17 @@ export function createDock(container, options = {}) {
    */
   const roots = disposables.add(new Decorations(onError));
   roots.add(element);
+  // Para soltar en una ventana que no es la del arrastre hay que saber dónde
+  // está su página: se apunta cada vez que el puntero entra en una raíz.
+  roots.decorate((root) => {
+    const calibrate = (/** @type {PointerEvent} */ event) => drag.calibrate(event);
+    root.addEventListener('pointerenter', calibrate);
+    root.addEventListener('pointerdown', calibrate, true);
+    return toDisposable(() => {
+      root.removeEventListener('pointerenter', calibrate);
+      root.removeEventListener('pointerdown', calibrate, true);
+    });
+  });
   /** Ventanas que se pintan fuera del dock. @type {Set<HostedWindow>} */
   const hosted = new Set();
   // Se libera después que las capas: lo que quede fuera del dock se va con él.
@@ -382,6 +397,7 @@ export function createDock(container, options = {}) {
       model,
       getRender: () => lastRender,
       getWindows: () => windows?.areas ?? [],
+      getSurfaces: () => windows?.surfaces ?? [],
       rectOf: (state, groupId) => windows?.rectOf(state, groupId),
       layoutOf: (state) => grid?.layoutOf(state) ?? null,
       getGroupView: (groupId) => views.get(groupId),
@@ -690,6 +706,7 @@ export function createDock(container, options = {}) {
       // Hacia abajo, como el dock.
       placed.layout(Math.floor(width), Math.floor(height));
       paint();
+      drag.refresh();
     };
     const watcher = watch(root, layout);
     const content = panels.addLayer(root);
@@ -733,7 +750,8 @@ export function createDock(container, options = {}) {
     decorateRoots: (decorator) => roots.decorate(decorator),
     hostWindow,
     // Si falla, no propone nada y decide el dock.
-    addDropResolver: (resolver) => drag.addResolver((query) => safely(() => resolver(query), onError)),
+    addDropResolver: (resolver, options) =>
+      drag.addResolver((query) => safely(() => resolver(query), onError), options),
     resolveDrop: (source, target) => drag.resolve(source, target),
     rectOf: (groupId) => lastRender?.layout?.groups.get(groupId) ?? layers.rectOf(model.state, groupId),
     onError,
