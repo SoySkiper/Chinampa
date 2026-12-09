@@ -78,9 +78,18 @@ function createView(ownerDocument, limits = {}) {
  * @param {boolean} [options.locked]
  * @param {string} [options.sashLabel]
  * @param {(state: LayoutState) => LayoutNode | null} [options.getRoot]
+ * @param {(state: LayoutState) => string | null} [options.getMaximized]
  * @param {[number, number] | null} [options.size] `null` para no llamar a `layout`.
  */
-function setup({ layout = threePanes(), limits = {}, locked, sashLabel, getRoot, size = [800, 600] } = {}) {
+function setup({
+  layout = threePanes(),
+  limits = {},
+  locked,
+  sashLabel,
+  getRoot,
+  getMaximized,
+  size = [800, 600],
+} = {}) {
   const model = layout ? new LayoutModel({ layout }) : new LayoutModel();
   /** @type {Map<string, TestView>} */
   const views = new Map();
@@ -92,7 +101,7 @@ function setup({ layout = threePanes(), limits = {}, locked, sashLabel, getRoot,
 
   const container = document.createElement('div');
   document.body.appendChild(container);
-  const grid = new Grid(container, { model, createGroupView, locked, sashLabel, getRoot });
+  const grid = new Grid(container, { model, createGroupView, locked, sashLabel, getRoot, getMaximized });
   if (size) grid.layout(size[0], size[1]);
 
   /** @param {string} id */
@@ -1189,5 +1198,54 @@ describe('sashes con el teclado', () => {
     expect(sashOf(grid, 'horizontal').getAttribute('aria-label')).toBe('Cambiar tamaño');
     expect(sashOf(grid, 'vertical').getAttribute('aria-label')).toBe('Cambiar tamaño');
     expect(sashOf(unnamed, 'horizontal').hasAttribute('aria-label')).toBe(false);
+  });
+});
+
+describe('getMaximized', () => {
+  it('si el grupo maximizado no cuenta aquí, el grid se pinta entero', () => {
+    const { grid, model } = setup({ getMaximized: () => null });
+
+    model.dispatch({ type: 'maximizeGroup', groupId: 'b' });
+
+    expect(box(cell(grid, 'a'))).toEqual([0, 0, 240, 600]);
+    expect(box(cell(grid, 'b'))).toEqual([240, 0, 560, 400]);
+    expect(grid.element.querySelectorAll('.dock-grid-cell-hidden, .dock-grid-cell-maximized')).toHaveLength(0);
+    expect(grid.element.querySelectorAll('.dock-sash')).toHaveLength(2);
+    expect(grid.layoutOf(model.state)?.groups.size).toBe(3);
+  });
+
+  it('el que cuenta es el que ocupa todo el grid, lo diga o no el modelo', () => {
+    const { grid, model } = setup({ getMaximized: () => 'c' });
+
+    expect(model.state.maximizedGroupId).toBeNull();
+    expect(box(cell(grid, 'c'))).toEqual([0, 0, 800, 600]);
+    expect(cell(grid, 'c').classList.contains('dock-grid-cell-maximized')).toBe(true);
+    expect(cell(grid, 'a').classList.contains('dock-grid-cell-hidden')).toBe(true);
+    expect([...(grid.layoutOf(model.state)?.groups.keys() ?? [])]).toEqual(['c']);
+  });
+
+  it('`refresh` vuelve a pintar con lo que devuelva en ese momento', () => {
+    let counts = false;
+    const { grid, model } = setup({ getMaximized: (state) => (counts ? state.maximizedGroupId : null) });
+    model.dispatch({ type: 'maximizeGroup', groupId: 'b' });
+    const onRender = vi.fn();
+    grid.onDidRender(onRender);
+
+    counts = true;
+    grid.refresh();
+
+    expect(box(cell(grid, 'b'))).toEqual([0, 0, 800, 600]);
+    expect(onRender).toHaveBeenCalledOnce();
+    expect([...(onRender.mock.calls[0][0].layout?.groups.keys() ?? [])]).toEqual(['b']);
+  });
+
+  it('`refresh` no hace nada en un grid destruido', () => {
+    const { grid, view } = setup();
+    grid.dispose();
+    view('a').layout.mockClear();
+
+    grid.refresh();
+
+    expect(view('a').layout).not.toHaveBeenCalled();
   });
 });

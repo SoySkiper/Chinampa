@@ -1,7 +1,9 @@
+import { toDisposable } from '../lifecycle/disposable.js';
 import { safely } from '../lifecycle/safely.js';
 import { findPanel, getGroups } from '../model/layout.js';
 
 /** @typedef {import('../grid/geometry.js').Rect} Rect */
+/** @typedef {import('../lifecycle/disposable.js').Disposable} Disposable */
 /** @typedef {import('../model/layout-model.js').LayoutModel} LayoutModel */
 /** @typedef {import('../model/layout.js').LayoutState} LayoutState */
 /** @typedef {import('../model/layout.js').PanelState} PanelState */
@@ -22,13 +24,20 @@ import { findPanel, getGroups } from '../model/layout.js';
  *
  * @typedef {Object} PanelRenderer
  * @property {HTMLElement} element Ocupa todo el hueco del panel. El dock lo
- *   coloca una vez y no vuelve a cambiarlo de padre mientras el panel exista.
+ *   coloca una vez y no vuelve a cambiarlo de padre mientras el panel exista,
+ *   salvo para llevarlo a otro documento: ver `setDocument`.
  * @property {(panel: PanelState) => void} [update] Se llama cuando cambian el
  *   título o los parámetros del panel.
  * @property {(width: number, height: number) => void} [layout] Se llama
  *   cuando el panel está a la vista y cambia de tamaño.
  * @property {(visible: boolean) => void} [setVisible] Se llama cuando el
  *   panel pasa a estar a la vista y cuando deja de estarlo.
+ * @property {(ownerDocument: Document) => void} [setDocument] Se llama cuando
+ *   `element` ya está en otro documento: al salir el panel a una ventana
+ *   popout, al volver de ella y, si el panel se crea ya fuera, nada más
+ *   crearlo. Al cambiar de documento, el navegador recarga los iframes y puede
+ *   dejar un vídeo en pausa; y lo que el contenido cuelgue de `document`, como
+ *   un menú o un listener, tiene que ir al nuevo.
  * @property {() => void} [dispose] Se llama cuando el panel se cierra.
  */
 
@@ -36,9 +45,11 @@ import { findPanel, getGroups } from '../model/layout.js';
 
 /**
  * Hueco de un grupo. Con `z`, su contenido se apila a ese nivel: es lo que
- * lo pone encima del marco de su ventana.
+ * lo pone encima del marco de su ventana. Con `layer`, el contenido va en esa
+ * capa, creada con `addLayer`, y no en la del dock: las coordenadas son las
+ * de ella.
  *
- * @typedef {Rect & { z?: number }} Slot
+ * @typedef {Rect & { z?: number, layer?: HTMLElement }} Slot
  */
 
 /**
@@ -81,6 +92,9 @@ import { findPanel, getGroups } from '../model/layout.js';
  */
 const FOCUS_POLL_MS = 150;
 
+/** Elementos que llevan otro documento dentro: el foco entra en ellos y no avisa. */
+const FRAMES = /^(I?FRAME|OBJECT|EMBED)$/;
+
 /**
  * Capa con el contenido de todos los paneles.
  *
@@ -91,6 +105,10 @@ const FOCUS_POLL_MS = 150;
  *
  * El contenido de un panel se crea la primera vez que se ve y se conserva,
  * oculto, mientras no esté a la vista.
+ *
+ * Con `addLayer` hay más capas, en otros elementos: es lo que pinta en otro
+ * documento el contenido de una ventana popout. Solo entonces cambia de padre
+ * el contenido de un panel.
  *
  * Para un lector de pantalla, cada envoltorio es el panel de su pestaña
  * (`role="tabpanel"`), con el título del panel como nombre. Se le puede dar
@@ -111,12 +129,10 @@ export class PanelLayer {
   #rendering = false;
   /** Lo último que se ha pedido pintar y aún no se ha pintado. @type {PanelPaint | null} */
   #pending = null;
-  /** La ventana ha perdido el foco y aún no lo ha recuperado. */
-  #blurred = false;
-  /** Panel en el que estaba el foco la última vez que se miró. @type {string | undefined} */
-  #focusedPanelId;
-  /** @type {number | undefined} */
-  #focusTimer;
+  /** Lo que sigue el foco de la ventana del dock. @type {Disposable} */
+  #focus;
+  /** Capas añadidas con `addLayer` que siguen ahí. @type {Set<Disposable>} */
+  #added = new Set();
 
   /**
    * @param {HTMLElement} container
@@ -124,14 +140,31 @@ export class PanelLayer {
    */
   constructor(container, options) {
     this.#options = options;
+    this.element = this.#createLayer(container);
+    this.#focus = this.#watchFocus(this.element);
+  }
 
-    this.element = container.ownerDocument.createElement('div');
-    this.element.className = 'dock-panels';
-    container.appendChild(this.element);
-
-    const view = this.element.ownerDocument.defaultView;
-    view?.addEventListener('blur', this.#onWindowBlur);
-    view?.addEventListener('focus', this.#onWindowFocus);
+  /**
+   * Añade otra capa dentro de `container`, que puede ser de otro documento.
+   * El contenido de un grupo va en ella si su hueco la nombra (`Slot.layer`).
+   *
+   * @param {HTMLElement} container
+   * @returns {Disposable & { element: HTMLElement }} Al liberarla, el contenido
+   *   que tenga vuelve a la capa del dock, esté a la vista o no.
+   */
+  addLayer(container) {
+    const element = this.#createLayer(container);
+    const focus = this.#watchFocus(element);
+    const release = toDisposable(() => {
+      this.#added.delete(release);
+      focus.dispose();
+      for (const entry of this.#entries.values()) {
+        if (entry.element.parentElement === element) this.#move(entry, this.element);
+      }
+      element.remove();
+    });
+    this.#added.add(release);
+    return { element, dispose: () => release.dispose() };
   }
 
   /**
@@ -179,6 +212,7 @@ export class PanelLayer {
         width: Math.max(0, rect.width - insets.left - insets.right),
         height: Math.max(0, rect.height - insets.top - insets.bottom),
         z: rect.z,
+        layer: rect.layer,
       });
     }
 
@@ -204,7 +238,7 @@ export class PanelLayer {
         }
 
         if (area && panel.id === group.activePanelId) {
-          this.#show(entry ?? this.#create(panel), area);
+          this.#show(entry ?? this.#create(panel, area.layer ?? this.element), area);
         } else if (entry) {
           this.#hide(entry);
         }
@@ -216,25 +250,36 @@ export class PanelLayer {
     }
   }
 
-  /** Destruye el contenido de todos los paneles y quita la capa del DOM. */
+  /** Destruye el contenido de todos los paneles y quita del DOM la capa y las añadidas. */
   dispose() {
     if (this.#disposed) return;
     this.#disposed = true;
 
-    const view = this.element.ownerDocument.defaultView;
-    view?.removeEventListener('blur', this.#onWindowBlur);
-    view?.removeEventListener('focus', this.#onWindowFocus);
-    this.#stopFocusPolling();
+    this.#focus.dispose();
     for (const entry of [...this.#entries.values()]) this.#remove(entry);
+    // Después: ya no les queda contenido que devolver.
+    for (const added of [...this.#added]) added.dispose();
     this.element.remove();
   }
 
   /**
+   * @param {HTMLElement} container
+   * @returns {HTMLElement}
+   */
+  #createLayer(container) {
+    const element = container.ownerDocument.createElement('div');
+    element.className = 'dock-panels';
+    container.appendChild(element);
+    return element;
+  }
+
+  /**
    * @param {PanelState} panel
+   * @param {HTMLElement} layer Capa en la que se crea.
    * @returns {Entry}
    */
-  #create(panel) {
-    const element = this.element.ownerDocument.createElement('div');
+  #create(panel, layer) {
+    const element = layer.ownerDocument.createElement('div');
     element.className = 'dock-panel dock-panel-hidden';
     element.dataset.panelId = panel.id;
     element.id = this.#options.getId(panel.id);
@@ -250,11 +295,32 @@ export class PanelLayer {
     element.addEventListener('pointerdown', activate, true);
     element.addEventListener('focusin', activate);
 
-    this.element.appendChild(element);
+    layer.appendChild(element);
     /** @type {Entry} */
     const entry = { panel, renderer, element, visible: false, area: null, z: undefined };
     this.#entries.set(panel.id, entry);
+    // El renderer crea su contenido en el documento del dock: si nace en
+    // otro, se entera como si acabara de llegar a él.
+    if (layer.ownerDocument !== this.element.ownerDocument) this.#notifyDocument(entry);
     return entry;
+  }
+
+  /**
+   * Pasa el contenido de un panel a otra capa. Si es de otro documento, el
+   * navegador recarga sus iframes.
+   *
+   * @param {Entry} entry
+   * @param {HTMLElement} layer
+   */
+  #move(entry, layer) {
+    const moved = entry.element.ownerDocument !== layer.ownerDocument;
+    layer.appendChild(entry.element);
+    if (moved) this.#notifyDocument(entry);
+  }
+
+  /** @param {Entry} entry */
+  #notifyDocument({ renderer, element }) {
+    safely(() => renderer.setDocument?.(element.ownerDocument), this.#options.onError);
   }
 
   /**
@@ -267,6 +333,8 @@ export class PanelLayer {
     const previous = entry.area;
     const becameVisible = !entry.visible;
 
+    const layer = area.layer ?? this.element;
+    if (element.parentElement !== layer) this.#move(entry, layer);
     if (becameVisible) element.classList.remove('dock-panel-hidden');
     if (entry.z !== area.z) {
       entry.z = area.z;
@@ -315,43 +383,70 @@ export class PanelLayer {
   }
 
   /**
-   * Al pulsar dentro de un iframe, el evento no llega a este documento. Lo
-   * que sí se nota es que la ventana pierde el foco y el elemento activo pasa
-   * a ser ese iframe.
+   * Sigue el foco de la ventana en la que está una capa.
    *
-   * Si después el foco pasa de ese iframe a otro, la ventana ya no avisa de
-   * nada: mientras no recupere el foco, se mira cada poco cuál es el elemento
-   * activo.
+   * Al pulsar dentro de un iframe, el evento no llega al documento. Lo que sí
+   * se nota es que la ventana pierde el foco y el elemento activo pasa a ser
+   * ese iframe. Si después el foco pasa de ese iframe a otro, la ventana ya
+   * no avisa de nada: mientras no recupere el foco, se mira cada poco cuál es
+   * el elemento activo.
+   *
+   * Solo cuenta un iframe. Si la ventana pierde el foco porque se pulsa en
+   * otra, como una popout, el elemento activo sigue siendo el que era, y su
+   * grupo no tiene por qué quitarle el foco al que se acaba de pulsar.
+   *
+   * @param {HTMLElement} layer
+   * @returns {Disposable}
    */
-  #onWindowBlur = () => {
-    this.#blurred = true;
-    const view = this.element.ownerDocument.defaultView;
-    // El elemento activo se actualiza justo después del `blur`.
-    view?.setTimeout(this.#checkFocus, 0);
-    this.#focusTimer ??= view?.setInterval(this.#checkFocus, FOCUS_POLL_MS);
-  };
+  #watchFocus(layer) {
+    const { ownerDocument } = layer;
+    const view = ownerDocument.defaultView;
+    /** La ventana ha perdido el foco y aún no lo ha recuperado. */
+    let blurred = false;
+    /** Panel en el que estaba el foco la última vez que se miró. @type {string | undefined} */
+    let focused;
+    /** @type {number | undefined} */
+    let timer;
 
-  /** Con el foco de vuelta en este documento, los eventos llegan solos. */
-  #onWindowFocus = () => {
-    this.#blurred = false;
-    this.#focusedPanelId = undefined;
-    this.#stopFocusPolling();
-  };
+    /** Da el foco al grupo del panel que contiene el elemento activo, si ha cambiado. */
+    const check = () => {
+      if (this.#disposed || !blurred) return;
 
-  #stopFocusPolling() {
-    if (this.#focusTimer === undefined) return;
-    this.element.ownerDocument.defaultView?.clearInterval(this.#focusTimer);
-    this.#focusTimer = undefined;
+      const active = ownerDocument.activeElement;
+      // Dentro de un shadow root, el elemento activo del documento es el que
+      // lo tiene: el iframe hay que buscarlo dentro.
+      let inner = active;
+      while (inner?.shadowRoot?.activeElement) inner = inner.shadowRoot.activeElement;
+      const panel = /** @type {HTMLElement | null | undefined} */ (
+        inner && FRAMES.test(inner.tagName) ? active?.closest('.dock-panel') : null
+      );
+      const panelId = panel?.parentElement === layer ? panel.dataset.panelId : undefined;
+      if (panelId !== undefined && panelId !== focused) this.#activate(panelId);
+      focused = panelId;
+    };
+    const stop = () => {
+      if (timer !== undefined) view?.clearInterval(timer);
+      timer = undefined;
+    };
+    const onBlur = () => {
+      blurred = true;
+      // El elemento activo se actualiza justo después del `blur`.
+      view?.setTimeout(check, 0);
+      timer ??= view?.setInterval(check, FOCUS_POLL_MS);
+    };
+    /** Con el foco de vuelta en el documento, los eventos llegan solos. */
+    const onFocus = () => {
+      blurred = false;
+      focused = undefined;
+      stop();
+    };
+
+    view?.addEventListener('blur', onBlur);
+    view?.addEventListener('focus', onFocus);
+    return toDisposable(() => {
+      view?.removeEventListener('blur', onBlur);
+      view?.removeEventListener('focus', onFocus);
+      stop();
+    });
   }
-
-  /** Da el foco al grupo del panel que contiene el elemento activo, si ha cambiado. */
-  #checkFocus = () => {
-    if (this.#disposed || !this.#blurred) return;
-
-    const active = this.element.ownerDocument.activeElement;
-    const panel = /** @type {HTMLElement | null | undefined} */ (active?.closest('.dock-panel'));
-    const panelId = panel?.parentElement === this.element ? panel.dataset.panelId : undefined;
-    if (panelId !== undefined && panelId !== this.#focusedPanelId) this.#activate(panelId);
-    this.#focusedPanelId = panelId;
-  };
 }

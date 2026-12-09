@@ -2597,3 +2597,394 @@ describe('createDock: mover sin el puntero', () => {
     });
   });
 });
+
+describe('createDock: una ventana pintada fuera del dock', () => {
+  /**
+   * Dock con `camara` en una ventana de 400 × 300 en (100, 50), que un plugin
+   * pinta en otro sitio: por defecto, en otro documento y con 500 × 400.
+   *
+   * @param {Parameters<typeof setup>[0] & { hostSize?: [number, number] | null, hostDocument?: Document }} [options]
+   *   Con `hostSize: null`, ese sitio aún no tiene tamaño. `hostDocument` es
+   *   el documento en el que está: por defecto, uno nuevo, sin ventana.
+   */
+  function hosting({ hostSize = [500, 400], hostDocument, ...options } = {}) {
+    /** @type {PluginContext | undefined} */
+    let received;
+    const result = setup({
+      ...options,
+      plugins: [...(options.plugins ?? []), (context) => void (received = context)],
+    });
+    if (!received) throw new Error('El plugin no ha recibido su contexto');
+    const context = received;
+
+    const { dock } = result;
+    dock.moveGroup('der', { position: 'window', bounds: { x: 100, y: 50, width: 400, height: 300 } });
+    const windowId = dock.windows[0].id;
+
+    const otherDocument = hostDocument ?? document.implementation.createHTMLDocument('popout');
+    const host = createContainer(otherDocument);
+    const hosted = context.hostWindow(windowId, host);
+    if (hostSize) hosted.layout(hostSize[0], hostSize[1]);
+
+    /**
+     * Elemento de dentro de la raíz de la ventana.
+     *
+     * @param {string} selector
+     */
+    const inside = (selector) => {
+      const element = hosted.element.querySelector(selector);
+      if (!element) throw new Error(`No hay ningún elemento "${selector}" en la raíz de la ventana`);
+      return /** @type {HTMLElement} */ (element);
+    };
+    return { ...result, context, windowId, otherDocument, host, hosted, inside };
+  }
+
+  describe('hostWindow', () => {
+    it('crea dentro del sitio una raíz con las clases de la del dock y `dock-popout`', () => {
+      const { hosted, host, otherDocument } = hosting({ className: 'tema-oscuro' });
+
+      expect(hosted.element.parentElement).toBe(host);
+      expect(hosted.element.ownerDocument).toBe(otherDocument);
+      expect(hosted.element.className).toBe('dock-root tema-oscuro dock-popout');
+      expect([...hosted.element.children].map((child) => child.className)).toEqual([
+        'dock-window dock-window-active',
+        'dock-panels',
+      ]);
+    });
+
+    it('la ventana, con su cabecera, deja de flotar sobre el dock y se pinta ahí', () => {
+      const { dock, inside, otherDocument } = hosting();
+
+      expect(dock.element.querySelector('.dock-window')).toBeNull();
+      expect(inside('.dock-tab[data-panel-id="camara"]').ownerDocument).toBe(otherDocument);
+      expect(box(inside('.dock-window'))).toEqual([0, 0, 500, 400]);
+      // El layout principal no cambia.
+      expect(box(cell(dock, 'izq'))).toEqual([0, 0, 800, 600]);
+    });
+
+    it('el contenido de sus paneles pasa a su raíz sin crearse de nuevo', () => {
+      const { dock, inside, texto, content, otherDocument } = hosting();
+
+      expect(visible(dock)).toEqual(['mapa']);
+      expect(inside('.dock-panels > .dock-panel').firstElementChild).toBe(content('camara').element);
+      expect(content('camara').element.ownerDocument).toBe(otherDocument);
+      expect(box(inside('.dock-panel'))).toEqual([0, 0, 500, 400]);
+      expect(content('camara').layout).toHaveBeenLastCalledWith(500, 400);
+      expect(texto.mock.calls.filter(([{ panel: created }]) => created.id === 'camara')).toHaveLength(1);
+      expect(content('camara').dispose).not.toHaveBeenCalled();
+    });
+
+    it('la pestaña sigue apuntando a su contenido, que está en el mismo documento', () => {
+      const { inside, otherDocument } = hosting();
+
+      const id = inside('.dock-tab[data-panel-id="camara"]').getAttribute('aria-controls') ?? '';
+
+      expect(otherDocument.getElementById(id)).toBe(inside('.dock-panel'));
+    });
+
+    it('avisa al renderer de que su contenido está en otro documento', () => {
+      const setDocument = vi.fn();
+      const { otherDocument } = hosting({
+        components: { texto: () => ({ element: document.createElement('div'), setDocument }) },
+      });
+
+      expect(setDocument).toHaveBeenCalledExactlyOnceWith(otherDocument);
+    });
+
+    it('el contenido deja sitio a la cabecera de su grupo', () => {
+      fakeHeaderHeight(() => 30);
+
+      const { inside } = hosting();
+
+      expect(box(inside('.dock-panel'))).toEqual([0, 30, 500, 370]);
+    });
+
+    it('`layout` da el tamaño de la raíz, hacia abajo', () => {
+      const { hosted, inside } = hosting({ hostSize: null });
+
+      expect(inside('.dock-window').style.width).toBe('');
+
+      hosted.layout(640.8, 480.3);
+
+      expect(box(inside('.dock-window'))).toEqual([0, 0, 640, 480]);
+      expect(box(inside('.dock-panel'))).toEqual([0, 0, 640, 480]);
+    });
+
+    it('vale aunque el dock aún no tenga tamaño', () => {
+      const { inside, content } = hosting({ size: null });
+
+      expect(box(inside('.dock-panel'))).toEqual([0, 0, 500, 400]);
+      expect(content('camara').setVisible).toHaveBeenLastCalledWith(true);
+    });
+
+    it('donde hay `ResizeObserver`, sigue por su cuenta el tamaño de su raíz y de sus cabeceras', () => {
+      fakeResizeObserver();
+      let header = 0;
+      fakeHeaderHeight(() => header);
+
+      const { hosted, inside } = hosting({ hostSize: null, hostDocument: document });
+      const [main, own] = FakeResizeObserver.instances;
+      const body = inside('.dock-group-body');
+
+      expect(FakeResizeObserver.instances).toHaveLength(2);
+      expect([...own.targets]).toEqual([body, hosted.element]);
+      expect(main.targets.has(body)).toBe(false);
+
+      own.notify([hosted.element, 640.6, 480.2]);
+      expect(box(inside('.dock-window'))).toEqual([0, 0, 640, 480]);
+
+      header = 24;
+      own.notify([body, 640, 456]);
+      expect(box(inside('.dock-panel'))).toEqual([0, 24, 640, 456]);
+
+      hosted.dispose();
+      expect(own.disconnected).toBe(true);
+      expect(main.disconnected).toBe(false);
+    });
+
+    it('lo que se pulsa en ella llega al dock', () => {
+      const { dock, inside } = hosting();
+      dock.movePanel('lista', { groupId: 'der' });
+      dock.setActiveGroup('izq');
+
+      pointer(inside('.dock-tab[data-panel-id="camara"]'), 'pointerdown');
+
+      expect(dock.activePanel?.id).toBe('camara');
+      expect(inside('.dock-window').classList.contains('dock-window-active')).toBe(true);
+    });
+
+    it('al cerrar con el teclado su última pestaña, el foco pasa a la del grupo activo del dock', () => {
+      const { dock, inside } = hosting();
+      const last = inside('.dock-tab[data-panel-id="camara"]');
+      last.focus();
+
+      keydown(last, 'Delete');
+
+      expect(dock.windows).toEqual([]);
+      expect(document.activeElement).toBe(tab(dock, 'mapa'));
+    });
+
+    it('y si en la ventana queda otro grupo, a la pestaña de ese', () => {
+      // En jsdom solo recibe el foco lo que está en un documento con ventana.
+      const frame = document.body.appendChild(document.createElement('iframe'));
+      const hostDocument = /** @type {Document} */ (frame.contentDocument);
+      const { dock, inside, otherDocument } = hosting({ hostDocument });
+      dock.movePanel('lista', { groupId: 'der', position: 'right' });
+      dock.setActivePanel('camara');
+      const closing = inside('.dock-tab[data-panel-id="camara"]');
+      closing.focus();
+
+      keydown(closing, 'Delete');
+
+      expect(otherDocument.activeElement).toBe(inside('.dock-tab[data-panel-id="lista"]'));
+    });
+
+    it('si la ventana desaparece, su raíz se queda vacía hasta que se libera', () => {
+      const { dock, hosted, host, content } = hosting();
+
+      dock.removePanel('camara');
+
+      expect(content('camara').dispose).toHaveBeenCalledOnce();
+      expect(hosted.element.querySelector('.dock-window, .dock-panel')).toBeNull();
+      expect(hosted.element.parentElement).toBe(host);
+
+      hosted.dispose();
+
+      expect(host.childElementCount).toBe(0);
+    });
+  });
+
+  describe('con un grupo maximizado', () => {
+    it('el de la ventana ocupa su raíz, y el dock sigue a la vista', () => {
+      const { dock, hosted, inside } = hosting();
+      dock.movePanel('lista', { groupId: 'der', position: 'right' });
+
+      dock.maximizeGroup('der');
+
+      expect(hosted.element.classList.contains('dock-maximized')).toBe(true);
+      expect(box(inside('.dock-grid-cell[data-group-id="der"]'))).toEqual([0, 0, 500, 400]);
+      expect(box(inside('.dock-panel[data-panel-id="camara"]'))).toEqual([0, 0, 500, 400]);
+      expect(inside('.dock-panel[data-panel-id="lista"]').classList.contains('dock-panel-hidden')).toBe(true);
+      expect(dock.element.classList.contains('dock-maximized')).toBe(false);
+      expect(visible(dock)).toEqual(['mapa']);
+      expect(cell(dock, 'izq').classList.contains('dock-grid-cell-hidden')).toBe(false);
+
+      dock.restoreGroup();
+
+      expect(hosted.element.classList.contains('dock-maximized')).toBe(false);
+      expect(inside('.dock-panel[data-panel-id="lista"]').classList.contains('dock-panel-hidden')).toBe(false);
+    });
+
+    it('el del dock no oculta la ventana', () => {
+      const { dock, hosted, inside } = hosting();
+
+      dock.maximizeGroup('izq');
+
+      expect(dock.element.classList.contains('dock-maximized')).toBe(true);
+      expect(hosted.element.classList.contains('dock-maximized')).toBe(false);
+      expect(inside('.dock-window').classList.contains('dock-window-hidden')).toBe(false);
+      expect(inside('.dock-panel').classList.contains('dock-panel-hidden')).toBe(false);
+    });
+
+    it('si la ventana se va fuera con su grupo maximizado, el dock deja de estarlo', () => {
+      const { dock, context, hosted, windowId, otherDocument } = hosting();
+      hosted.dispose();
+      dock.maximizeGroup('der');
+      expect(dock.element.classList.contains('dock-maximized')).toBe(true);
+      expect(cell(dock, 'izq').classList.contains('dock-grid-cell-hidden')).toBe(true);
+
+      const again = context.hostWindow(windowId, createContainer(otherDocument));
+
+      expect(dock.element.classList.contains('dock-maximized')).toBe(false);
+      expect(cell(dock, 'izq').classList.contains('dock-grid-cell-hidden')).toBe(false);
+      expect(visible(dock)).toEqual(['mapa']);
+      expect(again.element.classList.contains('dock-maximized')).toBe(true);
+
+      again.dispose();
+
+      expect(dock.element.classList.contains('dock-maximized')).toBe(true);
+      expect(visible(dock)).toEqual(['camara']);
+    });
+  });
+
+  describe('al liberarla', () => {
+    it('la ventana vuelve a flotar sobre el dock, con el contenido de sus paneles', () => {
+      const { dock, hosted, host, texto, content } = hosting();
+
+      hosted.dispose();
+
+      expect(host.childElementCount).toBe(0);
+      expect(box(find(dock, '.dock-window'))).toEqual([100, 50, 400, 300]);
+      expect(visible(dock)).toEqual(['mapa', 'camara']);
+      expect(panel(dock, 'camara').firstElementChild).toBe(content('camara').element);
+      expect(content('camara').element.ownerDocument).toBe(document);
+      expect(box(panel(dock, 'camara'))).toEqual([100, 50, 400, 300]);
+      expect(texto.mock.calls.filter(([{ panel: created }]) => created.id === 'camara')).toHaveLength(1);
+    });
+
+    it('también el contenido que no estaba a la vista', () => {
+      const { dock, hosted, content } = hosting();
+      dock.movePanel('lista', { groupId: 'der' });
+
+      hosted.dispose();
+
+      expect(content('camara').element.ownerDocument).toBe(document);
+      expect(panel(dock, 'camara').classList.contains('dock-panel-hidden')).toBe(true);
+      expect(visible(dock)).toEqual(['mapa', 'lista']);
+    });
+
+    it('avisa al renderer de que su contenido ha vuelto', () => {
+      const setDocument = vi.fn();
+      const { hosted, otherDocument } = hosting({
+        components: { texto: () => ({ element: document.createElement('div'), setDocument }) },
+      });
+
+      hosted.dispose();
+
+      expect(setDocument.mock.calls).toEqual([[otherDocument], [document]]);
+    });
+
+    it('hacerlo dos veces no tiene efecto', () => {
+      const { dock, hosted } = hosting();
+
+      hosted.dispose();
+      hosted.dispose();
+
+      expect(dock.element.querySelectorAll('.dock-window')).toHaveLength(1);
+    });
+
+    it('al desmontar el dock, la raíz se va con él', () => {
+      const { dock, hosted, host, content } = hosting();
+
+      dock.dispose();
+
+      expect(host.childElementCount).toBe(0);
+      expect(content('camara').dispose).toHaveBeenCalledOnce();
+      expect(() => hosted.dispose()).not.toThrow();
+    });
+  });
+
+  describe('decorateRoots', () => {
+    it('se aplica a la raíz del dock y a la de cada ventana que se pinta fuera', () => {
+      /** @type {HTMLElement[]} */
+      const roots = [];
+      const { dock, hosted } = hosting({
+        plugins: [(context) => void context.decorateRoots((root) => void roots.push(root))],
+      });
+
+      expect(roots).toEqual([dock.element, hosted.element]);
+    });
+
+    it('también a las que ya estaban cuando llega', () => {
+      const { dock, context, hosted } = hosting();
+      const decorator = vi.fn();
+
+      context.decorateRoots(decorator);
+
+      expect(decorator.mock.calls).toEqual([[dock.element], [hosted.element]]);
+    });
+
+    it('lo que devuelve se libera cuando la raíz desaparece, y con el dock', () => {
+      const { dock, context, hosted } = hosting();
+      /** @type {Map<HTMLElement, import('vitest').Mock>} */
+      const released = new Map();
+      context.decorateRoots((root) => {
+        const dispose = vi.fn();
+        released.set(root, dispose);
+        return { dispose };
+      });
+
+      hosted.dispose();
+
+      expect(released.get(hosted.element)).toHaveBeenCalledOnce();
+      expect(released.get(dock.element)).not.toHaveBeenCalled();
+
+      dock.dispose();
+
+      expect(released.get(dock.element)).toHaveBeenCalledOnce();
+    });
+
+    it('al retirar el decorador, se libera en todas', () => {
+      const { context } = hosting();
+      const dispose = vi.fn();
+
+      context.decorateRoots(() => ({ dispose })).dispose();
+
+      expect(dispose).toHaveBeenCalledTimes(2);
+    });
+
+    it('uno que falla avisa a `onError` y no impide pintar la ventana', () => {
+      const error = new Error('decorador roto');
+      const { onError, inside } = hosting({
+        plugins: [
+          (context) =>
+            void context.decorateRoots(() => {
+              throw error;
+            }),
+        ],
+      });
+
+      expect(onError).toHaveBeenCalledWith(error);
+      expect(inside('.dock-panel')).toBeDefined();
+    });
+  });
+
+  describe('rectOf', () => {
+    it('el hueco de un grupo de la ventana cuenta desde la esquina de su raíz', () => {
+      const { dock, context } = hosting();
+
+      expect(context.rectOf('der')).toEqual({ x: 0, y: 0, width: 500, height: 400 });
+      expect(context.rectOf('izq')).toEqual({ x: 0, y: 0, width: 800, height: 600 });
+
+      dock.movePanel('lista', { groupId: 'der', position: 'bottom' });
+
+      expect(context.rectOf('der')).toEqual({ x: 0, y: 0, width: 500, height: 200 });
+    });
+
+    it('mientras su raíz no tiene tamaño, no tiene hueco', () => {
+      const { context } = hosting({ hostSize: null });
+
+      expect(context.rectOf('der')).toBeUndefined();
+    });
+  });
+});

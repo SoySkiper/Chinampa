@@ -132,24 +132,39 @@ export function createTabsHeader({ group, dock }) {
   });
 
   /**
+   * Pestaña del panel a la vista en el grupo que tiene el foco o, si no tiene
+   * pestañas, su contenido: si ese grupo se pinta en `root`, una de las raíces
+   * del dock. Solo de este dock: un panel puede tener otro dock dentro.
+   *
+   * @param {Element} root
+   */
+  const activeIn = (root) => {
+    const active = dock.activePanel;
+    return (
+      [...root.querySelectorAll('.dock-grid-cell-active .dock-tab-active')].find(
+        (tab) => tab.closest('.dock-root') === root,
+      ) ??
+      (active && root.querySelector(`#${dock.contentId(active.id)}`))
+    );
+  };
+
+  /**
    * Lleva el foco a la pestaña que ocupa el sitio `index` de la tira o, si
    * la cabecera ya no está porque el grupo se ha quedado sin paneles, a la del
    * panel a la vista en el grupo que ha recibido el foco.
    *
    * @param {number} index
+   * @param {Element} [root] Raíz en la que se pintaba la tira: la del dock o
+   *   la de su ventana popout.
    */
-  const focusAt = (index) => {
+  const focusAt = (index, root = dock.element) => {
     const strip = element.children;
-    const active = dock.activePanel;
     const next = element.isConnected
       ? strip[Math.min(index, strip.length - 1)]
       : // El grupo se ha ido con su última pestaña: el foco pasa al que queda
-        // activo. Solo de este dock: un panel puede tener otro dock dentro.
-        ([...dock.element.querySelectorAll('.dock-grid-cell-active .dock-tab-active')].find(
-          (tab) => tab.closest('.dock-root') === dock.element,
-        ) ??
-        // Si no tiene pestañas, a su contenido.
-        (active && dock.element.querySelector(`#${dock.contentId(active.id)}`)));
+        // activo, en la raíz en la que estaba o, si ahí no queda nada, en la
+        // del dock.
+        (activeIn(root) ?? activeIn(dock.element));
     /** @type {HTMLElement | undefined} */ (next)?.focus();
   };
 
@@ -166,16 +181,18 @@ export function createTabsHeader({ group, dock }) {
     if (key === 'Enter' || key === ' ') {
       model.dispatch({ type: 'setActivePanel', panelId });
     } else if (key === 'Delete') {
+      // Antes de cerrarla, mientras la tira sigue en su raíz.
+      const root = element.closest('.dock-root') ?? undefined;
       model.dispatch({ type: 'removePanel', panelId });
       // El foco no se pierde con la pestaña: pasa a la que ocupa su sitio.
-      focusAt(index);
+      focusAt(index, root);
     } else if (key === 'Home') {
       focusAt(0);
     } else if (key === 'End') {
       focusAt(count - 1);
     } else if (key === 'ArrowLeft' || key === 'ArrowRight') {
       // Donde se escribe de derecha a izquierda, la tira se ve al revés.
-      const rtl = ownerDocument.defaultView?.getComputedStyle(element).direction === 'rtl';
+      const rtl = element.ownerDocument.defaultView?.getComputedStyle(element).direction === 'rtl';
       const step = (key === 'ArrowRight') === rtl ? -1 : 1;
       // De la última se pasa a la primera, y al revés.
       focusAt((index + step + count) % count);

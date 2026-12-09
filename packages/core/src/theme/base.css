@@ -412,6 +412,14 @@
 }
 
 /*
+ * Raíz de una ventana que se pinta fuera del dock, como una popout: la
+ * ventana la ocupa entera, así que ni línea ni sombra.
+ */
+.dock-popout > .dock-window::before {
+  box-shadow: none;
+}
+
+/*
  * Asas que cambian el tamaño de una ventana. Las pone el plugin `floating`.
  * Cada una va centrada sobre su lado, como un sash: la mitad queda por fuera
  * del marco y la otra mitad, por dentro. Las de las esquinas miden el doble.

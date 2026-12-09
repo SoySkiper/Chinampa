@@ -53,6 +53,9 @@ import { computeLayout, createMeasure } from './geometry.js';
  * @property {(state: LayoutState) => LayoutNode | null} [getRoot] Árbol que
  *   pinta el grid. Por defecto, el principal (`state.root`); sirve para
  *   pintar el de una ventana.
+ * @property {(state: LayoutState) => string | null} [getMaximized] Grupo
+ *   maximizado que cuenta para este grid. Por defecto, el del estado; sirve
+ *   para que lo que se pinta en otro sitio no se oculte con él.
  * @property {boolean} [locked] Si es `true`, los sashes no se pueden
  *   arrastrar.
  * @property {string} [sashLabel] Nombre de los sashes para un lector de
@@ -112,7 +115,7 @@ const childIds = (branch) => branch.children.map((child) => child.id).join(' ');
  *
  * Si el modelo tiene un grupo maximizado, el grid le da todo su sitio y
  * oculta los demás, sin quitarlos: al restaurarlo, cada uno sigue donde
- * estaba.
+ * estaba. Con `getMaximized`, quien lo crea decide si ese grupo cuenta aquí.
  */
 export class Grid {
   /**
@@ -129,6 +132,8 @@ export class Grid {
   #createGroupView;
   /** @type {(state: LayoutState) => LayoutNode | null} */
   #getRoot;
+  /** @type {(state: LayoutState) => string | null} */
+  #getMaximized;
   /** @type {string | undefined} */
   #sashLabel;
   #locked = false;
@@ -167,6 +172,7 @@ export class Grid {
     this.#model = options.model;
     this.#createGroupView = options.createGroupView;
     this.#getRoot = options.getRoot ?? ((state) => state.root);
+    this.#getMaximized = options.getMaximized ?? ((state) => state.maximizedGroupId);
     this.#sashLabel = options.sashLabel;
 
     this.element = container.ownerDocument.createElement('div');
@@ -208,6 +214,14 @@ export class Grid {
   }
 
   /**
+   * Vuelve a pintar. Hay que llamarlo cuando cambia algo que el grid no ve
+   * por sí mismo, como lo que devuelve `getMaximized`.
+   */
+  refresh() {
+    this.#render();
+  }
+
+  /**
    * Geometría que tendría `state` con el tamaño actual del grid, sin
    * pintarlo. Sirve para enseñar dónde quedaría algo antes de moverlo.
    *
@@ -221,7 +235,7 @@ export class Grid {
     const root = this.#getRoot(state);
     if (!this.#laidOut || !root) return null;
 
-    const { maximizedGroupId } = state;
+    const maximizedGroupId = this.#getMaximized(state);
     if (maximizedGroupId === null) return computeLayout(root, this.#width, this.#height, this.#limitsOf);
 
     // Con un grupo maximizado solo se pinta él, si es de este árbol, y ocupa
@@ -311,6 +325,7 @@ export class Grid {
   #syncCells(state) {
     const alive = new Set();
     const root = this.#getRoot(state);
+    const maximized = this.#getMaximized(state);
 
     for (const group of root ? indexLayout(root).groups : []) {
       alive.add(group.id);
@@ -324,7 +339,7 @@ export class Grid {
         cell.view.update?.(group);
       }
       cell.element.classList.toggle('dock-grid-cell-active', group.id === state.activeGroupId);
-      cell.element.classList.toggle('dock-grid-cell-maximized', group.id === state.maximizedGroupId);
+      cell.element.classList.toggle('dock-grid-cell-maximized', group.id === maximized);
     }
 
     for (const [id, cell] of this.#cells) {

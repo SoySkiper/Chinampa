@@ -1,6 +1,7 @@
 import { MessageBus } from '../bus/message-bus.js';
 import { DragController } from '../dnd/drag-controller.js';
 import { Grid } from '../grid/grid.js';
+import { Decorations } from '../lifecycle/decorations.js';
 import { DisposableStore, toDisposable } from '../lifecycle/disposable.js';
 import { Emitter } from '../lifecycle/emitter.js';
 import { rethrowLater, safely } from '../lifecycle/safely.js';
@@ -34,6 +35,7 @@ import { WindowLayer } from './window-layer.js';
 /** @typedef {import('../model/commands.js').WindowChanges} WindowChanges */
 /** @typedef {import('../model/layout-model.js').LayoutChange} LayoutChange */
 /** @typedef {import('../model/layout.js').GroupNode} GroupNode */
+/** @typedef {import('../model/layout.js').LayoutState} LayoutState */
 /** @typedef {import('../model/layout.js').LayoutWindow} LayoutWindow */
 /** @typedef {import('../model/layout.js').NewPanel} NewPanel */
 /** @typedef {import('../model/layout.js').PanelLocation} PanelLocation */
@@ -63,6 +65,19 @@ import { WindowLayer } from './window-layer.js';
  */
 
 /**
+ * Ventana que se pinta fuera del dock, en el sitio que le ha dado un plugin.
+ *
+ * @typedef {Object} HostedWindow
+ * @property {HTMLElement} element Raíz en la que se pinta, hija de ese sitio:
+ *   lleva las clases de la raíz del dock y, además, `dock-popout`.
+ * @property {(width: number, height: number) => void} layout Ajusta la
+ *   ventana a ese tamaño. Solo hace falta donde no hay `ResizeObserver`:
+ *   donde lo hay, sigue por su cuenta el tamaño de su raíz.
+ * @property {() => void} dispose Quita la raíz y devuelve la ventana al dock,
+ *   con el contenido de sus paneles. Llamarlo más de una vez no tiene efecto.
+ */
+
+/**
  * Lo que recibe un plugin: el dock y los puntos por los que se amplía.
  *
  * @typedef {Object} PluginContext
@@ -72,6 +87,17 @@ import { WindowLayer } from './window-layer.js';
  * @property {(decorator: WindowDecorator) => Disposable} decorateWindows
  *   Añade algo al marco de cada ventana, a las que hay y a las que vengan:
  *   por ejemplo, las asas para cambiarle el tamaño.
+ * @property {(decorator: (root: HTMLElement) => Disposable | void) => Disposable} decorateRoots
+ *   Añade algo a cada raíz en la que pinta el dock: la suya (`dock.element`)
+ *   y la de cada ventana que se pinta fuera con `hostWindow`, las que hay y
+ *   las que vengan. Es donde un plugin pone los listeners de los gestos que
+ *   valen en todas: los eventos de otro documento no llegan a `dock.element`.
+ * @property {(windowId: string, container: HTMLElement) => HostedWindow} hostWindow
+ *   Pinta una ventana del layout dentro de `container`, que puede ser de otro
+ *   documento, en lugar de flotando sobre el dock: es lo que hace una ventana
+ *   popout. La ventana ocupa `container` entero y el contenido de sus paneles
+ *   pasa a él; un grupo maximizado ocupa el sitio en el que se pinta, sin
+ *   ocultar lo que hay en los demás. Vale aunque la ventana aún no exista.
  * @property {(resolver: DropResolver) => Disposable} addDropResolver Decide
  *   dónde cae lo que se arrastra antes que el dock: por ejemplo, en una
  *   ventana nueva si Mayús está pulsada.
@@ -83,9 +109,10 @@ import { WindowLayer } from './window-layer.js';
  *   que se mueve algo con otro gesto, como el teclado, sin saltarse lo que
  *   el dock permite.
  * @property {(groupId: string) => Rect | undefined} rectOf Hueco de un grupo
- *   que está a la vista, en píxeles desde la esquina del dock. `undefined`
- *   si no lo está, porque lo tapa el grupo maximizado, o si el dock aún no
- *   tiene tamaño.
+ *   que está a la vista, en píxeles desde la esquina del dock o, si su
+ *   ventana se pinta fuera, desde la de la raíz de esa ventana. `undefined`
+ *   si no lo está, porque lo tapa el grupo maximizado, o si aún no hay
+ *   tamaño.
  * @property {(error: unknown) => void} onError Donde el dock entrega los
  *   errores del código que no es suyo.
  */
@@ -172,8 +199,9 @@ import { WindowLayer } from './window-layer.js';
  *   el único de su grupo, el grupo desaparece.
  * @property {(panelId: string, target?: LayoutTarget) => void} movePanel
  *   Mueve un panel a otro grupo, a otra posición entre las pestañas del suyo,
- *   a un hueco nuevo o, con `position: 'window'`, a una ventana que flota
- *   sobre el layout. Queda a la vista y con el foco.
+ *   a un hueco nuevo o, con `position: 'window'`, a una ventana: flota sobre
+ *   el layout o, con `popout: true`, es una del navegador, si está el plugin
+ *   que las abre. Queda a la vista y con el foco.
  * @property {(panelId: string, withPanelId: string) => void} swapPanels
  *   Intercambia dos paneles: cada uno ocupa el sitio del otro.
  * @property {(panelId: string, changes: PanelChanges) => void} updatePanel
@@ -193,13 +221,15 @@ import { WindowLayer } from './window-layer.js';
  * @property {(groupId: string) => void} setActiveGroup Le da el foco a un
  *   grupo. Si está en una ventana, la pone encima de las demás.
  * @property {(groupId: string) => void} maximizeGroup Maximiza un grupo: le
- *   da el foco y lo deja como el único a la vista, con todo el dock. El
- *   layout no cambia. Deja de estar maximizado con `restoreGroup`, cuando el
- *   foco pasa a otro grupo y cuando el grupo se mueve.
+ *   da el foco y lo deja como el único a la vista, con todo el dock o, si
+ *   está en una ventana popout, con toda ella. El layout no cambia. Deja de
+ *   estar maximizado con `restoreGroup`, cuando el foco pasa a otro grupo y
+ *   cuando el grupo se mueve.
  * @property {() => void} restoreGroup Devuelve a su sitio el grupo maximizado.
  *   Si no hay ninguno, no hace nada.
  * @property {(windowId: string, changes: WindowChanges) => void} updateWindow
- *   Mueve una ventana o le cambia el tamaño.
+ *   Mueve una ventana, le cambia el tamaño o, con `popout`, la pasa de
+ *   flotar sobre el layout a ser una del navegador, y al revés.
  * @property {(panelId: string) => PanelLocation | undefined} findPanel Busca
  *   un panel y dice en qué grupo y en qué posición está.
  * @property {(groupId: string) => GroupNode | undefined} findGroup
@@ -211,14 +241,14 @@ import { WindowLayer } from './window-layer.js';
  *   sus grupos.
  * @property {readonly GroupNode[]} groups Los grupos del layout principal, de
  *   izquierda a derecha y de arriba abajo, y después los de las ventanas.
- * @property {readonly LayoutWindow[]} windows Las ventanas que flotan sobre
- *   el layout, de la de más abajo a la de más arriba.
+ * @property {readonly LayoutWindow[]} windows Las ventanas del layout, de la
+ *   de más abajo a la de más arriba: las que flotan sobre él y las popout.
  * @property {PanelState | undefined} activePanel Panel a la vista en el
  *   grupo con el foco. Solo falta si el dock está vacío.
  * @property {GroupNode | undefined} activeGroup Grupo con el foco.
  * @property {GroupNode | undefined} maximizedGroup Grupo maximizado, si hay
- *   alguno. Mientras lo haya, el elemento raíz lleva la clase
- *   `dock-maximized`.
+ *   alguno. Mientras lo haya, la raíz en la que se pinta lleva la clase
+ *   `dock-maximized`: la del dock o la de su ventana popout.
  * @property {() => SerializedLayout} toJSON Layout listo para guardar.
  *   `JSON.stringify(dock)` usa este método.
  * @property {(layout: LayoutInput) => void} fromJSON Sustituye el layout
@@ -288,10 +318,28 @@ export function createDock(container, options = {}) {
   // `ownerDocument` y no el `document` global: el contenedor puede vivir en una
   // ventana popout, que tiene su propio documento.
   const { ownerDocument } = container;
+  const rootClass = options.className ? `${ROOT_CLASS} ${options.className}` : ROOT_CLASS;
   const element = ownerDocument.createElement('div');
-  element.className = options.className ? `${ROOT_CLASS} ${options.className}` : ROOT_CLASS;
+  element.className = rootClass;
   container.appendChild(element);
   disposables.add(toDisposable(() => element.remove()));
+
+  /**
+   * Raíces en las que pinta el dock: la suya y la de cada ventana que se pinta
+   * fuera.
+   *
+   * @type {Decorations<HTMLElement>}
+   */
+  const roots = disposables.add(new Decorations(onError));
+  roots.add(element);
+  /** Ventanas que se pintan fuera del dock. @type {Set<HostedWindow>} */
+  const hosted = new Set();
+  // Se libera después que las capas: lo que quede fuera del dock se va con él.
+  disposables.add(
+    toDisposable(() => {
+      for (const item of [...hosted]) item.dispose();
+    }),
+  );
 
   const bus = disposables.add(new MessageBus());
 
@@ -333,8 +381,8 @@ export function createDock(container, options = {}) {
       element,
       model,
       getRender: () => lastRender,
-    getWindows: () => windows?.areas ?? [],
-    rectOf: (state, groupId) => windows?.rectOf(state, groupId),
+      getWindows: () => windows?.areas ?? [],
+      rectOf: (state, groupId) => windows?.rectOf(state, groupId),
       layoutOf: (state) => grid?.layoutOf(state) ?? null,
       getGroupView: (groupId) => views.get(groupId),
       // Si falla, no se puede soltar: es lo que menos sorprende.
@@ -439,51 +487,64 @@ export function createDock(container, options = {}) {
     dispose: () => disposables.dispose(),
   };
 
-  // Un solo observador para todo el dock: sigue el tamaño del elemento raíz y
-  // el de la zona de contenido de cada grupo, que cambia si lo hace el alto
-  // de su cabecera o la separación entre grupos.
-  const Observer = ownerDocument.defaultView?.ResizeObserver;
-  const observer = Observer
-    ? new Observer((entries) => {
-        /** @type {DOMRectReadOnly | null} */
-        let size = null;
-        let moved = false;
-        for (const entry of entries) {
-          if (entry.target === element) {
-            size = entry.contentRect;
-            continue;
-          }
+  /**
+   * Un solo observador por raíz en la que pinta el dock: sigue su tamaño y
+   * el de la zona de contenido de cada grupo que se pinta en ella, que cambia
+   * si lo hace el alto de su cabecera o la separación entre grupos.
+   *
+   * Es el de la ventana de esa raíz: el de otra no ve sus elementos.
+   *
+   * @param {HTMLElement} root
+   * @param {(width: number, height: number) => void} onSize
+   * @returns {ResizeObserver | null} `null` donde no hay `ResizeObserver`.
+   */
+  const watch = (root, onSize) => {
+    const Observer = root.ownerDocument.defaultView?.ResizeObserver;
+    if (!Observer) return null;
 
-          const view = bodies.get(entry.target);
-          if (!view) continue;
-          const before = view.insets;
-          view.invalidateInsets();
-          const after = view.insets;
-          moved ||=
-            before.top !== after.top ||
-            before.right !== after.right ||
-            before.bottom !== after.bottom ||
-            before.left !== after.left;
+    return new Observer((entries) => {
+      /** @type {DOMRectReadOnly | null} */
+      let size = null;
+      let moved = false;
+      for (const entry of entries) {
+        if (entry.target === root) {
+          size = entry.contentRect;
+          continue;
         }
 
-        if (size) {
-          dock.layout(size.width, size.height);
-        } else if (moved) {
-          paint();
-        }
-      })
-    : null;
+        const view = bodies.get(entry.target);
+        if (!view) continue;
+        const before = view.insets;
+        view.invalidateInsets();
+        const after = view.insets;
+        moved ||=
+          before.top !== after.top ||
+          before.right !== after.right ||
+          before.bottom !== after.bottom ||
+          before.left !== after.left;
+      }
+
+      if (size) {
+        onSize(size.width, size.height);
+      } else if (moved) {
+        paint();
+      }
+    });
+  };
+  const observer = watch(element, (width, height) => dock.layout(width, height));
   if (observer) disposables.add(toDisposable(() => observer.disconnect()));
 
   /**
    * @param {GroupNode} group
+   * @param {ResizeObserver | null} [watcher] Observador de la raíz en la que
+   *   se pinta el grupo. Por defecto, el del dock.
    * @returns {GridGroupView}
    */
-  const createGroupView = (group) => {
+  const createGroupView = (group, watcher = observer) => {
     const view = new GroupView(group, { dock, header, headers, onError });
     views.set(group.id, view);
     bodies.set(view.body, view);
-    observer?.observe(view.body);
+    watcher?.observe(view.body);
 
     // El grid lee los límites en cada cálculo: salen del grupo tal como está
     // en ese momento y, si no los trae, de los del dock. Un máximo propio por
@@ -513,7 +574,7 @@ export function createDock(container, options = {}) {
         // grid al que ha pasado.
         if (views.get(group.id) === view) views.delete(group.id);
         bodies.delete(view.body);
-        observer?.unobserve(view.body);
+        watcher?.unobserve(view.body);
         view.dispose();
       },
     };
@@ -547,7 +608,8 @@ export function createDock(container, options = {}) {
 
   /**
    * Coloca el contenido de los paneles sobre lo último que se ha pintado: el
-   * layout principal y, encima, las ventanas.
+   * layout principal y, encima, las ventanas. El de las que se pintan fuera
+   * del dock va en la capa de su raíz.
    */
   function paint() {
     if (!lastRender || !layer) return;
@@ -562,7 +624,14 @@ export function createDock(container, options = {}) {
     layer.render({ state: lastRender.state, layout: { groups: slots } });
   }
 
-  const markMaximized = () => element.classList.toggle('dock-maximized', model.state.maximizedGroupId !== null);
+  /**
+   * Grupo maximizado que cuenta en el dock. El que está en una ventana que
+   * se pinta fuera solo lo está en ella.
+   *
+   * @param {LayoutState} state
+   */
+  const maximizedOf = (state) => (windows ? windows.maximizedOf(state) : state.maximizedGroupId);
+  const markMaximized = () => element.classList.toggle('dock-maximized', maximizedOf(model.state) !== null);
   markMaximized();
 
   // Antes de crear el grid, para ir por delante de él en cada cambio: cuando
@@ -574,7 +643,9 @@ export function createDock(container, options = {}) {
   });
 
   const sashLabel = dock.labels.resize;
-  grid = disposables.add(new Grid(element, { model, createGroupView, locked, sashLabel }));
+  grid = disposables.add(
+    new Grid(element, { model, createGroupView, getMaximized: maximizedOf, locked, sashLabel }),
+  );
   layer = disposables.add(
     new PanelLayer(element, {
       model,
@@ -595,6 +666,63 @@ export function createDock(container, options = {}) {
   });
 
   const layers = windows;
+  const panels = layer;
+  const main = grid;
+
+  /**
+   * Vuelve a pintar el dock cuando una ventana pasa a pintarse fuera o deja
+   * de hacerlo: cambia qué grupo maximizado cuenta en él y dónde va el
+   * contenido de los paneles.
+   */
+  const repaint = () => {
+    markMaximized();
+    main.refresh();
+  };
+
+  /** @type {PluginContext['hostWindow']} */
+  const hostWindow = (windowId, container) => {
+    const root = container.ownerDocument.createElement('div');
+    root.className = `${rootClass} dock-popout`;
+    container.appendChild(root);
+
+    /** @param {number} width @param {number} height */
+    const layout = (width, height) => {
+      // Hacia abajo, como el dock.
+      placed.layout(Math.floor(width), Math.floor(height));
+      paint();
+    };
+    const watcher = watch(root, layout);
+    const content = panels.addLayer(root);
+    const placed = layers.host(windowId, {
+      element: root,
+      panels: content.element,
+      createGroupView: (group) => createGroupView(group, watcher),
+    });
+
+    /** @type {HostedWindow} */
+    const item = {
+      element: root,
+      layout,
+      dispose: () => {
+        if (!hosted.delete(item)) return;
+
+        roots.remove(root);
+        placed.dispose();
+        // Antes de quitar la capa: lo que está a la vista vuelve a la del
+        // dock ya en su sitio.
+        repaint();
+        content.dispose();
+        watcher?.disconnect();
+        root.remove();
+      },
+    };
+    hosted.add(item);
+    roots.add(root);
+    repaint();
+    watcher?.observe(root);
+    return item;
+  };
+
   /** @type {PluginContext} */
   const context = {
     dock,
@@ -602,6 +730,8 @@ export function createDock(container, options = {}) {
       return { width: lastRender?.width ?? 0, height: lastRender?.height ?? 0 };
     },
     decorateWindows: (decorator) => layers.decorate(decorator),
+    decorateRoots: (decorator) => roots.decorate(decorator),
+    hostWindow,
     // Si falla, no propone nada y decide el dock.
     addDropResolver: (resolver) => drag.addResolver((query) => safely(() => resolver(query), onError)),
     resolveDrop: (source, target) => drag.resolve(source, target),

@@ -34,6 +34,7 @@ export { Splitview } from './splitview/splitview.js';
 /** @typedef {import('./dock/dock.js').DockLabels} DockLabels */
 /** @typedef {import('./dock/dock.js').DockOptions} DockOptions */
 /** @typedef {import('./dock/dock.js').DockPlugin} DockPlugin */
+/** @typedef {import('./dock/dock.js').HostedWindow} HostedWindow */
 /** @typedef {import('./dock/dock.js').PanelEvent} PanelEvent */
 /** @typedef {import('./dock/dock.js').PluginContext} PluginContext */
 /** @typedef {import('./dock/group-view.js').HeaderContext} HeaderContext */
@@ -54,6 +55,10 @@ export { Splitview } from './splitview/splitview.js';
 /** @typedef {import('./grid/grid.js').GridGroupView} GridGroupView */
 /** @typedef {import('./grid/grid.js').GridOptions} GridOptions */
 /** @typedef {import('./grid/grid.js').GridRender} GridRender */
+/**
+ * @template T
+ * @typedef {import('./lifecycle/decorations.js').Decorator<T>} Decorator
+ */
 /** @typedef {import('./lifecycle/disposable.js').Disposable} Disposable */
 /** @typedef {import('./lifecycle/emitter.js').EmitterOptions} EmitterOptions */
 /**

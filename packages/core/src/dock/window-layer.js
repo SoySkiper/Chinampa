@@ -1,7 +1,6 @@
 import { Grid } from '../grid/grid.js';
-import { toDisposable } from '../lifecycle/disposable.js';
+import { Decorations } from '../lifecycle/decorations.js';
 import { Emitter } from '../lifecycle/emitter.js';
-import { safely } from '../lifecycle/safely.js';
 import { findWindow, getWindowOf } from '../model/layout.js';
 
 /** @typedef {import('../grid/geometry.js').GridLayout} GridLayout */
@@ -16,6 +15,7 @@ import { findWindow, getWindowOf } from '../model/layout.js';
 /** @typedef {import('../model/layout.js').LayoutState} LayoutState */
 /** @typedef {import('../model/layout.js').LayoutWindow} LayoutWindow */
 /** @typedef {import('../model/layout.js').WindowBounds} WindowBounds */
+/** @typedef {import('./panel-layer.js').Slot} Slot */
 
 /**
  * @typedef {Object} Size
@@ -28,11 +28,17 @@ import { findWindow, getWindowOf } from '../model/layout.js';
  *
  * @typedef {Object} WindowFrame
  * @property {string} id Id de la ventana en el layout.
- * @property {HTMLElement} element Hijo directo del elemento raíz del dock.
+ * @property {HTMLElement} element Hijo directo del elemento raíz del dock o,
+ *   con `hosted`, de la raíz que la ventana tiene fuera de él.
+ * @property {boolean} hosted Con `true`, la ventana no flota sobre el dock:
+ *   se pinta fuera, en un sitio que ocupa entero, como una ventana popout.
+ *   Desde dentro ni se mueve ni cambia de tamaño. No cambia mientras el marco
+ *   exista: una ventana que entra en el dock o sale de él estrena marco.
  * @property {Rect} rect Sitio en el que está pintada, en píxeles desde la
  *   esquina del dock. Son las medidas de la ventana, ajustadas para que
- *   quepa, o el dock entero si tiene el grupo maximizado. Vale cero mientras
- *   el dock no tiene tamaño.
+ *   quepa, o el dock entero si tiene el grupo maximizado. Con `hosted`, es
+ *   todo su sitio, desde la esquina de este. Vale cero mientras no hay
+ *   tamaño.
  * @property {Size} minimumSize Tamaño por debajo del cual sus grupos ya no
  *   caben.
  */
@@ -46,9 +52,26 @@ import { findWindow, getWindowOf } from '../model/layout.js';
  */
 
 /**
- * Hueco de un grupo, con el nivel al que se apila el contenido que va encima.
+ * Sitio fuera del dock en el que se pinta una ventana.
  *
- * @typedef {Rect & { z?: number }} Slot
+ * @typedef {Object} WindowHost
+ * @property {HTMLElement} element Raíz: el marco de la ventana la ocupa
+ *   entera. Puede ser de otro documento.
+ * @property {HTMLElement} panels Capa en la que va el contenido de sus
+ *   paneles.
+ * @property {(group: GroupNode) => GridGroupView} createGroupView Crea la
+ *   vista de un grupo que se pinta en ella.
+ */
+
+/**
+ * Raíz de una ventana que se pinta fuera del dock, con lo que el arrastre
+ * necesita para soltar en ella.
+ *
+ * @typedef {Object} WindowSurface
+ * @property {HTMLElement} element
+ * @property {string} windowId Ventana que la ocupa entera.
+ * @property {() => GridRender | null} getRender Lo último que se ha pintado
+ *   en ella.
  */
 
 /**
@@ -82,7 +105,15 @@ import { findWindow, getWindowOf } from '../model/layout.js';
  * @property {GridRender | null} render Lo último que ha pintado.
  * @property {number} z Nivel del marco. El contenido va uno por encima.
  * @property {boolean} hidden La tapa un grupo maximizado que no es suyo.
- * @property {Map<WindowDecorator, Disposable | void>} decorations
+ * @property {Hosting | undefined} hosting Dónde se pinta, si no es en el dock.
+ */
+
+/**
+ * @typedef {Object} Hosting
+ * @property {WindowHost} host
+ * @property {number} width Tamaño de la raíz. Es 0 mientras no se sabe.
+ * @property {number} height
+ * @property {boolean} laidOut
  */
 
 /** Nivel de la primera ventana, por encima de todo el layout principal. */
@@ -133,6 +164,12 @@ export function fitWindow(bounds, width, height, minimum = { width: 0, height: 0
  *
  * Con un grupo maximizado solo se ve la ventana que lo tiene, si está en
  * una, y ocupa todo el dock. Las demás se ocultan.
+ *
+ * Con `host`, una ventana se pinta fuera del dock: su marco ocupa entera la
+ * raíz que se le da, que puede ser de otro documento, y el contenido de sus
+ * paneles va en la capa de esa raíz. Es lo que hace una ventana popout. Lo
+ * que pasa en el dock no la oculta, y lo que se maximiza en ella no oculta al
+ * dock: un grupo maximizado ocupa el sitio en el que se pinta.
  */
 export class WindowLayer {
   /** @type {HTMLElement} */
@@ -145,8 +182,10 @@ export class WindowLayer {
   #onDidChange = new Emitter();
   /** Id de ventana → lo que la pinta. @type {Map<string, Entry>} */
   #entries = new Map();
-  /** @type {Set<WindowDecorator>} */
-  #decorators = new Set();
+  /** Id de ventana → dónde se pinta, si no es en el dock. @type {Map<string, Hosting>} */
+  #hostings = new Map();
+  /** @type {Decorations<WindowFrame>} */
+  #decorations;
   #locked = false;
   #width = 0;
   #height = 0;
@@ -160,6 +199,7 @@ export class WindowLayer {
   constructor(container, options) {
     this.#container = container;
     this.#options = options;
+    this.#decorations = new Decorations(options.onError);
     this.#locked = options.locked ?? false;
 
     const { model } = options;
@@ -189,8 +229,9 @@ export class WindowLayer {
   }
 
   /**
-   * Ventanas en las que se puede soltar, de la de más arriba a la de más
-   * abajo. Las que aún no tienen sitio y las que están ocultas no cuentan.
+   * Ventanas del dock en las que se puede soltar, de la de más arriba a la
+   * de más abajo. Las que aún no tienen sitio, las que están ocultas y las
+   * que se pintan fuera no cuentan.
    *
    * @returns {WindowArea[]}
    */
@@ -200,11 +241,71 @@ export class WindowLayer {
     for (const { id } of this.#options.model.state.windows) {
       const entry = this.#entries.get(id);
       const render = entry?.render;
-      if (entry && !entry.hidden && render?.layout) {
+      if (entry && !entry.hosting && !entry.hidden && render?.layout) {
         areas.unshift({ windowId: id, rect: entry.frame.rect, render, layoutOf: (state) => entry.grid.layoutOf(state) });
       }
     }
     return areas;
+  }
+
+  /**
+   * Raíces de las ventanas que se pintan fuera del dock.
+   *
+   * @returns {WindowSurface[]}
+   */
+  get surfaces() {
+    /** @type {WindowSurface[]} */
+    const surfaces = [];
+    for (const entry of this.#entries.values()) {
+      const element = entry.hosting?.host.element;
+      if (element) surfaces.push({ element, windowId: entry.frame.id, getRender: () => entry.render });
+    }
+    return surfaces;
+  }
+
+  /**
+   * Grupo maximizado que cuenta en el dock: el del estado, salvo que esté en
+   * una ventana que se pinta fuera. Ese solo lo está en ella.
+   *
+   * @param {LayoutState} state
+   * @returns {string | null}
+   */
+  maximizedOf(state) {
+    const id = state.maximizedGroupId;
+    const owner = id === null ? undefined : getWindowOf(state, id);
+    return owner && this.#hostings.has(owner.id) ? null : id;
+  }
+
+  /**
+   * Pinta una ventana fuera del dock, dentro de `host`. Vale aunque la
+   * ventana aún no exista: se pinta ahí en cuanto aparezca.
+   *
+   * @param {string} windowId
+   * @param {WindowHost} host
+   * @returns {Disposable & { layout: (width: number, height: number) => void }}
+   *   `layout` ajusta la ventana al tamaño de su raíz. Al liberarlo, la
+   *   ventana vuelve al dock.
+   */
+  host(windowId, host) {
+    /** @type {Hosting} */
+    const hosting = { host, width: 0, height: 0, laidOut: false };
+    // Una ventana se pinta en un solo sitio: el último que se pide.
+    this.#hostings.set(windowId, hosting);
+    this.sync();
+
+    return {
+      layout: (width, height) => {
+        hosting.width = width;
+        hosting.height = height;
+        hosting.laidOut = true;
+        if (this.#hostings.get(windowId) === hosting) this.#place();
+      },
+      dispose: () => {
+        if (this.#hostings.get(windowId) !== hosting) return;
+        this.#hostings.delete(windowId);
+        this.sync();
+      },
+    };
   }
 
   /**
@@ -223,7 +324,9 @@ export class WindowLayer {
     const { windows } = this.#options.model.state;
     const alive = new Set(windows.map((item) => item.id));
     for (const entry of [...this.#entries.values()]) {
-      if (!alive.has(entry.frame.id)) this.#remove(entry);
+      const { id } = entry.frame;
+      // La que cambia de sitio estrena marco, como la que aparece.
+      if (!alive.has(id) || entry.hosting !== this.#hostings.get(id)) this.#remove(entry);
     }
     for (const item of windows) {
       if (!this.#entries.has(item.id)) this.#create(item);
@@ -245,13 +348,14 @@ export class WindowLayer {
   }
 
   /**
-   * Añade a `slots` el hueco de cada grupo que está en una ventana, en
-   * coordenadas del dock y con el nivel al que va su contenido.
+   * Añade a `slots` el hueco de cada grupo que está en una ventana, con el
+   * nivel al que va su contenido: en coordenadas del dock o, si la ventana se
+   * pinta fuera, en las de su raíz y con la capa de esta.
    *
    * @param {Map<string, Slot>} slots Id de grupo → su hueco.
    */
   collect(slots) {
-    for (const { frame, render, z } of this.#entries.values()) {
+    for (const { frame, render, z, hosting } of this.#entries.values()) {
       for (const [id, cell] of render?.layout?.groups ?? []) {
         slots.set(id, {
           x: frame.rect.x + cell.x,
@@ -259,6 +363,7 @@ export class WindowLayer {
           width: cell.width,
           height: cell.height,
           z: z + 1,
+          layer: hosting?.host.panels,
         });
       }
     }
@@ -270,18 +375,22 @@ export class WindowLayer {
    *
    * @param {LayoutState} state
    * @param {string} groupId
-   * @returns {Rect | undefined} En coordenadas del dock. `undefined` si el
-   *   grupo no está en una ventana o el dock aún no tiene tamaño.
+   * @returns {Rect | undefined} En coordenadas del dock o, si la ventana se
+   *   pinta fuera, en las de su raíz. `undefined` si el grupo no está en una
+   *   ventana, si no se vería o si aún no hay tamaño.
    */
   rectOf(state, groupId) {
     const owner = getWindowOf(state, groupId);
-    if (!owner || !this.#laidOut) return undefined;
-    // Con un grupo maximizado solo se ve él, y ocupa todo el dock.
-    if (state.maximizedGroupId !== null) {
-      return state.maximizedGroupId === groupId ? this.#whole() : undefined;
-    }
+    if (!owner) return undefined;
 
     const entry = this.#entries.get(owner.id);
+    // Fuera del dock, la ventana ocupa su raíz entera: el hueco es el de su grid.
+    if (this.#hostings.has(owner.id)) return entry?.grid.layoutOf(state)?.groups.get(groupId);
+    if (!this.#laidOut) return undefined;
+    // Con un grupo maximizado solo se ve él, y ocupa todo el dock.
+    const solo = this.maximizedOf(state);
+    if (solo !== null) return solo === groupId ? this.#whole() : undefined;
+
     // Una ventana que aún no existe: lo que cae en ella la ocupa entera.
     if (!entry) return fitWindow(owner, this.#width, this.#height);
 
@@ -301,13 +410,7 @@ export class WindowLayer {
    * @returns {Disposable} Lo retira de todos los marcos.
    */
   decorate(decorator) {
-    this.#decorators.add(decorator);
-    for (const entry of this.#entries.values()) this.#decorateEntry(entry, decorator);
-
-    return toDisposable(() => {
-      this.#decorators.delete(decorator);
-      for (const entry of this.#entries.values()) this.#undecorate(entry, decorator);
-    });
+    return this.#decorations.decorate(decorator);
   }
 
   /** Retira los marcos y destruye las vistas de sus grupos. */
@@ -316,22 +419,34 @@ export class WindowLayer {
     this.#disposed = true;
 
     this.#onDidChange.dispose();
-    this.#decorators.clear();
     for (const entry of [...this.#entries.values()]) this.#remove(entry);
+    this.#decorations.dispose();
+    this.#hostings.clear();
   }
 
   /** @param {LayoutWindow} item */
   #create(item) {
     const { id } = item;
-    const element = this.#container.ownerDocument.createElement('div');
+    const hosting = this.#hostings.get(id);
+    const container = hosting?.host.element ?? this.#container;
+    const element = container.ownerDocument.createElement('div');
     element.className = 'dock-window';
     element.dataset.windowId = id;
-    this.#container.appendChild(element);
+    // En su propia raíz, el marco va delante de la capa de paneles, como el
+    // layout principal en el dock: es el orden en que los recorre el tabulador.
+    container.insertBefore(element, hosting ? container.firstChild : null);
 
     const grid = new Grid(element, {
       model: this.#model,
-      createGroupView: this.#options.createGroupView,
+      createGroupView: hosting?.host.createGroupView ?? this.#options.createGroupView,
       getRoot: (state) => findWindow(state, id)?.root ?? null,
+      getMaximized: hosting
+        ? (state) => {
+            // Fuera del dock solo cuenta el grupo maximizado que es suyo.
+            const maximized = state.maximizedGroupId;
+            return maximized !== null && getWindowOf(state, maximized)?.id === id ? maximized : null;
+          }
+        : (state) => this.maximizedOf(state),
       locked: this.#locked,
       sashLabel: this.#options.sashLabel,
     });
@@ -341,6 +456,7 @@ export class WindowLayer {
       frame: {
         id,
         element,
+        hosted: hosting !== undefined,
         rect: NO_RECT,
         get minimumSize() {
           return grid.minimumSize;
@@ -350,42 +466,22 @@ export class WindowLayer {
       render: null,
       z: -1,
       hidden: false,
-      decorations: new Map(),
+      hosting,
     };
     grid.onDidRender((render) => {
       entry.render = render;
     });
     this.#entries.set(id, entry);
-    for (const decorator of this.#decorators) this.#decorateEntry(entry, decorator);
+    this.#decorations.add(entry.frame);
   }
 
   /** @param {Entry} entry */
   #remove(entry) {
     this.#entries.delete(entry.frame.id);
-    for (const decorator of [...entry.decorations.keys()]) this.#undecorate(entry, decorator);
+    this.#decorations.remove(entry.frame);
     entry.grid.dispose();
     entry.frame.element.remove();
-  }
-
-  /**
-   * @param {Entry} entry
-   * @param {WindowDecorator} decorator
-   */
-  #decorateEntry(entry, decorator) {
-    entry.decorations.set(
-      decorator,
-      safely(() => decorator(entry.frame), this.#options.onError),
-    );
-  }
-
-  /**
-   * @param {Entry} entry
-   * @param {WindowDecorator} decorator
-   */
-  #undecorate(entry, decorator) {
-    const decoration = entry.decorations.get(decorator);
-    entry.decorations.delete(decorator);
-    if (decoration) safely(() => decoration.dispose(), this.#options.onError);
+    entry.hosting?.host.element.classList.remove('dock-maximized');
   }
 
   /** El dock entero. @returns {Rect} */
@@ -393,19 +489,19 @@ export class WindowLayer {
     return { x: 0, y: 0, width: this.#width, height: this.#height };
   }
 
-  /** Da a cada marco su nivel y, si el dock ya tiene tamaño, su sitio. */
+  /** Da a cada marco su nivel y, si donde se pinta ya tiene tamaño, su sitio. */
   #place() {
     const { state } = this.#options.model;
     const active = state.activeGroupId === null ? undefined : getWindowOf(state, state.activeGroupId);
     // El grupo maximizado es el que tiene el foco: si está en una ventana, es
     // la activa.
-    const solo = state.maximizedGroupId !== null;
+    const solo = this.maximizedOf(state) !== null;
 
     state.windows.forEach((item, index) => {
       const entry = this.#entries.get(item.id);
       if (!entry) return;
 
-      const { frame, grid } = entry;
+      const { frame, grid, hosting } = entry;
       const { style, classList } = frame.element;
       // El orden de la lista es el de apilamiento: la última queda encima.
       const z = BASE_LEVEL + LEVELS * index;
@@ -414,15 +510,22 @@ export class WindowLayer {
         style.setProperty('--dock-window-z', String(z));
       }
       classList.toggle('dock-window-active', item === active);
-      const maximized = solo && item === active;
-      entry.hidden = solo && !maximized;
+      // Fuera del dock, ni lo que se maximiza en él la oculta ni ella oculta
+      // a las demás.
+      const maximized = item === active && (hosting ? state.maximizedGroupId !== null : solo);
+      entry.hidden = !hosting && solo && !maximized;
       classList.toggle('dock-window-maximized', maximized);
       classList.toggle('dock-window-hidden', entry.hidden);
-      if (!this.#laidOut) return;
+      hosting?.host.element.classList.toggle('dock-maximized', maximized);
+      if (!(hosting ? hosting.laidOut : this.#laidOut)) return;
 
       const previous = frame.rect;
       const first = previous === NO_RECT;
-      const rect = maximized ? this.#whole() : fitWindow(item, this.#width, this.#height, grid.minimumSize);
+      const rect = hosting
+        ? { x: 0, y: 0, width: hosting.width, height: hosting.height }
+        : maximized
+          ? this.#whole()
+          : fitWindow(item, this.#width, this.#height, grid.minimumSize);
       frame.rect = rect;
       if (first || previous.x !== rect.x) style.left = `${rect.x}px`;
       if (first || previous.y !== rect.y) style.top = `${rect.y}px`;
