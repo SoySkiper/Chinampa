@@ -347,6 +347,160 @@ describe('updateWindow', () => {
   });
 });
 
+describe('ventanas popout', () => {
+  /** `H[(a*) (b*)] w5^{>(c*)}` */
+  const popped = () =>
+    build(add('a'), add('b', { position: 'right' }), add('c', { position: 'window', popout: true }));
+
+  it('`window` con `popout` abre una ventana popout', () => {
+    const state = popped();
+
+    expect(sketch(state)).toBe('H[(a*) (b*)] w5^{>(c*)}');
+    expect(state.windows[0].popout).toBe(true);
+    expect(problems(state)).toEqual([]);
+  });
+
+  it('una ventana que flota no lleva la propiedad', () => {
+    expect('popout' in floating().windows[0]).toBe(false);
+    expect('popout' in build(add('a', { position: 'window', popout: false })).windows[0]).toBe(false);
+  });
+
+  it('sus medidas son las que se le dan, sin tocar', () => {
+    const bounds = { x: 2400, y: -120, width: 800, height: 600 };
+
+    const state = build(add('a'), add('b', { position: 'window', popout: true, bounds }));
+
+    expect(boundsOf(state)).toEqual(bounds);
+  });
+
+  it('mover un panel o un grupo a una ventana popout lo saca de su árbol', () => {
+    const start = build(add('a'), add('b'), add('c', { position: 'right' }));
+
+    const panel = applyCommand(start, { type: 'movePanel', panelId: 'a', target: { position: 'window', popout: true } });
+    const group = applyCommand(start, { type: 'moveGroup', groupId: 'g1', target: { position: 'window', popout: true } });
+
+    expect(sketch(panel)).toBe('H[(b*) (c*)] w5^{>(a*)}');
+    expect(sketch(group)).toBe('(c*) w4^{>(a b*)}');
+    expect(problems(panel)).toEqual([]);
+    expect(problems(group)).toEqual([]);
+  });
+
+  it('lo que ya es todo lo que hay en su ventana se queda en ella, que pasa a ser popout', () => {
+    const start = floating();
+
+    const state = applyCommand(start, {
+      type: 'moveGroup',
+      groupId: 'g4',
+      target: { position: 'window', popout: true, bounds: { x: 1900, y: 40 } },
+    });
+
+    expect(sketch(state)).toBe('H[(a*) (b*)] w5^{>(c*)}');
+    expect(boundsOf(state)).toEqual({ x: 1900, y: 40, width: 400, height: 300 });
+    expect(state.windows[0].root).toBe(start.windows[0].root);
+  });
+
+  it('y al revés: `window` sin `popout` la deja flotando sobre el layout', () => {
+    const state = applyCommand(popped(), {
+      type: 'movePanel',
+      panelId: 'c',
+      target: { position: 'window', bounds: { x: 10, y: 20 } },
+    });
+
+    expect(sketch(state)).toBe('H[(a*) (b*)] w5{>(c*)}');
+    expect('popout' in state.windows[0]).toBe(false);
+    expect(boundsOf(state)).toEqual({ x: 10, y: 20, width: 400, height: 300 });
+  });
+
+  it('`updateWindow` la pasa de flotar a popout y al revés, con medidas o sin ellas', () => {
+    const start = floating();
+
+    const out = applyCommand(start, { type: 'updateWindow', windowId: 'w5', changes: { popout: true, x: 2000 } });
+    const back = applyCommand(out, { type: 'updateWindow', windowId: 'w5', changes: { popout: false } });
+
+    expect(out.windows[0].popout).toBe(true);
+    expect(boundsOf(out)).toEqual({ x: 2000, y: 32, width: 400, height: 300 });
+    expect(out.windows[0].root).toBe(start.windows[0].root);
+    expect('popout' in back.windows[0]).toBe(false);
+    expect(boundsOf(back)).toEqual(boundsOf(out));
+    expect(problems(out)).toEqual([]);
+    expect(problems(back)).toEqual([]);
+  });
+
+  it('`updateWindow` con lo que la ventana ya es devuelve el mismo estado', () => {
+    const start = popped();
+
+    expect(applyCommand(start, { type: 'updateWindow', windowId: 'w5', changes: { popout: true } })).toBe(start);
+    expect(applyCommand(start, { type: 'updateWindow', windowId: 'w5', changes: { x: 32 } })).toBe(start);
+    expect(applyCommand(floating(), { type: 'updateWindow', windowId: 'w5', changes: { popout: false } })).toEqual(
+      floating(),
+    );
+  });
+
+  it('cambiarle las medidas no le quita lo de popout', () => {
+    const state = applyCommand(popped(), { type: 'updateWindow', windowId: 'w5', changes: { width: 640 } });
+
+    expect(state.windows[0].popout).toBe(true);
+    expect(state.windows[0].width).toBe(640);
+  });
+
+  it('lo que cambia dentro de ella no le quita lo de popout', () => {
+    let state = applyCommand(popped(), add('d', { groupId: 'g4', position: 'right' }));
+    state = applyCommand(state, add('e', { windowId: 'w5', position: 'bottom' }));
+    state = applyCommand(state, { type: 'swapGroups', groupId: 'g4', withGroupId: 'g1' });
+    state = applyCommand(state, { type: 'removePanel', panelId: 'd' });
+
+    expect(sketch(state)).toBe('H[>(c*) (b*)] w5^{V[(a*) (e*)]}');
+    expect(problems(state)).toEqual([]);
+  });
+
+  it('desaparece cuando se queda sin paneles, como las demás', () => {
+    const state = applyCommand(popped(), { type: 'removePanel', panelId: 'c' });
+
+    expect(state.windows).toHaveLength(0);
+  });
+
+  it('rechaza un `popout` que no es `true` ni `false`', () => {
+    const start = floating();
+    /** @param {any} popout */
+    const target = (popout) => () => applyCommand(start, add('z', { position: 'window', popout }));
+    /** @param {any} popout */
+    const update = (popout) => () =>
+      applyCommand(start, { type: 'updateWindow', windowId: 'w5', changes: { popout } });
+
+    expectError(target('sí'), 'invalid-command');
+    expectError(target(1), 'invalid-command');
+    expectError(target(null), 'invalid-command');
+    expectError(update('no'), 'invalid-command');
+    expectError(update(0), 'invalid-command');
+    expectError(update(null), 'invalid-command');
+  });
+
+  it('se guarda y se recupera igual', () => {
+    const state = applyCommand(popped(), add('d', { position: 'window' }));
+
+    const saved = JSON.parse(JSON.stringify(serializeLayout(state)));
+    const loaded = deserializeLayout(saved);
+
+    expect(saved.windows.map((/** @type {{ popout?: boolean }} */ item) => item.popout)).toEqual([true, undefined]);
+    expect(loaded).toEqual(state);
+    expect(sketch(loaded)).toBe('H[(a*) (b*)] w5^{(c*)} w7{>(d*)}');
+    expect(problems(loaded)).toEqual([]);
+  });
+
+  it('acepta `popout` en una ventana escrita a mano, y lo rechaza si no es `true` ni `false`', () => {
+    const group = (/** @type {string} */ id) => ({ type: 'group', panels: [{ id }] });
+    /** @param {any} popout */
+    const load = (popout) => deserializeLayout({ version: 1, windows: [{ root: group('a'), popout }] });
+
+    expect(load(true).windows[0].popout).toBe(true);
+    expect('popout' in load(false).windows[0]).toBe(false);
+    expect('popout' in load(undefined).windows[0]).toBe(false);
+    expectError(() => load('true'), 'invalid-layout');
+    expectError(() => load(1), 'invalid-layout');
+    expectError(() => load(null), 'invalid-layout');
+  });
+});
+
 describe('ventanas: consultas', () => {
   it('los grupos y los paneles de las ventanas van detrás de los del layout principal', () => {
     const state = twoWindows();

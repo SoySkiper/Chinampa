@@ -86,6 +86,8 @@ export const LAYOUT_VERSION = 1;
  * @property {number} [y]
  * @property {number} [width]
  * @property {number} [height]
+ * @property {boolean} [popout] Con `true`, la ventana es popout y sus medidas
+ *   son de pantalla.
  */
 
 /**
@@ -97,8 +99,9 @@ export const LAYOUT_VERSION = 1;
  * @property {1} version
  * @property {GroupInput | BranchInput | null} [root] Sin él, el layout
  *   principal está vacío.
- * @property {readonly WindowInput[]} [windows] Ventanas que flotan sobre el
- *   layout, de la de más abajo a la de más arriba.
+ * @property {readonly WindowInput[]} [windows] Ventanas, de la de más abajo
+ *   a la de más arriba: flotan sobre el layout o, con `popout`, piden una
+ *   propia del navegador.
  * @property {string | null} [activeGroupId] Por defecto, el primer grupo.
  * @property {string | null} [maximizedGroupId] Grupo maximizado, que además
  *   recibe el foco. Si no existe, no hay ninguno.
@@ -257,7 +260,11 @@ export function deserializeLayout(data) {
 
     const tree = item.root === undefined || item.root === null ? null : readNode(item.root, ids, seen);
     const bounds = readBounds(item, defaultBounds(windows.length), 'invalid-layout');
-    if (tree) windows.push(createWindow(id, tree, bounds));
+    const { popout } = item;
+    if (popout !== undefined && typeof popout !== 'boolean') {
+      throw invalid(`La ventana "${id}" tiene un \`popout\` que no es \`true\` ni \`false\``);
+    }
+    if (tree) windows.push(createWindow(id, tree, { ...bounds, popout: popout === true }));
   }
 
   const next = ids.next();

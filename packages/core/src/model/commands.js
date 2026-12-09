@@ -48,7 +48,8 @@ import { deserializeLayout } from './serialize.js';
  *
  * - `center`: dentro del grupo de destino, con los demás paneles.
  * - `left`, `right`, `top`, `bottom`: en un hueco nuevo a ese lado del destino.
- * - `window`: en una ventana nueva, que flota sobre el layout.
+ * - `window`: en una ventana nueva, que flota sobre el layout o, con
+ *   `popout`, pide una propia del navegador.
  *
  * @typedef {'center' | 'left' | 'right' | 'top' | 'bottom' | 'window'} LayoutPosition
  */
@@ -64,6 +65,10 @@ import { deserializeLayout } from './serialize.js';
  *   del grupo de destino. Por defecto, al final.
  * @property {Partial<WindowBounds>} [bounds] Solo con `window`: sitio y
  *   tamaño de la ventana nueva. Las medidas que falten se eligen solas.
+ * @property {boolean} [popout] Solo con `window`: con `true`, la ventana es
+ *   popout y sus medidas son de pantalla; si no, flota sobre el layout. Vale
+ *   también para lo que ya es todo lo que hay en su ventana, que se queda en
+ *   ella: es la forma de sacarla del dock o de traerla de vuelta.
  */
 
 /**
@@ -192,13 +197,15 @@ import { deserializeLayout } from './serialize.js';
  */
 
 /**
- * Medidas de una ventana que se quieren cambiar.
+ * Lo que se quiere cambiar de una ventana: sus medidas y si es popout.
  *
- * @typedef {Partial<WindowBounds>} WindowChanges
+ * @typedef {Partial<WindowBounds> & { popout?: boolean }} WindowChanges
  */
 
 /**
- * Mueve una ventana o le cambia el tamaño.
+ * Mueve una ventana, le cambia el tamaño o la pasa de flotar sobre el layout
+ * a popout, y al revés. Las medidas no se traducen solas: las de una ventana
+ * popout son de pantalla, y las de una que flota, del layout.
  *
  * @typedef {Object} UpdateWindowCommand
  * @property {'updateWindow'} type
@@ -249,6 +256,7 @@ import { deserializeLayout } from './serialize.js';
  * @property {LayoutPosition} position
  * @property {number | undefined} index
  * @property {unknown} bounds Medidas de la ventana nueva, sin validar.
+ * @property {boolean} popout Si la ventana nueva es popout.
  */
 
 /**
@@ -262,6 +270,8 @@ import { deserializeLayout } from './serialize.js';
 
 const POSITIONS = ['center', 'left', 'right', 'top', 'bottom', 'window'];
 const PANEL_FIELDS = /** @type {const} */ (['component', 'title', 'params']);
+
+const POPOUT_MESSAGE = '`popout` tiene que ser `true` o `false`';
 
 /** @param {string} message */
 const invalid = (message) => new LayoutError('invalid-command', message);
@@ -370,8 +380,9 @@ function requireWindow(state, windowId) {
 function resolveTarget(state, target = {}) {
   if (!isRecord(target)) throw invalid('`target` tiene que ser un objeto');
 
-  const { groupId, windowId, position = 'center', index, bounds } = target;
+  const { groupId, windowId, position = 'center', index, bounds, popout } = target;
   if (!POSITIONS.includes(position)) throw invalid(`Posición desconocida: "${position}"`);
+  if (popout !== undefined && typeof popout !== 'boolean') throw invalid(POPOUT_MESSAGE);
 
   let group;
   let owner;
@@ -385,7 +396,7 @@ function resolveTarget(state, target = {}) {
   } else if (position === 'center' && state.activeGroupId !== null) {
     group = requireGroup(state, state.activeGroupId);
   }
-  return { group, window: owner, position, index, bounds };
+  return { group, window: owner, position, index, bounds, popout: popout === true };
 }
 
 /**
@@ -451,10 +462,13 @@ function withWindow(forest, changed) {
  *
  * @param {LayoutWindow} item
  * @param {unknown} bounds Sin validar. Las que falten se quedan como están.
+ * @param {boolean} [popout] Si pasa a ser popout o deja de serlo. Sin él, se
+ *   queda como está.
  */
-function resizeWindow(item, bounds) {
+function resizeWindow(item, bounds, popout = item.popout === true) {
   const next = readBounds(bounds, item, 'invalid-command');
-  return BOUNDS_KEYS.every((key) => next[key] === item[key]) ? item : createWindow(item.id, item.root, next);
+  const same = popout === (item.popout === true) && BOUNDS_KEYS.every((key) => next[key] === item[key]);
+  return same ? item : createWindow(item.id, item.root, { ...next, popout });
 }
 
 /**
@@ -463,12 +477,14 @@ function resizeWindow(item, bounds) {
  * @param {Forest} forest Árboles que no contienen a `node`.
  * @param {LayoutNode} node
  * @param {unknown} bounds Sin validar. Las que falten se eligen solas.
+ * @param {boolean} popout
  * @param {IdSource} ids
  * @returns {Forest}
  */
-function openWindow(forest, node, bounds, ids) {
+function openWindow(forest, node, bounds, popout, ids) {
   const measured = readBounds(bounds, defaultBounds(forest.windows.length), 'invalid-command');
-  return { root: forest.root, windows: [...forest.windows, createWindow(ids.node('w'), node, measured)] };
+  const opened = createWindow(ids.node('w'), node, { ...measured, popout });
+  return { root: forest.root, windows: [...forest.windows, opened] };
 }
 
 /**
@@ -605,15 +621,18 @@ function moveGroupNode(state, source, target) {
   const { group, window: owner, position, index } = target;
 
   if (position === 'window') {
-    // Si el grupo ya es todo lo que hay en su ventana, se queda en ella.
+    // Si el grupo ya es todo lo que hay en su ventana, se queda en ella, que
+    // pasa a ser de la clase que se pide.
     const own = getWindowOf(state, source.id);
     if (own?.root === source) {
-      return finish(state, withWindow(state, resizeWindow(own, target.bounds)), source.id, state.nextId, null);
+      const resized = resizeWindow(own, target.bounds, target.popout);
+      return finish(state, withWindow(state, resized), source.id, state.nextId, null);
     }
 
     const ids = idsFor(state);
     const forest = replaceNode(state, source.id, () => null);
-    return finish(state, openWindow(forest, source, target.bounds, ids), source.id, ids.next(), null);
+    const opened = openWindow(forest, source, target.bounds, target.popout, ids);
+    return finish(state, opened, source.id, ids.next(), null);
   }
 
   if (position === 'center') {
@@ -659,7 +678,9 @@ function addPanel(state, command) {
 
   const created = createGroup(ids.node('g'), [panel], panel.id);
   const forest =
-    position === 'window' ? openWindow(state, created, target.bounds, ids) : place(state, created, target, ids);
+    position === 'window'
+      ? openWindow(state, created, target.bounds, target.popout, ids)
+      : place(state, created, target, ids);
   return finish(state, forest, activate ? created.id : state.activeGroupId, ids.next());
 }
 
@@ -712,7 +733,9 @@ function movePanel(state, command) {
   const created = createGroup(ids.node('g'), [panel], panel.id);
   const forest = replaceNode(state, source.id, () => rest);
   const placed =
-    position === 'window' ? openWindow(forest, created, target.bounds, ids) : place(forest, created, target, ids);
+    position === 'window'
+      ? openWindow(forest, created, target.bounds, target.popout, ids)
+      : place(forest, created, target, ids);
   return finish(state, placed, created.id, ids.next());
 }
 
@@ -856,10 +879,15 @@ function updateWindow(state, command) {
   const { changes } = command;
   if (!isRecord(changes)) throw invalid('`changes` tiene que ser un objeto');
   for (const key of Object.keys(changes)) {
-    if (!BOUNDS_KEYS.some((name) => name === key)) throw invalid(`Una ventana no admite la propiedad "${key}"`);
+    if (key !== 'popout' && !BOUNDS_KEYS.some((name) => name === key)) {
+      throw invalid(`Una ventana no admite la propiedad "${key}"`);
+    }
   }
+  const { popout } = changes;
+  if (popout !== undefined && typeof popout !== 'boolean') throw invalid(POPOUT_MESSAGE);
 
-  return finish(state, withWindow(state, resizeWindow(found, changes)), state.activeGroupId, state.nextId);
+  const updated = resizeWindow(found, changes, popout);
+  return finish(state, withWindow(state, updated), state.activeGroupId, state.nextId);
 }
 
 /**
