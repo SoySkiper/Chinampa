@@ -25,8 +25,7 @@ Actualizado el 9 de diciembre de 2026.
   React) y pasos 10.1 (ventanas flotantes y sistema de plugins) y 10.2
   (maximizar un grupo), fusionados en `main`. Entraron con los pull requests
   1 a 10 de GitHub.
-  `@chinampa/core` y `@chinampa/react` están en la versión 0.1.0 (T-61) y
-  siguen marcados como privados (D-04).
+  `@chinampa/core` y `@chinampa/react` siguen marcados como privados (D-04).
 - **El paso 10 va por partes**, cada una en su rama y con su pull request:
   ventanas flotantes (10.1), maximizar (10.2), accesibilidad y teclado
   (10.3) y popout (10.4). Son cuatro trabajos distintos, y juntos no se
@@ -65,6 +64,8 @@ Actualizado el 9 de diciembre de 2026.
   Hay 1435 tests unitarios (1390 del core y 45 del adaptador) y 155 e2e; el
   core pesa 21,83 KB gzip de 25, `floating` 1,62 de 2, `maximize` 0,48 de
   1, `keyboard` 2,25 de 2,5, `popout` 2,43 de 3 y el adaptador 2,22 de 3.
+  Con el plan completo, `@chinampa/core` y `@chinampa/react` pasan a la
+  versión 0.2.0.
   Lo que se decidió y por qué está en «Decisiones de las ventanas popout»
   de [ARCHITECTURE.md](ARCHITECTURE.md), y lo que quedó abierto, en la tabla
   «Ventanas popout» de más abajo. Solo se ha probado en Edge (T-82).
@@ -86,7 +87,7 @@ Actualizado el 9 de diciembre de 2026.
 | Id | Decisión | Por qué importa |
 | --- | --- | --- |
 | D-06 | Qué hacer con los commits originales que GitHub conserva en el pull request 1. | La reescritura de D-01 limpió las ramas, pero `refs/pull/1/head` sigue apuntando a los commits antiguos, con el correo de empresa a la vista en la pestaña de commits de ese PR. Un PR no se puede borrar: solo lo quita el soporte de GitHub, o borrar el repositorio y volver a crearlo. |
-| D-04 | Publicación en npm: comprobar que el scope `@chinampa` está libre y decidir cuándo quitar `"private": true`. | Si el scope está ocupado hay que renombrar los paquetes, que ya son dos (`core` y `react`), y el nombre es parte de la API: conviene saberlo antes de que nadie instale la 0.1.0. |
+| D-04 | Publicación en npm: comprobar que el scope `@chinampa` está libre y decidir cuándo quitar `"private": true`. | Si el scope está ocupado hay que renombrar los paquetes, que ya son dos (`core` y `react`), y el nombre es parte de la API: conviene saberlo antes de que nadie los instale. |
 | D-08 | Si hace falta un adaptador de Vue. | El plan lo deja para cuando se necesite. Sería otro paquete del tamaño del de React, con la misma idea: apuntar sitios (`.dock-host`) y pintarlos con el framework. No bloquea nada. |
 | D-05 | Borrar la carpeta antigua `proyects\dock-engine` y la rama remota `feature/splitview`, ya fusionada. | Solo limpieza. |
 
@@ -94,7 +95,7 @@ Actualizado el 9 de diciembre de 2026.
 
 ### Mejoras de la API
 
-Se pueden añadir sin romper la API de la versión 0.1.0.
+Se pueden añadir sin romper la API de la versión 0.2.0.
 
 | Id | Pendiente |
 | --- | --- |
@@ -150,7 +151,6 @@ Lo que dejó abierto el paso 10.1.
 | T-57 | En una ventana con varios grupos, cualquier cabecera mueve la ventana entera. Para sacar un grupo de ella hay que arrastrarlo con Mayús. Valorar que solo una barra de la ventana la mueva (va con T-48). |
 | T-59 | No hay método para cerrar una ventana con todo lo que tiene, ni para saber desde el dock en qué ventana está un grupo. Hoy es un `removeGroup` por grupo y `getWindowOf(dock.model.state, id)`. Añadir `removeWindow` y una consulta del dock si se echan en falta. |
 | T-60 | Los puntos de extensión de los plugins son seis: `decorateWindows` y `addDropResolver`, los que necesitó `floating`; `resolveDrop` y `rectOf`, los de `keyboard`, y `hostWindow` y `decorateRoots`, los de `popout`, que además le añadió la opción `outside` a `addDropResolver`. Las acciones de cabecera (T-62) pedirán otro, para decorar cabeceras. Se añaden a `PluginContext` cuando haga falta, no antes. |
-| T-61 | Los paquetes siguen en la versión 0.1.0 con las ventanas, los plugins, maximizar y el teclado dentro. Nada de lo añadido rompe la API, aunque el teclado cambia cómo se recorre una tira de pestañas. Subirla al cerrar el paso 10. |
 
 ### Maximizar un grupo
 
@@ -216,6 +216,7 @@ Lo que dejó abierto el paso 10.4.
 
 | Id | Qué | Cuándo |
 | --- | --- | --- |
+| T-61 | `@chinampa/core` y `@chinampa/react` pasan a la versión 0.2.0 al cerrar el paso 10: es la 0.1.0 más los plugins, las ventanas flotantes y popout, maximizar y el teclado. Nada de lo añadido rompe la API, aunque el teclado cambia cómo se recorre una tira de pestañas. El adaptador pide ya `@chinampa/core` 0.2. | 9 de diciembre de 2026 |
 | T-38 | El arrastre ya no acaba en el borde del dock. Pasa a las ventanas popout y vuelve, y lo que se suelta fuera de todas las ventanas del navegador lo recoge quien lo pida con `addDropResolver(resolver, { outside: true })`: así lo saca el plugin `popout` a una ventana nueva. Soltar en otro dock queda en T-78. | 9 de diciembre de 2026 |
 | T-58 | Una popout es una ventana del modelo con `popout: true`: ni otra lista ni otro tipo. Sus medidas son de pantalla, las que se piden a `window.open`, y el modelo no las interpreta. Sin el plugin, flota como las demás. | 9 de diciembre de 2026 |
 | T-68 | Un grupo maximizado que está en una popout ocupa su ventana del navegador, y el dock sigue a la vista. Sigue habiendo un solo grupo maximizado, el que tiene el foco; uno por ventana queda en T-79. | 9 de diciembre de 2026 |

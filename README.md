@@ -3,7 +3,7 @@
 Motor de docking propio: paneles que se dividen, se agrupan en pestañas y se
 mueven con drag & drop.
 
-Estado: los 10 pasos del plan están hechos, versión 0.1.0. `createDock` monta
+Estado: los 10 pasos del plan están hechos, versión 0.2.0. `createDock` monta
 un dock completo:
 reparte el espacio entre grupos con separadores arrastrables, pone a cada
 grupo sus pestañas (o la cabecera que elijas, o ninguna) y pinta cada panel

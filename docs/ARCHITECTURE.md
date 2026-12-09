@@ -351,11 +351,14 @@ se exporta, en `packages/core/src/index.js`.
 10. **Nombres que se quedan como estaban:** los del bus, `Splitview` como
     pieza pública y los textos por defecto en español, que se cambian con
     `labels`.
-11. **Versión 0.1.0.** La API pública es lo que exporta el paquete y describe
+11. **Versión 0.x.** La API pública es lo que exporta el paquete y describe
     el README, con las clases `dock-*`, las variables `--dock-*` y el formato
-    del JSON. Mientras sea 0.x, un cambio incompatible sube el segundo
-    número. El paquete sigue marcado como privado hasta decidir con qué
-    nombre se publica.
+    del JSON. Mientras sea 0.x, el segundo número sube con un cambio
+    incompatible o al cerrar un paso del plan que añade funciones. La 0.1.0
+    fue la API de este paso; la 0.2.0 le añade lo del paso 10 (los plugins,
+    las ventanas flotantes y popout, maximizar y el teclado) sin romperla.
+    El paquete sigue marcado como privado hasta decidir con qué nombre se
+    publica.
 12. **Lo que queda fuera a propósito**, porque se puede añadir sin romper
     nada: eventos de grupo y de arrastre, el tamaño inicial de un grupo, las
     opciones del grupo que crea `addPanel` y la comprobación de datos planos
