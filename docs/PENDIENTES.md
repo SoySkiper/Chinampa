@@ -32,8 +32,9 @@ Actualizado el 8 de diciembre de 2026.
   (10.3) y popout (10.4). Son cuatro trabajos distintos, y juntos no se
   podrían revisar.
 - **Hecho:** paso 10.3, accesibilidad y teclado, en la rama `feature/a11y`,
-  sin subir todavía. El core trae lo que hace falta para llegar a todo sin
-  puntero: cada tira de pestañas es una sola parada del tabulador y se
+  subida a GitHub y a la espera de que el usuario abra y fusione su pull
+  request. El core trae lo que hace falta para llegar a todo sin puntero:
+  cada tira de pestañas es una sola parada del tabulador y se
   recorre con las flechas, `Supr` cierra una pestaña, los sashes se mueven
   con las flechas y el contenido de cada panel es el `tabpanel` de su
   pestaña (`dock.contentId`). El plugin `@chinampa/core/keyboard` pone los
