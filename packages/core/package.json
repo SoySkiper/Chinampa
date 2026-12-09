@@ -28,6 +28,10 @@
       "types": "./dist/types/plugins/keyboard.d.ts",
       "default": "./dist/keyboard.js"
     },
+    "./popout": {
+      "types": "./dist/types/plugins/popout.d.ts",
+      "default": "./dist/popout.js"
+    },
     "./styles.css": "./dist/styles.css"
   },
   "scripts": {
@@ -35,6 +39,6 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "size": "node ../../scripts/check-size.mjs dist/index.js 25 && node ../../scripts/check-size.mjs dist/floating.js 2 && node ../../scripts/check-size.mjs dist/maximize.js 1 && node ../../scripts/check-size.mjs dist/keyboard.js 2.5"
+    "size": "node ../../scripts/check-size.mjs dist/index.js 25 && node ../../scripts/check-size.mjs dist/floating.js 2 && node ../../scripts/check-size.mjs dist/maximize.js 1 && node ../../scripts/check-size.mjs dist/keyboard.js 2.5 && node ../../scripts/check-size.mjs dist/popout.js 3"
   }
 }
