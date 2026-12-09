@@ -831,6 +831,28 @@ describe('WindowLayer con una ventana fuera del dock', () => {
 
       expect(layer.rectOf(model.state, 'b')).toBeUndefined();
     });
+
+    it('`rectOf`, si se pide como si flotara, da el sitio que tendría la ventana en el dock', () => {
+      const { layer, model } = setup();
+      hostWindow(layer, 'w1');
+      const state = applyCommand(model.state, { type: 'updateWindow', windowId: 'w1', changes: { x: 40, y: 60 } });
+
+      expect(layer.rectOf(state, 'b', true)).toEqual({ x: 40, y: 60, width: 300, height: 200 });
+      // Y no cabe fuera del dock, ni por debajo de lo que piden sus grupos.
+      const far = applyCommand(model.state, {
+        type: 'updateWindow',
+        windowId: 'w1',
+        changes: { x: 5000, width: 10 },
+      });
+      expect(layer.rectOf(far, 'b', true)).toEqual({ x: 700, y: 20, width: 100, height: 200 });
+    });
+
+    it('`rectOf`, como si flotara, no da nada mientras el dock no tiene tamaño', () => {
+      const { layer, model } = setup({ size: null });
+      hostWindow(layer, 'w1');
+
+      expect(layer.rectOf(model.state, 'b', true)).toBeUndefined();
+    });
   });
 
   describe('decorate', () => {

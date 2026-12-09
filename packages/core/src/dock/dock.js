@@ -398,7 +398,7 @@ export function createDock(container, options = {}) {
       getRender: () => lastRender,
       getWindows: () => windows?.areas ?? [],
       getSurfaces: () => windows?.surfaces ?? [],
-      rectOf: (state, groupId) => windows?.rectOf(state, groupId),
+      rectOf: (state, groupId, floating) => windows?.rectOf(state, groupId, floating),
       layoutOf: (state) => grid?.layoutOf(state) ?? null,
       getGroupView: (groupId) => views.get(groupId),
       // Si falla, no se puede soltar: es lo que menos sorprende.

@@ -147,7 +147,7 @@ function setup({ layout = twoGroups(), views = {}, ownerDocument = document, can
       ...views[groupId],
     }),
     canDrop,
-    rectOf: (state, groupId) => windowRectOf?.(state, groupId),
+    rectOf: (state, groupId, floating) => windowRectOf?.(state, groupId, floating),
   });
   controllers.push(controller);
   // Como el dock: cada cambio del modelo se pinta y el arrastre se entera.
@@ -1599,6 +1599,57 @@ describe('DragController con más de una raíz', () => {
 
       expect(shownInside()).toBeNull();
       expect(shown()).toBeNull();
+    });
+
+    describe('con la ventana popout', () => {
+      /** La ventana `w1`, popout. @returns {LayoutInput} */
+      const withPopout = () => {
+        const layout = withWindow();
+        return { ...layout, windows: (layout.windows ?? []).map((item) => ({ ...item, popout: true })) };
+      };
+      /** Sitio que tendría la ventana flotando sobre el dock. */
+      const FLOATING = { x: 300, y: 200, width: 400, height: 300 };
+
+      it('si al soltar deja de serlo, su sitio se enseña en el dock, donde va a flotar', () => {
+        const { controller, setRectOf, pressInside, move, shown, shownInside } = setupHosted({
+          dock: { layout: withPopout() },
+        });
+        const rectOf = vi.fn((_state, _groupId, floating) => (floating ? FLOATING : undefined));
+        setRectOf(rectOf);
+        controller.addResolver(() => ({ key: 'flota', target: { position: 'window', bounds: { x: 300, y: 200 } } }));
+        pressInside({ groupId: 'pop' });
+
+        move(550, 300);
+
+        expect(rectOf).toHaveBeenLastCalledWith(expect.anything(), 'pop', true);
+        expect(shown()).toEqual([300, 200, 400, 300]);
+        expect(shownInside()).toBeNull();
+      });
+
+      it('si sigue siéndolo, se enseña en su raíz', () => {
+        const { controller, pressInside, move, shown, shownInside } = setupHosted({ dock: { layout: withPopout() } });
+        controller.addResolver(() => ({
+          key: 'fuera',
+          target: { position: 'window', popout: true, bounds: { x: 300, y: 200 } },
+        }));
+        pressInside({ groupId: 'pop' });
+
+        move(550, 300);
+
+        expect(shownInside()).toEqual([0, 0, 200, 140]);
+        expect(shown()).toBeNull();
+      });
+
+      it('la que no era popout sigue en su raíz, aunque tampoco lo sea después', () => {
+        const { controller, pressInside, move, shown, shownInside } = setupHosted();
+        controller.addResolver(() => ({ key: 'flota', target: { position: 'window', bounds: { x: 300, y: 200 } } }));
+        pressInside({ groupId: 'pop' });
+
+        move(550, 300);
+
+        expect(shownInside()).toEqual([0, 0, 200, 140]);
+        expect(shown()).toBeNull();
+      });
     });
 
     it('si la raíz del arrastre desaparece, el arrastre termina', () => {

@@ -3104,6 +3104,22 @@ describe('createDock: una ventana pintada fuera del dock', () => {
       expect(sketch(dock.model.state)).toBe('(mapa*) w1{>(camara lista*)}');
     });
 
+    it('la ventana popout que al soltar deja de serlo enseña en el dock dónde va a flotar', () => {
+      const { dock, context, windowId, hosted, inside } = hosting({ hostDocument: document });
+      dock.updateWindow(windowId, { popout: true });
+      context.addDropResolver(() => ({ key: 'flota', target: { position: 'window', bounds: { x: 300, y: 200 } } }));
+
+      dragTo(inside('.dock-tabs'), [700, 500], { drop: false });
+
+      expect(box(find(dock, '.dock-drop-overlay'))).toEqual([300, 200, 400, 300]);
+      expect(hosted.element.querySelector('.dock-drop-overlay')).toBeNull();
+
+      pointer(document.body, 'pointerup', { clientX: 700, clientY: 500 });
+
+      expect(dock.findWindow(windowId)).toMatchObject({ x: 300, y: 200, width: 400, height: 300 });
+      expect(dock.findWindow(windowId)?.popout).toBeUndefined();
+    });
+
     it('al cambiar el tamaño de la raíz de la ventana a mitad del arrastre, el sitio se ajusta', () => {
       const { dock, hosted, inside } = hosting({ hostDocument: document });
       dragTo(tab(dock, 'lista'), [250, 200], { drop: false });

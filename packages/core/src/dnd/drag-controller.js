@@ -104,9 +104,11 @@ import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
  *   tendría el layout principal de ese estado con el tamaño actual del dock.
  * @property {() => WindowArea[]} [getWindows] Ventanas en las que se puede
  *   soltar, de la de más arriba a la de más abajo.
- * @property {(state: LayoutState, groupId: string) => Rect | undefined} [rectOf]
+ * @property {(state: LayoutState, groupId: string, floating?: boolean) => Rect | undefined} [rectOf]
  *   Hueco que tendría en ese estado un grupo que está en una ventana, en
  *   coordenadas del dock o, si la ventana se pinta fuera, en las de su raíz.
+ *   Con `floating`, el que tendría con su ventana flotando sobre el dock,
+ *   aunque ahora se pinte fuera.
  * @property {(groupId: string) => DragGroupView | undefined} getGroupView
  * @property {(candidate: DropCandidate) => boolean} [canDrop] Con `false`,
  *   ese destino no admite soltar. Se consulta cuando cambia el destino, no
@@ -824,13 +826,18 @@ export class DragController {
 
     // El grupo en el que cae lo que se arrastra es el que recibe el foco.
     const id = next.activeGroupId;
-    const rect = id === null ? undefined : (this.#host.rectOf?.(next, id) ?? this.#host.layoutOf(next)?.groups.get(id));
-    if (id === null || !rect) return null;
+    if (id === null) return null;
+
+    const owner = getWindowOf(next, id);
+    // La ventana popout que deja de serlo vuelve al dock: quien la pinta
+    // fuera la suelta, y su sitio es el que tendrá flotando.
+    const back = owner !== undefined && !owner.popout && findWindow(state, owner.id)?.popout === true;
+    const rect = this.#host.rectOf?.(next, id, back) ?? this.#host.layoutOf(next)?.groups.get(id);
+    if (!rect) return null;
 
     // El sitio se enseña en la raíz en la que se pinta ese grupo.
-    const owner = getWindowOf(next, id)?.id;
-    const surface = this.#surfaces().find(({ windowId }) => windowId === owner) ?? this.#main;
-    return { command, rect, surface, insert: false };
+    const hosted = back ? undefined : this.#surfaces().find(({ windowId }) => windowId === owner?.id);
+    return { command, rect, surface: hosted ?? this.#main, insert: false };
   }
 
   /**

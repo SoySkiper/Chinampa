@@ -375,24 +375,29 @@ export class WindowLayer {
    *
    * @param {LayoutState} state
    * @param {string} groupId
+   * @param {boolean} [floating] Con `true`, como si su ventana flotara sobre
+   *   el dock aunque ahora se pinte fuera: es lo que le espera a la que deja
+   *   de ser popout. El hueco es el de la ventana entera.
    * @returns {Rect | undefined} En coordenadas del dock o, si la ventana se
    *   pinta fuera, en las de su raíz. `undefined` si el grupo no está en una
    *   ventana, si no se vería o si aún no hay tamaño.
    */
-  rectOf(state, groupId) {
+  rectOf(state, groupId, floating = false) {
     const owner = getWindowOf(state, groupId);
     if (!owner) return undefined;
 
     const entry = this.#entries.get(owner.id);
+    const hosted = this.#hostings.has(owner.id);
     // Fuera del dock, la ventana ocupa su raíz entera: el hueco es el de su grid.
-    if (this.#hostings.has(owner.id)) return entry?.grid.layoutOf(state)?.groups.get(groupId);
+    if (hosted && !floating) return entry?.grid.layoutOf(state)?.groups.get(groupId);
     if (!this.#laidOut) return undefined;
     // Con un grupo maximizado solo se ve él, y ocupa todo el dock.
     const solo = this.maximizedOf(state);
     if (solo !== null) return solo === groupId ? this.#whole() : undefined;
 
-    // Una ventana que aún no existe: lo que cae en ella la ocupa entera.
-    if (!entry) return fitWindow(owner, this.#width, this.#height);
+    // Una ventana que aún no flota, porque no existe o porque se pinta fuera:
+    // lo que cae en ella la ocupa entera.
+    if (!entry || hosted) return fitWindow(owner, this.#width, this.#height, entry?.grid.minimumSize);
 
     const cell = entry.grid.layoutOf(state)?.groups.get(groupId);
     if (!cell) return undefined;
