@@ -1,6 +1,6 @@
 import { toDisposable } from '../lifecycle/disposable.js';
 import { applyCommand } from '../model/commands.js';
-import { findGroup, findPanel, findWindow } from '../model/layout.js';
+import { findGroup, findPanel, findWindow, getWindowOf } from '../model/layout.js';
 import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
 
 /** @typedef {import('../dock/group-view.js').Insets} Insets */
@@ -51,8 +51,13 @@ import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
  * @property {DragSource} source Lo que se arrastra.
  * @property {LayoutState} state Estado del layout.
  * @property {number} x Posición del puntero, en píxeles desde la esquina del
- *   dock.
+ *   dock o, con `windowId`, desde la de la raíz de esa ventana.
  * @property {number} y
+ * @property {string} [windowId] Ventana que se pinta fuera del dock, como una
+ *   popout, y sobre cuya raíz está el puntero. Sin él, el puntero está sobre
+ *   el dock o, para quien decide con `outside`, fuera de todo.
+ * @property {number} screenX Posición del puntero en la pantalla.
+ * @property {number} screenY
  * @property {boolean} shiftKey Si la tecla Mayús está pulsada.
  */
 
@@ -74,6 +79,18 @@ import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
  */
 
 /**
+ * Raíz en la que pinta el dock: la suya o la de una ventana que se pinta
+ * fuera de él, como una popout.
+ *
+ * @typedef {Object} DragSurface
+ * @property {HTMLElement} element
+ * @property {string} [windowId] Ventana que la ocupa entera. Sin él, es la
+ *   raíz del dock.
+ * @property {() => GridRender | null} getRender Lo último que se ha pintado
+ *   en ella.
+ */
+
+/**
  * Lo que el arrastre necesita del dock.
  *
  * @typedef {Object} DragHost
@@ -81,13 +98,17 @@ import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
  * @property {LayoutModel} model
  * @property {() => GridRender | null} getRender Lo último que se ha pintado
  *   del layout principal.
+ * @property {() => DragSurface[]} [getSurfaces] Raíces de las ventanas que se
+ *   pintan fuera del dock.
  * @property {(state: LayoutState) => GridLayout | null} layoutOf Geometría que
  *   tendría el layout principal de ese estado con el tamaño actual del dock.
  * @property {() => WindowArea[]} [getWindows] Ventanas en las que se puede
  *   soltar, de la de más arriba a la de más abajo.
- * @property {(state: LayoutState, groupId: string) => Rect | undefined} [rectOf]
+ * @property {(state: LayoutState, groupId: string, floating?: boolean) => Rect | undefined} [rectOf]
  *   Hueco que tendría en ese estado un grupo que está en una ventana, en
- *   coordenadas del dock.
+ *   coordenadas del dock o, si la ventana se pinta fuera, en las de su raíz.
+ *   Con `floating`, el que tendría con su ventana flotando sobre el dock,
+ *   aunque ahora se pinte fuera.
  * @property {(groupId: string) => DragGroupView | undefined} getGroupView
  * @property {(candidate: DropCandidate) => boolean} [canDrop] Con `false`,
  *   ese destino no admite soltar. Se consulta cuando cambia el destino, no
@@ -99,7 +120,10 @@ import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
  *
  * @typedef {Object} Drop
  * @property {LayoutCommand} command Comando que se despacha al soltar.
- * @property {Rect} rect Sitio que se enseña, en coordenadas del dock.
+ * @property {Rect | null} rect Sitio que se enseña, en coordenadas de
+ *   `surface`. `null` si se suelta fuera de todas las ventanas: ahí no hay
+ *   dónde enseñarlo.
+ * @property {DragSurface} surface Raíz en la que se enseña.
  * @property {boolean} insert Si es `true`, `rect` es la marca entre dos
  *   pestañas; si no, el hueco que ocuparía lo que se arrastra.
  * @property {boolean} [free] Si es `true`, el sitio lo ha propuesto un
@@ -110,10 +134,17 @@ import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
  * @typedef {Object} Session
  * @property {number} pointerId
  * @property {DragSource} source
- * @property {number} originX Dónde se pulsó, en coordenadas de la ventana.
+ * @property {DragSurface} home Raíz en la que se pulsó: tiene el puntero
+ *   mientras dura el arrastre.
+ * @property {Document} doc Su documento. Sus eventos mueven el arrastre: los
+ *   de la ventana de otro no llegan al del dock.
+ * @property {number} originX Dónde se pulsó, en coordenadas de la ventana de
+ *   `doc`.
  * @property {number} originY
- * @property {number} x Última posición del puntero.
+ * @property {number} x Última posición del puntero, en esas coordenadas.
  * @property {number} y
+ * @property {number} screenX La misma, en las de la pantalla.
+ * @property {number} screenY
  * @property {boolean} shiftKey Si la tecla Mayús está pulsada.
  * @property {boolean} active Es `false` mientras el puntero no se ha movido lo
  *   bastante: hasta entonces es una pulsación, no un arrastre.
@@ -121,6 +152,17 @@ import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
  * @property {{ key: string, render: GridRender, drop: Drop | null } | null} memo
  *   Último destino calculado: mientras el puntero sigue sobre él y el dock
  *   no se vuelve a pintar, vale el mismo resultado, sea un sitio o ninguno.
+ */
+
+/**
+ * Raíz que hay bajo el puntero.
+ *
+ * @typedef {Object} Located
+ * @property {DragSurface} surface
+ * @property {number} x Posición del puntero, en coordenadas de esa raíz.
+ * @property {number} y
+ * @property {number} left Origen de esas coordenadas, en las de su ventana.
+ * @property {number} top
  */
 
 /** Píxeles que tiene que moverse el puntero para que la pulsación pase a ser un arrastre. */
@@ -138,6 +180,17 @@ const ROOT_EDGE = 16;
  * @param {number} y
  */
 const contains = (rect, x, y) => x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
+
+/**
+ * Origen de las coordenadas de una raíz, en las de su ventana: su esquina,
+ * por dentro del borde.
+ *
+ * @param {HTMLElement} element
+ */
+function cornerOf(element) {
+  const bounds = element.getBoundingClientRect();
+  return { left: bounds.left + element.clientLeft, top: bounds.top + element.clientTop };
+}
 
 /**
  * @param {GridLayout} layout
@@ -204,10 +257,20 @@ function swapFor(source, group) {
  * El destino se calcula con la geometría que ya tiene el dock, no mirando qué
  * elemento hay bajo el puntero. Y lo que se enseña sale de aplicar el comando
  * a una copia del estado: es exactamente el hueco que resultaría.
+ *
+ * El dock puede pintar en más de una raíz: la suya y la de cada ventana que
+ * se pinta fuera, quizá en otra ventana del navegador. El arrastre empieza en
+ * cualquiera y cae en la que haya bajo el puntero. Mientras dura, los eventos
+ * solo llegan a la ventana en la que se pulsó: dónde está el puntero en otra
+ * sale de su posición en la pantalla y de dónde está esa ventana, que es
+ * exacto si el puntero ya ha pasado por ella (`calibrate`) y aproximado si
+ * no. Con el zoom del navegador distinto del 100 %, no cuadra.
  */
 export class DragController {
   /** @type {DragHost} */
   #host;
+  /** Raíz del dock. @type {DragSurface} */
+  #main;
   /** @type {Session | null} */
   #session = null;
   /** @type {HTMLElement | null} */
@@ -216,12 +279,23 @@ export class DragController {
   #ghost = null;
   /** @type {Set<DropResolver>} */
   #resolvers = new Set();
+  /** Los que deciden cuando el puntero está fuera de todo. @type {Set<DropResolver>} */
+  #outside = new Set();
+  /**
+   * Ventana → cuánto hay de su esquina a la de su página, y cuándo se vio el
+   * puntero en ella por última vez.
+   *
+   * @type {WeakMap<Window, { x: number, y: number, seen: number }>}
+   */
+  #frames = new WeakMap();
+  #seen = 0;
   #enabled = true;
   #disposed = false;
 
   /** @param {DragHost} host */
   constructor(host) {
     this.#host = host;
+    this.#main = { element: host.element, getRender: () => host.getRender() };
   }
 
   get enabled() {
@@ -252,30 +326,56 @@ export class DragController {
     if (this.#disposed || !this.#enabled || this.#session) return false;
     if (event.button !== 0 || !this.#exists(source)) return false;
 
+    // El arrastre es de la raíz en la que se pulsa. Lo que se pulsa fuera de
+    // todas, como un botón de la página, es del dock.
+    const target = /** @type {Node | null} */ (event.target);
+    const home = this.#surfaces().find(({ element }) => element.contains(target)) ?? this.#main;
+    const doc = home.element.ownerDocument;
     this.#session = {
       pointerId: event.pointerId,
       source,
+      home,
+      doc,
       originX: event.clientX,
       originY: event.clientY,
       x: event.clientX,
       y: event.clientY,
+      screenX: event.screenX,
+      screenY: event.screenY,
       shiftKey: event.shiftKey,
       active: false,
       drop: null,
       memo: null,
     };
+    this.calibrate(event);
 
-    const { element } = this.#host;
-    const { ownerDocument } = element;
-    ownerDocument.addEventListener('pointermove', this.#onPointerMove);
-    ownerDocument.addEventListener('pointerup', this.#onPointerUp);
-    ownerDocument.addEventListener('pointercancel', this.#onPointerCancel);
+    doc.addEventListener('pointermove', this.#onPointerMove);
+    doc.addEventListener('pointerup', this.#onPointerUp);
+    doc.addEventListener('pointercancel', this.#onPointerCancel);
     // En fase de captura: Escape cancela el arrastre y nada más.
-    ownerDocument.addEventListener('keydown', this.#onKeyDown, true);
-    ownerDocument.addEventListener('keyup', this.#onKeyUp, true);
-    ownerDocument.addEventListener('dragstart', this.#onNativeDragStart);
-    element.addEventListener('lostpointercapture', this.#onLostCapture);
+    doc.addEventListener('keydown', this.#onKeyDown, true);
+    doc.addEventListener('keyup', this.#onKeyUp, true);
+    doc.addEventListener('dragstart', this.#onNativeDragStart);
+    home.element.addEventListener('lostpointercapture', this.#onLostCapture);
     return true;
+  }
+
+  /**
+   * Apunta, con un evento del puntero, dónde está la página de su ventana
+   * dentro de esta. Hace falta para soltar en una ventana que no es la del
+   * arrastre: hay que llamarlo cuando el puntero entra en cada raíz.
+   *
+   * @param {MouseEvent} event
+   */
+  calibrate(event) {
+    const { view } = event;
+    if (!view) return;
+
+    this.#frames.set(view, {
+      x: event.screenX - event.clientX - view.screenX,
+      y: event.screenY - event.clientY - view.screenY,
+      seen: ++this.#seen,
+    });
   }
 
   /** Termina el arrastre en curso, si lo hay, sin cambiar el layout. */
@@ -285,13 +385,15 @@ export class DragController {
 
   /**
    * Vuelve a calcular el destino. Hay que llamarlo cuando el dock se pinta a
-   * mitad de un arrastre: el layout puede haber cambiado, o su tamaño.
+   * mitad de un arrastre: el layout puede haber cambiado, o su tamaño, o las
+   * raíces en las que pinta.
    */
   refresh() {
     const session = this.#session;
     if (!session) return;
 
-    if (!this.#exists(session.source)) {
+    // Sin lo que se arrastra, o sin la raíz que tiene el puntero, no sigue.
+    if (!this.#exists(session.source) || !this.#surfaces().some(({ element }) => element === session.home.element)) {
       this.#end();
     } else if (session.active) {
       this.#update(session);
@@ -299,21 +401,67 @@ export class DragController {
   }
 
   /**
+   * Comando con el que `source` iría a `target`, como si se arrastrara
+   * hasta allí y se soltara: en el centro de un grupo que intercambia en
+   * lugar de apilar es un intercambio, y la última palabra la tiene
+   * `canDrop`. Sirve para mover con otro gesto que no sea el puntero.
+   *
+   * @param {DragSource} source
+   * @param {LayoutTarget} [target]
+   * @returns {LayoutCommand | undefined} `undefined` si no se puede: el
+   *   arrastre está desactivado, `source` no está en el layout, el comando no
+   *   vale o `canDrop` dice que no.
+   */
+  resolve(source, target = {}) {
+    if (this.#disposed || !this.#enabled || !this.#exists(source)) return undefined;
+
+    const { state } = this.#host.model;
+    const center = target.position === undefined || target.position === 'center';
+    const group = center && target.groupId !== undefined ? findGroup(state, target.groupId) : undefined;
+    /** @type {LayoutCommand | undefined} */
+    let swap;
+    if (group && this.#host.getGroupView(group.id)?.swaps) {
+      // Un panel nuevo no tiene con qué intercambiarse.
+      if ('panel' in source) return undefined;
+      swap = swapFor(source, group);
+    }
+
+    const command = swap ?? commandFor(source, target);
+    return this.#apply(source, state, command) ? command : undefined;
+  }
+
+  /**
    * Añade quien decide el destino antes que el dock. Se les pregunta en el
    * orden en que se añadieron, y vale el primero que proponga uno.
    *
+   * Con `outside`, solo se le pregunta cuando el puntero está fuera de todas
+   * las ventanas en las que pinta el dock, que es donde a los demás no se les
+   * pregunta. Lo que proponga no tiene sitio que enseñar.
+   *
    * @param {DropResolver} resolver
+   * @param {{ outside?: boolean }} [options]
    * @returns {Disposable} Lo retira.
    */
-  addResolver(resolver) {
-    this.#resolvers.add(resolver);
-    return toDisposable(() => this.#resolvers.delete(resolver));
+  addResolver(resolver, { outside = false } = {}) {
+    const resolvers = outside ? this.#outside : this.#resolvers;
+    resolvers.add(resolver);
+    return toDisposable(() => resolvers.delete(resolver));
   }
 
   /** Cancela el arrastre en curso. Después no empieza ninguno más. */
   dispose() {
     this.#disposed = true;
     this.#end();
+  }
+
+  /**
+   * Raíces en las que pinta el dock. Las de las ventanas van antes: en el
+   * mismo documento, quedan por encima de la suya.
+   *
+   * @returns {DragSurface[]}
+   */
+  #surfaces() {
+    return [...(this.#host.getSurfaces?.() ?? []), this.#main];
   }
 
   /** @param {DragSource} source */
@@ -349,7 +497,7 @@ export class DragController {
    * @returns {boolean} `false` si no se ha podido capturar el puntero.
    */
   #begin(session) {
-    const { element } = this.#host;
+    const { element } = session.home;
     try {
       // Con el puntero capturado, sus eventos siguen llegando aunque pase por
       // encima de un iframe o salga de la ventana.
@@ -375,80 +523,201 @@ export class DragController {
   }
 
   /**
+   * Posición del puntero en la ventana de `doc`, y si está dentro de su
+   * página.
+   *
+   * @param {Session} session
+   * @param {Document} doc
+   */
+  #pointIn(session, doc) {
+    const view = doc.defaultView;
+    let { x, y } = session;
+    if (doc !== session.doc && view) {
+      // Los eventos llegan con las coordenadas de la ventana en la que se
+      // pulsó: las de esta salen de la pantalla. Si el puntero aún no ha
+      // pasado por ella, se supone que sus bordes miden lo mismo y que lo
+      // demás (título, barra de direcciones) está arriba.
+      const frame = this.#frames.get(view);
+      const border = (view.outerWidth - view.innerWidth) / 2;
+      x = session.screenX - view.screenX - (frame?.x ?? border);
+      y = session.screenY - view.screenY - (frame?.y ?? view.outerHeight - view.innerHeight - border);
+    }
+    // Sin ventana no hay con qué medir: vale la del arrastre.
+    const inside = view ? x >= 0 && y >= 0 && x < view.innerWidth && y < view.innerHeight : doc === session.doc;
+    return { x, y, inside };
+  }
+
+  /**
+   * Raíz que hay bajo el puntero.
+   *
+   * @param {Session} session
+   * @returns {Located | null | undefined} `null` si el puntero está en una
+   *   de las ventanas en las que pinta el dock, pero no sobre una raíz;
+   *   `undefined` si está fuera de todas.
+   */
+  #locate(session) {
+    const surfaces = this.#surfaces();
+    // No se sabe qué ventana del navegador tapa a cuál. La del arrastre es la
+    // última que se ha pulsado, así que va delante; después, la última en la
+    // que se vio el puntero.
+    /** @param {Document} doc */
+    const seenIn = (doc) => this.#frames.get(/** @type {Window} */ (doc.defaultView))?.seen ?? 0;
+    const others = [...new Set(surfaces.map(({ element }) => element.ownerDocument))]
+      .filter((doc) => doc !== session.doc)
+      .sort((a, b) => seenIn(b) - seenIn(a));
+
+    for (const doc of [session.doc, ...others]) {
+      const point = this.#pointIn(session, doc);
+      if (!point.inside) continue;
+
+      for (const surface of surfaces) {
+        const { element } = surface;
+        const render = element.ownerDocument === doc ? surface.getRender() : null;
+        if (!render) continue;
+
+        const { left, top } = cornerOf(element);
+        const x = point.x - left;
+        const y = point.y - top;
+        if (x >= 0 && y >= 0 && x < render.width && y < render.height) return { surface, x, y, left, top };
+      }
+      return null;
+    }
+    return undefined;
+  }
+
+  /**
    * Lleva la etiqueta al puntero y enseña el destino que le toca.
    *
    * @param {Session} session
    */
   #update(session) {
-    const { element } = this.#host;
-    const bounds = element.getBoundingClientRect();
-    // Origen de las coordenadas del layout: la esquina del dock, por dentro
-    // de su borde.
-    const left = bounds.left + element.clientLeft;
-    const top = bounds.top + element.clientTop;
-    const x = session.x - left;
-    const y = session.y - top;
+    const at = this.#locate(session);
 
-    if (this.#ghost) this.#ghost.style.transform = `translate(${x}px, ${y}px)`;
+    const ghost = this.#ghost;
+    if (ghost) {
+      // La etiqueta va en la raíz que hay bajo el puntero. Sin ninguna, se
+      // queda en la del arrastre, que la recorta si se sale.
+      let place = at;
+      if (!place) {
+        const { left, top } = cornerOf(session.home.element);
+        place = { surface: session.home, x: session.x - left, y: session.y - top, left, top };
+      }
+      const { element } = place.surface;
+      if (ghost.parentElement !== element) element.appendChild(ghost);
+      ghost.style.transform = `translate(${place.x}px, ${place.y}px)`;
+    }
 
-    const drop = this.#resolve(session, x, y, left, top);
+    const drop = this.#resolve(session, at);
     if (drop === session.drop) return;
     session.drop = drop;
 
     const overlay = this.#overlay;
     if (!overlay) return;
-    overlay.hidden = !drop;
-    if (!drop) return;
+    const rect = drop?.rect;
+    overlay.hidden = !rect;
+    if (!drop || !rect) return;
 
+    const { element } = drop.surface;
+    if (overlay.parentElement !== element) element.appendChild(overlay);
     overlay.classList.toggle('dock-drop-overlay-insert', drop.insert);
     overlay.classList.toggle('dock-drop-overlay-free', drop.free === true);
-    overlay.style.left = `${drop.rect.x}px`;
-    overlay.style.top = `${drop.rect.y}px`;
-    overlay.style.width = `${drop.rect.width}px`;
-    overlay.style.height = `${drop.rect.height}px`;
+    overlay.style.left = `${rect.x}px`;
+    overlay.style.top = `${rect.y}px`;
+    overlay.style.width = `${rect.width}px`;
+    overlay.style.height = `${rect.height}px`;
   }
 
   /**
-   * Destino que corresponde a un punto del dock.
+   * Pregunta a quienes deciden antes que el dock.
    *
    * @param {Session} session
-   * @param {number} x Posición del puntero, en coordenadas del dock.
-   * @param {number} y
-   * @param {number} left Origen de esas coordenadas, en las de la ventana.
-   * @param {number} top
-   * @returns {Drop | null} `null` si ahí no se puede soltar.
+   * @param {Set<DropResolver>} resolvers
+   * @param {DropQuery} query
+   * @param {GridRender} render Lo pintado en la raíz que hay bajo el puntero
+   *   o, fuera de todas, en el dock.
+   * @param {DragSurface | null} over Esa raíz; `null` fuera de todas.
+   * @returns {Drop | null | undefined} `undefined` si ninguno propone nada.
    */
-  #resolve(session, x, y, left, top) {
+  #propose(session, resolvers, query, render, over) {
     const { source, memo } = session;
-    const main = this.#host.getRender();
-    if (!main || x < 0 || y < 0 || x >= main.width || y >= main.height) return null;
-
-    const { state } = main;
-    const query = { source, state, x, y, shiftKey: session.shiftKey };
-    for (const resolver of this.#resolvers) {
+    for (const resolver of resolvers) {
       const proposal = resolver(query);
       if (!proposal) continue;
 
       // Con el mismo destino que la última vez no se vuelve a preguntar si
       // se puede soltar. El sitio sí se calcula otra vez: puede seguir al
       // puntero.
-      const key = `!${proposal.key}`;
-      const known = memo !== null && memo.key === key && memo.render === main;
+      const key = `${over ? '!' : '^'}${proposal.key}`;
+      const known = memo !== null && memo.key === key && memo.render === render;
       const drop =
-        known && !memo.drop ? null : this.#dropFor(source, state, commandFor(source, proposal.target), null, !known);
+        known && !memo.drop
+          ? null
+          : this.#dropFor(source, query.state, commandFor(source, proposal.target), null, over, !known);
       if (drop) drop.free = true;
-      session.memo = { key, render: main, drop };
+      session.memo = { key, render, drop };
       return drop;
     }
+    return undefined;
+  }
 
-    // Se suelta en la ventana de más arriba que haya bajo el puntero y, si no
-    // hay ninguna, en el layout principal. La ventana que solo tiene lo que
-    // se arrastra no cuenta: se suelta en lo que hay debajo de ella.
-    const area = this.#host
-      .getWindows?.()
-      .find(({ windowId, rect }) => contains(rect, x, y) && !holdsOnly(findWindow(state, windowId)?.root, source));
-    const windowId = area?.windowId;
-    const render = area?.render ?? main;
+  /**
+   * Destino que corresponde a donde está el puntero.
+   *
+   * @param {Session} session
+   * @param {Located | null | undefined} at Raíz que tiene debajo.
+   * @returns {Drop | null} `null` si ahí no se puede soltar.
+   */
+  #resolve(session, at) {
+    if (at === null) return null;
+
+    const { source, memo, shiftKey, screenX, screenY } = session;
+    if (!at) {
+      // Fuera de todas las ventanas solo cabe lo que proponga alguien: por
+      // ejemplo, una ventana nueva ahí mismo.
+      const main = this.#host.getRender();
+      if (!main) return null;
+
+      const corner = cornerOf(this.#host.element);
+      const point = this.#pointIn(session, this.#host.element.ownerDocument);
+      const query = {
+        source,
+        state: main.state,
+        x: point.x - corner.left,
+        y: point.y - corner.top,
+        screenX,
+        screenY,
+        shiftKey,
+      };
+      return this.#propose(session, this.#outside, query, main, null) ?? null;
+    }
+
+    const { surface, x, y, left, top } = at;
+    const over = surface.getRender();
+    if (!over) return null;
+
+    const { state } = over;
+    const hosted = surface.windowId;
+    /** @type {DropQuery} */
+    const query = { source, state, x, y, screenX, screenY, shiftKey };
+    if (hosted !== undefined) query.windowId = hosted;
+    const proposed = this.#propose(session, this.#resolvers, query, over, surface);
+    if (proposed !== undefined) return proposed;
+
+    // En el dock, se suelta en la ventana de más arriba que haya bajo el
+    // puntero y, si no hay ninguna, en el layout principal. La ventana que
+    // solo tiene lo que se arrastra no cuenta: se suelta en lo que hay debajo
+    // de ella. Y si es la de una raíz de fuera, no hay nada debajo.
+    if (hosted !== undefined && holdsOnly(findWindow(state, hosted)?.root, source)) return null;
+    const area =
+      hosted === undefined
+        ? this.#host
+            .getWindows?.()
+            .find(
+              ({ windowId, rect }) => contains(rect, x, y) && !holdsOnly(findWindow(state, windowId)?.root, source),
+            )
+        : undefined;
+    const windowId = hosted ?? area?.windowId;
+    const render = area?.render ?? over;
     const { layout, width, height } = render;
     // El puntero, en las coordenadas de esa ventana.
     const ax = x - (area?.rect.x ?? 0);
@@ -517,8 +786,8 @@ export class DragController {
           target.index = index === undefined ? from : index > from ? index - 1 : index;
         }
       }
-    } else if (state.root) {
-      // El dock aún no tiene tamaño.
+    } else if (hosted !== undefined || state.root) {
+      // Aún no tiene tamaño.
       return null;
     } else if (state.windows.length > 0) {
       // El layout principal está vacío, pero hay ventanas: sin un borde, lo
@@ -530,7 +799,7 @@ export class DragController {
     const key = `${windowId ?? ''}:${target.groupId ?? ''}:${target.position ?? ''}:${target.index ?? ''}:${mark?.x ?? ''}`;
     if (memo && memo.key === key && memo.render === render) return memo.drop;
 
-    const drop = this.#dropFor(source, state, swap ?? commandFor(source, target), mark);
+    const drop = this.#dropFor(source, state, swap ?? commandFor(source, target), mark, surface);
     session.memo = { key, render, drop };
     return drop;
   }
@@ -542,11 +811,45 @@ export class DragController {
    * @param {LayoutState} state
    * @param {LayoutCommand} command
    * @param {Rect | null} mark Marca entre dos pestañas, si la hay.
+   * @param {DragSurface | null} over Raíz que hay bajo el puntero; `null` si
+   *   está fuera de todas.
    * @param {boolean} [ask] Con `false` no se consulta `canDrop`: ya dijo que
    *   sí a ese destino.
    * @returns {Drop | null}
    */
-  #dropFor(source, state, command, mark, ask = true) {
+  #dropFor(source, state, command, mark, over, ask = true) {
+    const next = this.#apply(source, state, command, ask);
+    if (!next) return null;
+    // Fuera de todas las ventanas no hay dónde enseñar el sitio.
+    if (!over) return { command, rect: null, surface: this.#main, insert: false };
+    if (mark) return { command, rect: mark, surface: over, insert: true };
+
+    // El grupo en el que cae lo que se arrastra es el que recibe el foco.
+    const id = next.activeGroupId;
+    if (id === null) return null;
+
+    const owner = getWindowOf(next, id);
+    // La ventana popout que deja de serlo vuelve al dock: quien la pinta
+    // fuera la suelta, y su sitio es el que tendrá flotando.
+    const back = owner !== undefined && !owner.popout && findWindow(state, owner.id)?.popout === true;
+    const rect = this.#host.rectOf?.(next, id, back) ?? this.#host.layoutOf(next)?.groups.get(id);
+    if (!rect) return null;
+
+    // El sitio se enseña en la raíz en la que se pinta ese grupo.
+    const hosted = back ? undefined : this.#surfaces().find(({ windowId }) => windowId === owner?.id);
+    return { command, rect, surface: hosted ?? this.#main, insert: false };
+  }
+
+  /**
+   * Estado que dejaría ese comando, si vale y se puede soltar con él.
+   *
+   * @param {DragSource} source
+   * @param {LayoutState} state
+   * @param {LayoutCommand} command
+   * @param {boolean} [ask] Con `false` no se consulta `canDrop`.
+   * @returns {LayoutState | null}
+   */
+  #apply(source, state, command, ask = true) {
     /** @type {LayoutState} */
     let next;
     try {
@@ -555,14 +858,7 @@ export class DragController {
       // Por ejemplo, un panel nuevo con un id que ya está en el layout.
       return null;
     }
-    if (ask && this.#host.canDrop && !this.#host.canDrop({ source, command })) return null;
-
-    // El grupo en el que cae lo que se arrastra es el que recibe el foco.
-    const id = next.activeGroupId;
-    const landing =
-      id === null ? undefined : (this.#host.rectOf?.(next, id) ?? this.#host.layoutOf(next)?.groups.get(id));
-    const rect = mark ?? landing;
-    return rect ? { command, rect, insert: mark !== null } : null;
+    return ask && this.#host.canDrop && !this.#host.canDrop({ source, command }) ? null : next;
   }
 
   /** Recoge el arrastre: suelta el puntero y quita del DOM lo que se enseñaba. */
@@ -571,14 +867,14 @@ export class DragController {
     if (!session) return;
     this.#session = null;
 
-    const { element } = this.#host;
-    const { ownerDocument } = element;
-    ownerDocument.removeEventListener('pointermove', this.#onPointerMove);
-    ownerDocument.removeEventListener('pointerup', this.#onPointerUp);
-    ownerDocument.removeEventListener('pointercancel', this.#onPointerCancel);
-    ownerDocument.removeEventListener('keydown', this.#onKeyDown, true);
-    ownerDocument.removeEventListener('keyup', this.#onKeyUp, true);
-    ownerDocument.removeEventListener('dragstart', this.#onNativeDragStart);
+    const { doc } = session;
+    const { element } = session.home;
+    doc.removeEventListener('pointermove', this.#onPointerMove);
+    doc.removeEventListener('pointerup', this.#onPointerUp);
+    doc.removeEventListener('pointercancel', this.#onPointerCancel);
+    doc.removeEventListener('keydown', this.#onKeyDown, true);
+    doc.removeEventListener('keyup', this.#onKeyUp, true);
+    doc.removeEventListener('dragstart', this.#onNativeDragStart);
     element.removeEventListener('lostpointercapture', this.#onLostCapture);
     if (!session.active) return;
 
@@ -588,6 +884,21 @@ export class DragController {
     this.#overlay = null;
     this.#ghost?.remove();
     this.#ghost = null;
+  }
+
+  /**
+   * Apunta dónde está el puntero.
+   *
+   * @param {Session} session
+   * @param {PointerEvent} event
+   */
+  #track(session, event) {
+    session.x = event.clientX;
+    session.y = event.clientY;
+    session.screenX = event.screenX;
+    session.screenY = event.screenY;
+    session.shiftKey = event.shiftKey;
+    this.calibrate(event);
   }
 
   /** @param {PointerEvent} event */
@@ -602,9 +913,7 @@ export class DragController {
       return;
     }
 
-    session.x = event.clientX;
-    session.y = event.clientY;
-    session.shiftKey = event.shiftKey;
+    this.#track(session, event);
     if (!session.active) {
       const distance = Math.hypot(session.x - session.originX, session.y - session.originY);
       if (distance < DRAG_THRESHOLD || !this.#begin(session)) return;
@@ -620,9 +929,7 @@ export class DragController {
     /** @type {LayoutCommand | undefined} */
     let command;
     if (session.active) {
-      session.x = event.clientX;
-      session.y = event.clientY;
-      session.shiftKey = event.shiftKey;
+      this.#track(session, event);
       this.#update(session);
       command = session.drop?.command;
     }
@@ -640,9 +947,9 @@ export class DragController {
   /** @param {PointerEvent} event */
   #onLostCapture = (event) => {
     const session = this.#session;
-    // El evento sube desde cualquier elemento del dock que pierda la captura;
-    // solo cuenta la del propio dock.
-    if (session?.active && event.pointerId === session.pointerId && event.target === this.#host.element) this.#end();
+    // El evento sube desde cualquier elemento de la raíz que pierda la
+    // captura; solo cuenta la de la propia raíz.
+    if (session?.active && event.pointerId === session.pointerId && event.target === session.home.element) this.#end();
   };
 
   /**

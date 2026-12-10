@@ -166,3 +166,164 @@ describe('Sash', () => {
     expect(sash.element.isConnected).toBe(false);
   });
 });
+
+/**
+ * @param {HTMLElement} target
+ * @param {string} key
+ * @param {KeyboardEventInit} [init] Por ejemplo, un modificador.
+ */
+function keydown(target, key, init = {}) {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+  target.dispatchEvent(event);
+  return event;
+}
+
+describe('Sash: recorrido', () => {
+  it('hasta que se le dice su recorrido no recibe el foco', () => {
+    const { sash } = createSash();
+
+    expect(sash.element.hasAttribute('tabindex')).toBe(false);
+    expect(sash.element.hasAttribute('aria-valuenow')).toBe(false);
+  });
+
+  it('con recorrido es una parada del tabulador y dice dónde está, de 0 a 100', () => {
+    const { sash } = createSash();
+
+    sash.setRange({ min: -100, max: 300 });
+
+    expect(sash.element.tabIndex).toBe(0);
+    expect(sash.element.getAttribute('aria-valuenow')).toBe('25');
+    expect(sash.element.classList.contains('dock-sash-disabled')).toBe(false);
+  });
+
+  it.each([
+    [0, 200, '0'],
+    [-200, 0, '100'],
+    [-1, 2, '33'],
+    [-250, 250, '50'],
+  ])('entre %d y %d, el valor es %s', (min, max, now) => {
+    const { sash } = createSash();
+
+    sash.setRange({ min, max });
+
+    expect(sash.element.getAttribute('aria-valuenow')).toBe(now);
+  });
+
+  it('sin recorrido no se arrastra ni recibe el foco', () => {
+    const { sash } = createSash();
+    sash.setRange({ min: -50, max: 50 });
+
+    sash.setRange({ min: 0, max: 0 });
+
+    expect(sash.element.classList.contains('dock-sash-disabled')).toBe(true);
+    expect(sash.element.hasAttribute('tabindex')).toBe(false);
+    expect(sash.element.hasAttribute('aria-valuenow')).toBe(false);
+  });
+
+  it('con `enabled` en false tampoco, aunque tenga recorrido', () => {
+    const { sash } = createSash();
+
+    sash.setRange({ min: -50, max: 50 }, false);
+
+    expect(sash.element.classList.contains('dock-sash-disabled')).toBe(true);
+    expect(sash.element.hasAttribute('tabindex')).toBe(false);
+    expect(sash.element.hasAttribute('aria-valuenow')).toBe(false);
+  });
+
+  it('vuelve a recibir el foco cuando recupera su recorrido', () => {
+    const { sash } = createSash();
+    sash.setRange({ min: -50, max: 50 }, false);
+
+    sash.setRange({ min: -50, max: 50 });
+
+    expect(sash.element.classList.contains('dock-sash-disabled')).toBe(false);
+    expect(sash.element.tabIndex).toBe(0);
+    expect(sash.element.getAttribute('aria-valuenow')).toBe('50');
+  });
+
+  it('lleva el nombre que se le da', () => {
+    const { sash } = createSash({ label: 'Cambiar tamaño' });
+    const { sash: unnamed } = createSash();
+
+    expect(sash.element.getAttribute('aria-label')).toBe('Cambiar tamaño');
+    expect(unnamed.element.hasAttribute('aria-label')).toBe(false);
+  });
+});
+
+describe('Sash: teclado', () => {
+  it.each(
+    /** @type {const} */ ([
+      ['horizontal', 'ArrowLeft', -16],
+      ['horizontal', 'ArrowRight', 16],
+      ['vertical', 'ArrowUp', -16],
+      ['vertical', 'ArrowDown', 16],
+      ['horizontal', 'Home', -Infinity],
+      ['horizontal', 'End', Infinity],
+      ['vertical', 'Home', -Infinity],
+      ['vertical', 'End', Infinity],
+    ]),
+  )('en un reparto %s, %s es un arrastre entero de %d píxeles', (orientation, pressed, delta) => {
+    const { sash, onDragStart, onDrag, onDragEnd } = createSash({ orientation });
+
+    const event = keydown(sash.element, pressed);
+
+    expect(onDragStart).toHaveBeenCalledTimes(1);
+    expect(onDrag.mock.calls).toEqual([[delta]]);
+    expect(onDragEnd).toHaveBeenCalledTimes(1);
+    // Sin esto, la tecla desplazaría la página.
+    expect(event.defaultPrevented).toBe(true);
+    expect(sash.dragging).toBe(false);
+    expect(sash.element.classList.contains('dock-sash-active')).toBe(false);
+  });
+
+  it.each(
+    /** @type {const} */ ([
+      ['horizontal', 'ArrowUp'],
+      ['horizontal', 'ArrowDown'],
+      ['vertical', 'ArrowLeft'],
+      ['vertical', 'ArrowRight'],
+      ['horizontal', 'Enter'],
+      ['horizontal', 'Tab'],
+    ]),
+  )('en un reparto %s, %s no es del sash', (orientation, pressed) => {
+    const { sash, onDragStart, onDrag } = createSash({ orientation });
+
+    const event = keydown(sash.element, pressed);
+
+    expect(onDragStart).not.toHaveBeenCalled();
+    expect(onDrag).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it.each(['shiftKey', 'ctrlKey', 'altKey', 'metaKey'])('con %s, las teclas no son del sash', (modifier) => {
+    const { sash, onDragStart } = createSash();
+
+    for (const pressed of ['ArrowLeft', 'ArrowRight', 'Home', 'End']) {
+      expect(keydown(sash.element, pressed, { [modifier]: true }).defaultPrevented).toBe(false);
+    }
+
+    expect(onDragStart).not.toHaveBeenCalled();
+  });
+
+  it('si onDragStart devuelve false, la tecla no mueve nada', () => {
+    const { sash, onDrag, onDragEnd } = createSash({ onDragStart: () => false });
+
+    const event = keydown(sash.element, 'ArrowRight');
+
+    expect(onDrag).not.toHaveBeenCalled();
+    expect(onDragEnd).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it('mientras se arrastra con el puntero, las teclas no cuentan', () => {
+    const { sash, onDragStart, onDrag, onDragEnd } = createSash();
+    pointer(sash.element, 'pointerdown', { clientX: 100 });
+
+    keydown(sash.element, 'ArrowRight');
+
+    expect(onDragStart).toHaveBeenCalledTimes(1);
+    expect(onDrag).not.toHaveBeenCalled();
+    expect(onDragEnd).not.toHaveBeenCalled();
+    expect(sash.dragging).toBe(true);
+  });
+});

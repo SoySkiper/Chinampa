@@ -43,7 +43,7 @@ function setup({ groupHeader, header = 'tabs', headers = {} } = {}) {
   document.body.appendChild(root);
   const startDrag = vi.fn((/** @type {PointerEvent} */ _event, /** @type {DragSource} */ _source) => true);
   const dock = /** @type {Dock} */ (
-    /** @type {unknown} */ ({ element: root, model, labels: { close: 'Cerrar' }, startDrag })
+    /** @type {unknown} */ ({ element: root, model, labels: { close: 'Cerrar' }, contentId: (/** @type {string} */ id) => id, startDrag })
   );
   const onError = vi.fn();
 
@@ -131,7 +131,12 @@ describe('GroupView', () => {
         layout: { version: 1, root: { type: 'group', id: 'g', panels: [{ id: 'a' }] } },
       });
       const dock = /** @type {Dock} */ (
-        /** @type {unknown} */ ({ element: otherDocument.createElement('div'), model, labels: { close: 'Cerrar' } })
+        /** @type {unknown} */ ({
+          element: otherDocument.createElement('div'),
+          model,
+          labels: { close: 'Cerrar' },
+          contentId: (/** @type {string} */ id) => id,
+        })
       );
 
       const view = new GroupView(group(model), { dock, header: 'tabs', headers: {}, onError: vi.fn() });

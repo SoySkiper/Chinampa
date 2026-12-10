@@ -2,8 +2,9 @@
  * Estado del layout: un árbol de datos planos, inmutable y serializable.
  * Funciones puras, sin DOM.
  *
- * Un layout es un árbol principal y, flotando encima, cero o más ventanas,
- * cada una con su propio árbol. Todos están siempre normalizados:
+ * Un layout es un árbol principal y cero o más ventanas, cada una con su
+ * propio árbol: flotan encima del principal o, las que son popout, piden una
+ * ventana del navegador. Todos están siempre normalizados:
  * - Un grupo tiene al menos un panel, y su panel activo es uno de ellos.
  * - Una rama tiene al menos dos hijos.
  * - Ningún hijo de una rama es otra rama con su misma orientación.
@@ -126,6 +127,10 @@ export class LayoutError extends Error {
  * Las medidas son las que se pidieron. Quien pinta la ventana la ajusta a su
  * propio tamaño sin cambiarlas, igual que reparte los pesos de una rama.
  *
+ * Con `popout`, la ventana pide una propia del navegador, fuera de la página.
+ * El modelo solo lo apunta: abrirla es cosa de quien pinta el layout, que si
+ * no puede la enseña flotando como las demás.
+ *
  * @typedef {Object} LayoutWindow
  * @property {string} id Único entre los nodos del layout.
  * @property {LayoutNode} root
@@ -133,6 +138,9 @@ export class LayoutError extends Error {
  * @property {number} y
  * @property {number} width
  * @property {number} height
+ * @property {true} [popout] Solo está en una ventana popout. Sus medidas son
+ *   entonces de pantalla: `x` e `y`, la esquina de la ventana del navegador,
+ *   y `width` y `height`, el tamaño de lo que se ve dentro de ella.
  */
 
 /**
@@ -398,12 +406,17 @@ export function readBounds(data, defaults, code) {
 /**
  * @param {string} id
  * @param {LayoutNode} root
- * @param {WindowBounds} bounds Ya validadas. Sirve otra ventana, para
- *   conservar las suyas.
+ * @param {WindowBounds & { popout?: boolean }} source Medidas, ya validadas, y
+ *   si es popout. Sirve otra ventana, para conservar lo suyo.
  * @returns {LayoutWindow}
  */
-export function createWindow(id, root, bounds) {
-  return Object.freeze({ id, root, x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height });
+export function createWindow(id, root, source) {
+  /** @type {LayoutWindow} */
+  const created = { id, root, x: source.x, y: source.y, width: source.width, height: source.height };
+  // Como las opciones de un grupo: lo que no se pide no está, y el JSON de una
+  // ventana que flota es el de siempre.
+  if (source.popout) created.popout = true;
+  return Object.freeze(created);
 }
 
 /**

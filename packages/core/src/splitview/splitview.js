@@ -30,6 +30,8 @@ import { clamp, fitSizes, fitSizesAround, moveSash, sashRange } from './sizing.j
  * @typedef {Object} SplitviewOptions
  * @property {Orientation} [orientation] Por defecto, `horizontal`.
  * @property {boolean} [locked] Si es `true`, los sashes no se pueden arrastrar.
+ * @property {string} [sashLabel] Nombre de los sashes para un lector de
+ *   pantalla.
  */
 
 /**
@@ -72,6 +74,8 @@ export class Splitview {
 
   /** @type {Orientation} */
   #orientation;
+  /** @type {string | undefined} */
+  #sashLabel;
   #locked = false;
   /** @type {PaneItem[]} */
   #items = [];
@@ -94,6 +98,7 @@ export class Splitview {
    */
   constructor(container, options = {}) {
     this.#orientation = options.orientation ?? 'horizontal';
+    this.#sashLabel = options.sashLabel;
 
     this.element = container.ownerDocument.createElement('div');
     this.element.className = `dock-splitview dock-splitview-${this.#orientation}`;
@@ -282,6 +287,7 @@ export class Splitview {
       /** @type {Sash} */
       const sash = new Sash(this.element.ownerDocument, {
         orientation: this.#orientation,
+        label: this.#sashLabel,
         onDragStart: () => this.#startDrag(sash),
         onDrag: (delta) => this.#dragTo(delta),
         onDragEnd: () => {
@@ -317,16 +323,14 @@ export class Splitview {
       }
       offset += item.size;
 
-      const sash = this.#sashes.at(index)?.element;
+      const sash = this.#sashes.at(index);
       if (sash && index < this.#items.length - 1) {
         if (horizontal) {
-          sash.style.left = `${offset}px`;
+          sash.element.style.left = `${offset}px`;
         } else {
-          sash.style.top = `${offset}px`;
+          sash.element.style.top = `${offset}px`;
         }
-        const range = sashRange(sizes, limits, index);
-        const stuck = range.min === 0 && range.max === 0;
-        sash.classList.toggle('dock-sash-disabled', this.#locked || stuck);
+        sash.setRange(sashRange(sizes, limits, index), !this.#locked);
       }
 
       if (item.laidOutSize !== item.size || item.laidOutOrthogonalSize !== this.#orthogonalSize) {

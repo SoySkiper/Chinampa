@@ -29,7 +29,8 @@ export function build(...commands) {
  * - Grupo con el foco: `>(a*)`. Si además está maximizado: `>>(a*)`.
  * - Rama: `H[...]` si es horizontal y `V[...]` si es vertical.
  * - Layout principal vacío: `vacío`.
- * - Ventana: `w3{...}`, detrás del layout principal y en su orden.
+ * - Ventana: `w3{...}`, detrás del layout principal y en su orden. Si es
+ *   popout: `w3^{...}`.
  *
  * @param {LayoutState} state
  */
@@ -48,7 +49,7 @@ export function sketch(state) {
   };
 
   const main = state.root ? draw(state.root) : 'vacío';
-  return [main, ...state.windows.map((item) => `${item.id}{${draw(item.root)}}`)].join(' ');
+  return [main, ...state.windows.map((item) => `${item.id}${item.popout ? '^' : ''}{${draw(item.root)}}`)].join(' ');
 }
 
 /**
@@ -119,7 +120,8 @@ export function randomCommand(state, random, run) {
       position === 'window' && random(1) === 0
         ? { x: random(600), y: random(400), width: 100 + random(400), height: 100 + random(300) }
         : undefined;
-    return { groupId, windowId, position, index: random(3) === 0 ? random(4) : undefined, bounds };
+    const popout = position === 'window' && random(2) === 0 ? true : undefined;
+    return { groupId, windowId, position, index: random(3) === 0 ? random(4) : undefined, bounds, popout };
   };
 
   // Con pocos paneles se añade más; con muchos, se quita más.
@@ -179,7 +181,7 @@ export function randomCommand(state, random, run) {
     return { command: { type: 'swapGroups', groupId: pick(groups).id, withGroupId: pick(groups).id }, panelIds };
   }
   if (kind === 12 && windows.length > 0) {
-    const changes = random(1) === 0 ? { x: random(600), y: random(400) } : { width: 100 + random(400) };
+    const changes = pick([{ x: random(600), y: random(400) }, { width: 100 + random(400) }, { popout: random(1) === 0 }]);
     return { command: { type: 'updateWindow', windowId: pick(windows).id, changes }, panelIds };
   }
   if (kind === 13) {
@@ -268,6 +270,7 @@ export function problems(state) {
     nodeIds.add(item.id);
     check([item.x, item.y, item.width, item.height].every(Number.isFinite), `${item.id}: medidas no válidas`);
     check(item.width > 0 && item.height > 0, `${item.id}: ventana sin tamaño`);
+    check(!('popout' in item) || item.popout === true, `${item.id}: \`popout\` está y no es \`true\``);
     visit(item.root);
   }
 

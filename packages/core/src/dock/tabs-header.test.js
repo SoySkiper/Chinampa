@@ -41,7 +41,14 @@ function setup({ close = 'Cerrar', ownerDocument = document } = {}) {
 
   const root = ownerDocument.createElement('div');
   ownerDocument.body.appendChild(root);
-  const dock = /** @type {Dock} */ (/** @type {unknown} */ ({ element: root, model, labels: { close } }));
+  const dock = /** @type {Dock} */ (
+    /** @type {unknown} */ ({
+      element: root,
+      model,
+      labels: { close },
+      contentId: (/** @type {string} */ id) => `contenido-${id}`,
+    })
+  );
 
   const header = createTabsHeader({ group: groupOf(model), dock });
   root.appendChild(header.element);
@@ -97,12 +104,16 @@ function press(target, button = 0) {
 /**
  * @param {HTMLElement} target
  * @param {string} key
+ * @param {KeyboardEventInit} [init] Por ejemplo, un modificador.
  */
-function key(target, key) {
-  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+function key(target, key, init = {}) {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
   target.dispatchEvent(event);
   return event;
 }
+
+/** Id del panel de la pestaña que tiene el foco. */
+const focused = () => document.activeElement?.getAttribute('data-panel-id');
 
 describe('createTabsHeader', () => {
   describe('pintado', () => {
@@ -140,11 +151,50 @@ describe('createTabsHeader', () => {
       expect(tab(element, 'b').getAttribute('aria-selected')).toBe('false');
     });
 
-    it('cada pestaña se puede alcanzar con el teclado', () => {
-      const { element } = setup();
+    it('la tira es una sola parada del tabulador: la pestaña del panel a la vista', () => {
+      const { model, element } = setup();
 
       expect(tab(element, 'a').getAttribute('role')).toBe('tab');
-      expect(tab(element, 'a').tabIndex).toBe(0);
+      expect(['a', 'b', 'c'].map((id) => tab(element, id).tabIndex)).toEqual([0, -1, -1]);
+
+      model.dispatch({ type: 'setActivePanel', panelId: 'c' });
+
+      expect(['a', 'b', 'c'].map((id) => tab(element, id).tabIndex)).toEqual([-1, -1, 0]);
+    });
+
+    it('el nombre de la pestaña es el título del panel, sin el del botón de cerrar', () => {
+      const { model, element } = setup();
+
+      expect(tab(element, 'a').getAttribute('aria-label')).toBe('Mapa');
+      expect(tab(element, 'b').getAttribute('aria-label')).toBe('b');
+
+      model.dispatch({ type: 'updatePanel', panelId: 'a', changes: { title: 'Plano' } });
+
+      expect(tab(element, 'a').getAttribute('aria-label')).toBe('Plano');
+    });
+
+    it('la pestaña a la vista apunta al contenido de su panel; las demás, que aún no lo tienen, no', () => {
+      const { model, element } = setup();
+
+      expect(tab(element, 'a').getAttribute('aria-controls')).toBe('contenido-a');
+      expect(tab(element, 'b').hasAttribute('aria-controls')).toBe(false);
+
+      model.dispatch({ type: 'setActivePanel', panelId: 'b' });
+
+      expect(tab(element, 'b').getAttribute('aria-controls')).toBe('contenido-b');
+      expect(tab(element, 'a').hasAttribute('aria-controls')).toBe(false);
+
+      model.dispatch({ type: 'addPanel', panel: { id: 'd' }, target: { groupId: 'g' } });
+
+      expect(tab(element, 'd').getAttribute('aria-controls')).toBe('contenido-d');
+      expect(tab(element, 'b').hasAttribute('aria-controls')).toBe(false);
+    });
+
+    it('el botón de cerrar no es una parada del tabulador: la pestaña dice qué tecla cierra', () => {
+      const { element } = setup();
+
+      expect(closeButton(element, 'a').tabIndex).toBe(-1);
+      expect(tab(element, 'a').getAttribute('aria-keyshortcuts')).toBe('Delete');
     });
 
     it('el botón de cerrar dice qué panel cierra', () => {
@@ -346,5 +396,138 @@ describe('createTabsHeader', () => {
 
       expect(model.state).toBe(state);
     });
+  });
+});
+
+describe('createTabsHeader con el teclado', () => {
+  it.each([
+    ['ArrowRight', 'a', 'b'],
+    ['ArrowLeft', 'b', 'a'],
+    ['Home', 'c', 'a'],
+    ['End', 'a', 'c'],
+  ])('%s lleva el foco de la pestaña "%s" a la "%s"', (pressed, from, to) => {
+    const { model, element } = setup();
+    tab(element, from).focus();
+
+    const event = key(tab(element, from), pressed);
+
+    expect(focused()).toBe(to);
+    // Sin esto, Inicio y Fin desplazarían la página.
+    expect(event.defaultPrevented).toBe(true);
+    // El foco se mueve, pero el panel a la vista sigue siendo el mismo.
+    expect(groupOf(model).activePanelId).toBe('a');
+    expect(tab(element, 'a').tabIndex).toBe(0);
+  });
+
+  it('de la última pestaña se pasa a la primera, y al revés', () => {
+    const { element } = setup();
+
+    key(tab(element, 'c'), 'ArrowRight');
+    expect(focused()).toBe('a');
+
+    key(tab(element, 'a'), 'ArrowLeft');
+    expect(focused()).toBe('c');
+  });
+
+  it('donde se escribe de derecha a izquierda, las flechas van al revés', () => {
+    const { element } = setup();
+    element.style.setProperty('direction', 'rtl');
+
+    key(tab(element, 'a'), 'ArrowLeft');
+    expect(focused()).toBe('b');
+
+    key(tab(element, 'b'), 'ArrowRight');
+    expect(focused()).toBe('a');
+  });
+
+  it('sigue el orden de las pestañas después de reordenarlas', () => {
+    const { model, element } = setup();
+    model.dispatch({ type: 'movePanel', panelId: 'c', target: { groupId: 'g', index: 0 } });
+
+    key(tab(element, 'c'), 'ArrowRight');
+
+    expect(focused()).toBe('a');
+  });
+
+  it('Enter pone a la vista el panel de la pestaña con el foco, que pasa a ser la parada del tabulador', () => {
+    const { model, element } = setup();
+    key(tab(element, 'a'), 'ArrowRight');
+
+    key(tab(element, 'b'), 'Enter');
+
+    expect(groupOf(model).activePanelId).toBe('b');
+    expect(focused()).toBe('b');
+    expect(['a', 'b', 'c'].map((id) => tab(element, id).tabIndex)).toEqual([-1, 0, -1]);
+  });
+
+  it('Supr cierra el panel y deja el foco en la pestaña que ocupa su sitio', () => {
+    const { model, element } = setup();
+    tab(element, 'b').focus();
+
+    const event = key(tab(element, 'b'), 'Delete');
+
+    expect(sketch(model.state)).toBe('H[(a* c) >(z*)]');
+    expect(focused()).toBe('c');
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it('Supr en la última pestaña deja el foco en la anterior', () => {
+    const { model, element } = setup();
+    tab(element, 'c').focus();
+
+    key(tab(element, 'c'), 'Delete');
+
+    expect(sketch(model.state)).toBe('H[(a* b) >(z*)]');
+    expect(focused()).toBe('b');
+  });
+
+  it.each(['shiftKey', 'ctrlKey', 'altKey', 'metaKey'])('con %s, las teclas no son de la pestaña', (modifier) => {
+    const { model, element } = setup();
+    tab(element, 'a').focus();
+
+    for (const pressed of ['ArrowRight', 'ArrowLeft', 'Home', 'End', 'Delete', 'Enter', ' ']) {
+      const event = key(tab(element, 'b'), pressed, { [modifier]: true });
+      expect(event.defaultPrevented).toBe(false);
+    }
+
+    expect(sketch(model.state)).toBe('H[(a* b c) >(z*)]');
+    expect(focused()).toBe('a');
+  });
+
+  it.each(['ArrowUp', 'ArrowDown', 'Tab', 'Escape'])('la tecla %s se deja al navegador', (pressed) => {
+    const { element } = setup();
+    tab(element, 'a').focus();
+
+    const event = key(tab(element, 'a'), pressed);
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(focused()).toBe('a');
+  });
+
+  it('las teclas sobre el botón de cerrar no son de la pestaña', () => {
+    const { model, element } = setup();
+    const button = closeButton(element, 'a');
+    button.focus();
+
+    for (const pressed of ['ArrowRight', 'End', 'Delete']) {
+      expect(key(button, pressed).defaultPrevented).toBe(false);
+    }
+
+    expect(document.activeElement).toBe(button);
+    expect(groupOf(model).panels).toHaveLength(3);
+  });
+
+  it('ignora la pestaña de un panel que ya no está en el layout', () => {
+    const { model, element } = setup();
+    const stale = tab(element, 'c');
+    model.dispose();
+    model.dispatch({ type: 'removePanel', panelId: 'c' });
+    const state = model.state;
+
+    // Un comando sobre un panel que no existe lanzaría.
+    expect(key(stale, 'Delete').defaultPrevented).toBe(false);
+    expect(key(stale, 'Enter').defaultPrevented).toBe(false);
+
+    expect(model.state).toBe(state);
   });
 });

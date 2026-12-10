@@ -1,6 +1,8 @@
 import { createDock } from '@chinampa/core';
 import { floating } from '@chinampa/core/floating';
+import { keyboard } from '@chinampa/core/keyboard';
 import { maximize } from '@chinampa/core/maximize';
+import { popout } from '@chinampa/core/popout';
 import '@chinampa/core/styles.css';
 
 /** @typedef {import('@chinampa/core').GroupNode} GroupNode */
@@ -187,8 +189,12 @@ const dock = createDock(app, {
   headers: { camara: cameraHeader },
   // Ventanas flotantes: se mueven por su cabecera, cambian de tamaño por sus
   // bordes y se abren al soltar con Mayús lo que se arrastra. Y maximizar: un
-  // doble clic en la cabecera de un grupo le da todo el dock.
-  plugins: [floating(), maximize()],
+  // doble clic en la cabecera de un grupo le da todo el dock. Y el teclado:
+  // con el foco en una pestaña, lo que hace el puntero se hace con atajos
+  // (F6 cambia de grupo, Mayús+flecha mueve el panel, Mayús+Intro maximiza).
+  // Y las ventanas popout: lo que se suelta fuera de la ventana del navegador
+  // sale a una propia, que se puede llevar a otra pantalla.
+  plugins: [floating(), maximize(), keyboard(), popout()],
   canDrop: ({ command }) => !swapOnly || command.type === 'swapPanels' || command.type === 'swapGroups',
 });
 
@@ -230,6 +236,13 @@ const actions = {
   float: () => {
     const group = dock.activeGroup;
     if (group) dock.moveGroup(group.id, { position: 'window' });
+  },
+  popout: () => {
+    const group = dock.activeGroup;
+    // Las medidas de una popout son de pantalla: sale un poco más abajo que
+    // esta ventana.
+    const bounds = { x: window.screenX + 80, y: window.screenY + 120, width: 640, height: 420 };
+    if (group) dock.moveGroup(group.id, { position: 'window', popout: true, bounds });
   },
   maximize: () => {
     const group = dock.activeGroup;
@@ -355,7 +368,9 @@ function refreshToolbar() {
   if (status) {
     const count = dock.groups.length;
     const floats = dock.windows.length;
-    const windows = floats === 0 ? '' : ` · ${floats} ${floats === 1 ? 'ventana' : 'ventanas'}`;
+    const out = dock.windows.filter((item) => item.popout).length;
+    const outside = out === 0 ? '' : ` (${out} fuera)`;
+    const windows = floats === 0 ? '' : ` · ${floats} ${floats === 1 ? 'ventana' : 'ventanas'}${outside}`;
     const active = `activo: ${group?.id ?? 'ninguno'}${maximized ? ' (maximizado)' : ''}`;
     status.textContent = `${count} ${count === 1 ? 'grupo' : 'grupos'}${windows} · ${active}`;
   }

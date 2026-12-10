@@ -421,3 +421,100 @@ describe('Splitview: dispose', () => {
     expect(onResize).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * @param {HTMLElement} target
+ * @param {string} key
+ */
+function keydown(target, key) {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+  target.dispatchEvent(event);
+  return event;
+}
+
+describe('Splitview: sashes con el teclado', () => {
+  it('cada sash es una parada del tabulador y dice dónde está dentro de su recorrido', () => {
+    const { sashes } = createSplitview([100, 300]);
+
+    expect(sashes[0].tabIndex).toBe(0);
+    expect(sashes[0].getAttribute('aria-valuenow')).toBe('25');
+  });
+
+  it('las flechas mueven el sash un paso y lo notifican', () => {
+    const { splitview, sashes } = createSplitview([200, 200]);
+    const onResize = vi.fn();
+    splitview.onDidUserResize(onResize);
+
+    const event = keydown(sashes[0], 'ArrowRight');
+
+    expect(splitview.getSizes()).toEqual([216, 184]);
+    expect(onResize).toHaveBeenCalledTimes(1);
+    expect(sashes[0].getAttribute('aria-valuenow')).toBe('54');
+    expect(event.defaultPrevented).toBe(true);
+
+    keydown(sashes[0], 'ArrowLeft');
+
+    expect(splitview.getSizes()).toEqual([200, 200]);
+  });
+
+  it('en un reparto vertical son las flechas de arriba y abajo', () => {
+    const { splitview, sashes } = createSplitview([200, 200], { orientation: 'vertical' });
+
+    keydown(sashes[0], 'ArrowRight');
+    expect(splitview.getSizes()).toEqual([200, 200]);
+
+    keydown(sashes[0], 'ArrowDown');
+    expect(splitview.getSizes()).toEqual([216, 184]);
+  });
+
+  it('Inicio y Fin lo llevan a cada extremo de su recorrido', () => {
+    const { splitview, sashes } = createSplitview([200, 200], { limits: { minimumSize: 50 } });
+
+    keydown(sashes[0], 'Home');
+    expect(splitview.getSizes()).toEqual([50, 350]);
+
+    keydown(sashes[0], 'End');
+    expect(splitview.getSizes()).toEqual([350, 50]);
+  });
+
+  it('cada sash mueve su frontera', () => {
+    const { splitview, sashes } = createSplitview([100, 100, 100]);
+
+    keydown(sashes[1], 'ArrowLeft');
+
+    expect(splitview.getSizes()).toEqual([100, 84, 116]);
+  });
+
+  it('bloqueado, los sashes ni se mueven ni reciben el foco', () => {
+    const { splitview, sashes } = createSplitview([200, 200]);
+
+    splitview.locked = true;
+
+    expect(sashes[0].hasAttribute('tabindex')).toBe(false);
+    expect(keydown(sashes[0], 'ArrowRight').defaultPrevented).toBe(false);
+    expect(splitview.getSizes()).toEqual([200, 200]);
+
+    splitview.locked = false;
+
+    expect(sashes[0].tabIndex).toBe(0);
+  });
+
+  it('los sashes que no tienen margen para moverse no reciben el foco', () => {
+    const fixed = { minimumSize: 100, maximumSize: 100 };
+    const splitview = new Splitview(createContainer());
+    splitview.addView(createView(fixed), { size: 100 });
+    splitview.addView(createView(fixed), { size: 100 });
+    splitview.addView(createView(), { size: 100 });
+    splitview.layout(300, 400);
+
+    expect(sashesOf(splitview).map((sash) => sash.hasAttribute('tabindex'))).toEqual([false, false]);
+  });
+
+  it('llevan el nombre de la opción `sashLabel`', () => {
+    const splitview = new Splitview(createContainer(), { sashLabel: 'Cambiar tamaño' });
+    splitview.addView(createView());
+    splitview.addView(createView());
+
+    expect(sashesOf(splitview)[0].getAttribute('aria-label')).toBe('Cambiar tamaño');
+  });
+});

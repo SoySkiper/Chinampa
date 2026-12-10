@@ -1,6 +1,8 @@
 import { getMaximizedGroup, getPanels } from '@chinampa/core';
 import { floating } from '@chinampa/core/floating';
+import { keyboard } from '@chinampa/core/keyboard';
 import { maximize } from '@chinampa/core/maximize';
+import { popout } from '@chinampa/core/popout';
 import '@chinampa/core/styles.css';
 import { Dock, useActivePanel, useBusEvent, useDock, useLayoutState } from '@chinampa/react';
 import { StrictMode, createContext, useContext, useEffect, useState } from 'react';
@@ -69,11 +71,12 @@ const LAYOUT = {
 
 /**
  * Panel con estado propio: lo que lleva contado sigue ahí después de moverlo
- * a otro grupo o de dejarlo detrás de otra pestaña.
+ * a otro grupo, de dejarlo detrás de otra pestaña o de sacarlo a una ventana
+ * popout. `ownerDocument` es el documento en el que está pintado.
  *
  * @param {PanelProps} props
  */
-function Contador({ panel, visible }) {
+function Contador({ panel, visible, ownerDocument }) {
   const [count, setCount] = useState(0);
   const tema = useContext(Tema);
 
@@ -85,6 +88,7 @@ function Contador({ panel, visible }) {
       </button>
       <span className="demo-note" data-testid="note">
         Tema {tema} · {visible ? 'a la vista' : 'oculto'}
+        {ownerDocument === document ? '' : ' · en otra ventana'}
       </span>
     </div>
   );
@@ -200,9 +204,11 @@ const COMPONENTS = { contador: Contador, mapa: Mapa, direccion: Direccion, camar
 // No deja elegir entre varios paneles, así que su grupo intercambia.
 const HEADERS = { camara: { component: CabeceraCamara, swap: true } };
 
-// Ventanas flotantes y maximizar con doble clic en la cabecera. Los plugins
-// se leen al montar el dock.
-const PLUGINS = [floating(), maximize()];
+// Ventanas flotantes, maximizar con doble clic en la cabecera, atajos de
+// teclado para mover los paneles sin el puntero y ventanas popout para
+// sacarlos a otra ventana del navegador. Los plugins se leen al montar el
+// dock.
+const PLUGINS = [floating(), maximize(), keyboard(), popout()];
 
 /**
  * Lo que la barra dice del layout. Está fuera del dock: lo lee del que le da
@@ -271,6 +277,13 @@ function App() {
     if (group) dock?.moveGroup(group.id, { position: 'window' });
   };
 
+  const popOut = () => {
+    const group = dock?.activeGroup;
+    // Las medidas de una popout son de pantalla.
+    const bounds = { x: window.screenX + 80, y: window.screenY + 120, width: 640, height: 420 };
+    if (group) dock?.moveGroup(group.id, { position: 'window', popout: true, bounds });
+  };
+
   const addCamera = () => {
     if (!dock) return;
     const panel = dock.addPanel({ title: `Cámara ${cameras + 1}`, component: 'camara' }, { position: 'right' });
@@ -296,6 +309,14 @@ function App() {
             title="Sacar el grupo activo a una ventana flotante. También: arrastrar una pestaña con Mayús"
           >
             Flotar
+          </button>
+          <button
+            type="button"
+            data-testid="popout"
+            onClick={popOut}
+            title="Sacar el grupo activo a una ventana del navegador. También: soltar una pestaña fuera de esta"
+          >
+            Popout
           </button>
           <Maximizar dock={dock} />
           <button type="button" data-testid="theme" onClick={() => setTema(tema === 'claro' ? 'oscuro' : 'claro')}>

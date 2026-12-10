@@ -3,14 +3,17 @@
 Motor de docking propio: paneles que se dividen, se agrupan en pestañas y se
 mueven con drag & drop.
 
-Estado: paso 10 de 10 en curso (plugins; las ventanas flotantes y maximizar
-un grupo están hechos), versión 0.1.0. `createDock` monta un dock completo:
+Estado: los 10 pasos del plan están hechos, versión 0.2.0. `createDock` monta
+un dock completo:
 reparte el espacio entre grupos con separadores arrastrables, pone a cada
 grupo sus pestañas (o la cabecera que elijas, o ninguna) y pinta cada panel
 con tu componente. Los paneles y los grupos se mueven arrastrándolos, con
 ratón o con el dedo, y un grupo puede salir a una
-[ventana que flota](#ventanas-flotantes) sobre los demás o
-[maximizarse](#maximizar-un-grupo) para ocupar todo el dock. El layout se cambia
+[ventana que flota](#ventanas-flotantes) sobre los demás,
+[maximizarse](#maximizar-un-grupo) para ocupar todo el dock o salir a una
+[ventana popout](#ventanas-popout) del navegador, para llevarlo a otra
+pantalla. Todo se maneja
+también [con el teclado](#teclado-y-accesibilidad). El layout se cambia
 con los métodos del dock, avisa de sus cambios con eventos y se guarda como
 JSON. Con [React](#react), el dock es un componente y los paneles también. El
 diseño y el orden de construcción están en
@@ -18,8 +21,10 @@ diseño y el orden de construcción están en
 
 Son dos paquetes: `@chinampa/core`, sin dependencias y sin framework, y
 `@chinampa/react`, que lo envuelve. Lo avanzado del core va en
-[plugins](#plugins), que solo carga quien los importa: `@chinampa/core/floating`
-y `@chinampa/core/maximize`. La API pública es lo que exportan y describe este
+[plugins](#plugins), que solo carga quien los importa:
+`@chinampa/core/floating`, `@chinampa/core/maximize`,
+`@chinampa/core/keyboard` y `@chinampa/core/popout`. La API pública es lo que
+exportan y describe este
 documento, junto con las clases `dock-*`, las variables `--dock-*` y el
 formato del JSON. Mientras la versión sea 0.x, un cambio incompatible sube el
 segundo número.
@@ -38,7 +43,7 @@ segundo número.
 | `npm run typecheck` | Comprueba los tipos JSDoc de los dos paquetes con `tsc`. |
 | `npm run test` | Tests unitarios de los dos paquetes con Vitest y jsdom. |
 | `npm run build` | Genera el `dist` de cada paquete: JS, tipos `.d.ts` y, en el core, el CSS. |
-| `npm run size` | Falla si el `dist/index.js` del core supera 25 KB gzip, sus plugins `dist/floating.js` y `dist/maximize.js`, 2 KB y 1 KB, o el `dist/index.js` de React, 3 KB. |
+| `npm run size` | Falla si el `dist/index.js` del core supera 25 KB gzip, sus plugins `dist/floating.js`, `dist/maximize.js`, `dist/keyboard.js` y `dist/popout.js`, 2 KB, 1 KB, 2,5 KB y 3 KB, o el `dist/index.js` de React, 3 KB. |
 | `npm run check` | Ejecuta typecheck, test, build y size, en ese orden. |
 | `npm run e2e` | Tests e2e con Playwright contra el playground. |
 
@@ -136,7 +141,7 @@ por ejemplo porque el panel no existe, lanza `LayoutError` y no cambia nada.
 | `setActiveGroup(groupId)` | Da el foco a un grupo. |
 | `maximizeGroup(groupId)` | [Maximiza un grupo](#maximizar-un-grupo): le da el foco y todo el dock. |
 | `restoreGroup()` | Devuelve a su sitio el grupo maximizado. Si no hay ninguno, no hace nada. |
-| `updateWindow(windowId, changes)` | Mueve una [ventana flotante](#ventanas-flotantes) o le cambia el tamaño. |
+| `updateWindow(windowId, changes)` | Mueve una [ventana flotante](#ventanas-flotantes) o le cambia el tamaño, o la saca a una [ventana popout](#ventanas-popout) y la devuelve. |
 | `fromJSON(layout)` | Sustituye el layout entero por uno guardado o escrito a mano. |
 
 El destino de `addPanel`, `movePanel` y `moveGroup` es
@@ -145,7 +150,8 @@ El destino de `addPanel`, `movePanel` y `moveGroup` es
 - `position` es `center` (por defecto), `left`, `right`, `top`, `bottom` o
   `window`. Con `center` el panel entra en el grupo; con un borde, ocupa un
   hueco nuevo a ese lado; con `window`, sale a una
-  [ventana flotante](#ventanas-flotantes).
+  [ventana flotante](#ventanas-flotantes) o, si además lleva `popout: true`,
+  a una [ventana popout](#ventanas-popout).
 - Sin `groupId`, `center` se refiere al grupo con el foco y un borde se
   refiere al layout entero.
 - `index` es la posición entre los paneles del grupo, solo con `center`.
@@ -156,13 +162,14 @@ El destino de `addPanel`, `movePanel` y `moveGroup` es
 | --- | --- |
 | `findPanel(panelId)` | `{ panel, group, index }`, o `undefined` si no existe. |
 | `findGroup(groupId)` | El grupo, o `undefined`. |
-| `findWindow(windowId)` | La ventana flotante, o `undefined`. |
+| `findWindow(windowId)` | La ventana, flotante o popout, o `undefined`. |
 | `panels` | Todos los paneles, en el orden de sus grupos. |
-| `groups` | Los grupos, de izquierda a derecha y de arriba abajo, y después los de las ventanas flotantes. |
-| `windows` | Las ventanas flotantes, de la que queda más abajo a la que queda más arriba. |
+| `groups` | Los grupos, de izquierda a derecha y de arriba abajo, y después los de las ventanas. |
+| `windows` | Las ventanas, flotantes y popout, de la que queda más abajo a la que queda más arriba. |
 | `activePanel` | El panel a la vista en el grupo con el foco. Solo falta si el dock está vacío. |
 | `activeGroup` | El grupo con el foco. |
 | `maximizedGroup` | El grupo maximizado, o `undefined`. |
+| `contentId(panelId)` | El `id` del elemento que envuelve el contenido de un panel, exista ya o no. Sirve para señalarlo desde fuera del dock, por ejemplo con `aria-controls`. |
 | `toJSON()` | El layout listo para guardar. Es lo que usa `JSON.stringify(dock)`. |
 
 Los paneles y los grupos que devuelven son datos inmutables: una foto del
@@ -209,13 +216,15 @@ contenido del panel:
 | `update(panel)` | Cambian el título o los parámetros del panel (`updatePanel`). |
 | `layout(width, height)` | El panel está a la vista y cambia de tamaño. |
 | `setVisible(visible)` | El panel pasa a verse o deja de verse: al cambiar de pestaña, o cuando un grupo maximizado lo tapa. |
+| `setDocument(document)` | `element` ya está en otro documento: el panel ha salido a una [ventana popout](#ventanas-popout) o ha vuelto de ella. |
 | `dispose()` | El panel se cierra. |
 
 - El contenido se crea la primera vez que el panel se ve. Al cambiar de
   pestaña se oculta, pero sigue en el DOM.
 - El contenido no cambia de sitio en el DOM aunque el panel pase a otro
   grupo, se mueva su grupo o cambie su cabecera: solo cambian sus
-  coordenadas. Un `<iframe>` no se recarga y un vídeo no se corta.
+  coordenadas. Un `<iframe>` no se recarga y un vídeo no se corta. La
+  excepción es una [ventana popout](#ventanas-popout), que es otro documento.
 - Un panel cuyo `component` no está registrado enseña ese nombre en su hueco.
 - Pulsar dentro de un panel da el foco a su grupo, también si el contenido es
   un iframe.
@@ -247,7 +256,9 @@ dock.updateGroup(groupId, { header: 'camera' });
 ```
 
 - Con `tabs`, pulsar una pestaña pone su panel a la vista. Su botón, o el
-  botón central del ratón, lo cierra.
+  botón central del ratón, lo cierra. Con el teclado, las flechas recorren
+  la tira y `Supr` cierra: está en
+  [Teclado y accesibilidad](#teclado-y-accesibilidad).
 - Con `none`, el contenido ocupa todo el hueco del grupo: es lo que pide un
   mosaico de cámaras.
 - Una cabecera propia devuelve `element` y, si los necesita, `update(group)`
@@ -308,7 +319,7 @@ se arrastra. El layout solo cambia al soltar, con un único comando.
 | Sobre una cabecera que pide `swap` | Lo mismo: se intercambia con lo que hay en ese grupo. |
 | Cerca de un lado de un grupo (la cuarta parte de su ancho o de su alto) | Ocupa un hueco nuevo a ese lado. |
 | A menos de 16 px de un borde del dock | Ocupa un hueco nuevo a ese lado del layout entero. |
-| Fuera del dock, o después de pulsar Escape | Nada: el arrastre se cancela. |
+| Fuera del dock, o después de pulsar Escape | Nada: el arrastre se cancela. Con el plugin [`popout`](#ventanas-popout), lo que se suelta fuera de la ventana del navegador sale a una propia. |
 
 - Un grupo sin cabecera no apila paneles, porque sin pestañas no habría forma
   de elegir entre ellos. Por eso en un mosaico, al soltar una cámara sobre
@@ -436,6 +447,8 @@ dock.moveGroup(groupId, { position: 'right' });
 - El contenido de un panel no se recarga al pasar a una ventana ni al volver:
   sigue en la misma capa, con otras coordenadas.
 - El JSON del layout lleva las ventanas en `windows`, solo cuando hay alguna.
+- Una ventana con `popout: true` es una [ventana popout](#ventanas-popout):
+  con su plugin, se pinta en una ventana propia del navegador.
 
 Hasta aquí, el core: pinta las ventanas y deja manejarlas por código. Los
 gestos los pone el plugin `floating`, que pesa 1,5 KB gzip y solo carga quien
@@ -473,6 +486,140 @@ const dock = createDock(container, {
 - Una ventana cuyo grupo no tiene cabecera no tiene de dónde cogerla: se
   mueve por código, o se le da una cabecera propia.
 
+### Ventanas popout
+
+Una ventana popout es una ventana del layout que se pinta en una ventana
+propia del navegador en lugar de flotar sobre el dock: es la forma de llevar
+un mapa, o un mosaico de cámaras, a otra pantalla. Sigue siendo parte del
+mismo dock. El código de sus paneles se ejecuta en la página, así que
+comparten memoria, bus y estado con todos los demás, y lo que se arrastra
+pasa entre ella y el dock como entre dos zonas del mismo layout.
+
+En el layout es una ventana más, con `popout: true`. Abrir la ventana del
+navegador y pintarla allí lo hace el plugin `popout`, que pesa 2,4 KB gzip:
+
+```js
+import { createDock } from '@chinampa/core';
+import { popout } from '@chinampa/core/popout';
+
+const dock = createDock(container, {
+  plugins: [popout()],
+  // ...
+});
+
+// Saca un grupo, o un panel, a una ventana del navegador.
+dock.moveGroup(groupId, { position: 'window', popout: true });
+dock.movePanel('camara-7', {
+  position: 'window',
+  popout: true,
+  bounds: { x: 1980, y: 80, width: 800, height: 600 },
+});
+
+// Una ventana que flota sale del dock y, después, vuelve.
+const [first] = dock.windows;
+dock.updateWindow(first.id, { popout: true });
+dock.updateWindow(first.id, { popout: false, x: 40, y: 40 });
+```
+
+| Gesto | Qué pasa |
+| --- | --- |
+| Soltar una pestaña o una cabecera fuera de la ventana del navegador | Sale a una popout, bajo el puntero, con el tamaño que tenía su grupo. |
+| Arrastrar una pestaña o una cabecera de una popout hasta el dock, o al revés | Lo de siempre: va a donde se suelte, y la ventana en la que caería enseña el sitio. |
+| Cerrar la ventana del navegador | Sus paneles no se cierran: vuelven al dock, en una ventana flotante. |
+| Mover la ventana del navegador, o cambiarle el tamaño | El layout apunta dónde ha quedado. |
+
+- Las medidas de una popout son de pantalla: `x` e `y` son la esquina de la
+  ventana del navegador, y `width` y `height`, el tamaño de su interior.
+  Pueden ser negativas, como en una pantalla a la izquierda de la principal.
+  El navegador las ajusta si la ventana no cabe donde se pide, y el layout
+  conserva las que se pidieron.
+- El plugin apunta en el layout dónde deja el usuario cada ventana cuando la
+  mueve o le cambia el tamaño, así que al guardarlo y cargarlo se abren donde
+  estaban. `onDidLayoutChange` avisa de esos cambios como de cualquier otro.
+- El navegador solo deja abrir una ventana durante un gesto del usuario, un
+  clic o una tecla, y una por gesto. La que no se puede abrir espera flotando
+  en el dock y sale con el siguiente gesto en la página: es lo que pasa con
+  las de un layout que se carga al arrancar. Si ni con un gesto se abre,
+  porque el navegador bloquea las ventanas emergentes de la página, deja de
+  ser popout y se queda flotando.
+- Cerrar la ventana del navegador devuelve lo que tenía a una ventana
+  flotante, centrada en el dock. Para cerrar sus paneles están los métodos
+  de siempre: `removePanel` y `removeGroup`.
+- Al salir de la página, o al recargarla, sus popout se cierran: lo que
+  pintan es de la página. El layout no cambia, así que el que se haya
+  guardado las vuelve a abrir.
+- Sin el plugin, una ventana con `popout: true` flota sobre el dock como las
+  demás: un layout guardado con popout se carga en cualquier parte.
+- Dentro de una popout todo funciona igual: se parte en varios grupos, sus
+  sashes se arrastran y sus pestañas se manejan con el teclado. Un
+  [grupo maximizado](#maximizar-un-grupo) ocupa su ventana del navegador, sin
+  tapar el dock.
+- Lo que ya es todo lo que hay en una popout no sale a otra al soltarlo
+  fuera: esa ventana se mueve por su barra de título.
+- `canDrop` también decide sobre las popout nuevas: el comando que recibe
+  lleva `target.popout === true`.
+- Con el plugin `floating`, una popout no lleva asas y su cabecera arrastra
+  el grupo en lugar de mover la ventana. Lo que se arrastra con Mayús desde
+  una popout hasta el dock se queda flotando en él.
+
+| Opción | Qué hace | Por defecto |
+| --- | --- | --- |
+| `width`, `height` | Tamaño de la ventana que se abre al soltar fuera algo que aún no está pintado, como un panel nuevo. | `600`, `400` |
+| `title` | Función que recibe la ventana del layout y devuelve el título de la del navegador. | El título del panel a la vista en su primer grupo |
+| `onOpen` | Se llama con cada ventana del navegador recién abierta, ya con sus estilos y sus paneles, y con la ventana del layout. | Nada |
+
+```js
+popout({
+  title: (layoutWindow) => `Cámaras · ${layoutWindow.id}`,
+  onOpen: (popup) => {
+    popup.document.body.classList.add('segunda-pantalla');
+  },
+});
+```
+
+El contenido de un panel no se crea de nuevo al salir a una popout ni al
+volver: su elemento pasa al documento de esa ventana con todo su estado, y el
+componente se entera con `setDocument(document)`. Pero cambia de documento, y
+hay contenido que lo nota:
+
+- Un `<iframe>` se recarga y un `<video>` puede cortarse: lo hace el
+  navegador al cambiar un nodo de documento.
+- El código que busca en `document`, o que añade algo a `document.body`,
+  como un menú o un diálogo, sigue trabajando en la página. Dentro de un
+  panel hay que usar `element.ownerDocument` y su `defaultView`.
+- Las cabeceras, las pestañas y las propias, se crean de nuevo en la
+  ventana, como al pasar a una flotante.
+
+La ventana se abre en blanco. El plugin la viste como la página y la mantiene
+así mientras está abierta:
+
+| Qué lleva | De dónde sale |
+| --- | --- |
+| Las hojas de estilo | Una copia de cada `<link rel="stylesheet">` y cada `<style>` de la página, de los del shadow root en el que esté el dock y de las hojas adoptadas (`adoptedStyleSheets`). |
+| Los atributos de `<html>` y de `<body>` | Los de la página: `class`, `lang`, `dir`, `data-theme`... Los que atienden eventos (`onload`), no. |
+| El elemento en el que se pinta | Las clases del contenedor del dock y las variables CSS de su `style`. Ocupa la ventana entera. |
+| La raíz | `dock-root`, la `className` del dock y, además, `dock-popout`. |
+
+- Las variables `--dock-*` llegan a la popout si están en `:root`, en
+  `<body>`, en el contenedor del dock o en la `className` del dock. Las que
+  se definen en otro ancestro no llegan: ese elemento no existe allí. Lo
+  mismo pasa con los selectores que dependen de él.
+- No ve las reglas que se añaden por código a una hoja ya copiada
+  (`insertRule`) ni las hojas que se adoptan con la ventana ya abierta.
+- Lo que falte se le añade en `onOpen`.
+
+Lo que conviene saber:
+
+- Está probado en Edge, que es Chromium. En Firefox y en Safari no está
+  probado.
+- Mientras se arrastra, el puntero es de la ventana en la que se pulsó: donde
+  dos ventanas se pisan en la pantalla, gana esa.
+- El arrastre entre ventanas se guía por la posición del puntero en la
+  pantalla. Con el zoom del navegador distinto del 100 %, el sitio puede
+  quedar desplazado.
+- Mover una popout abierta con `updateWindow` cambia el layout, pero no mueve
+  la ventana del navegador.
+
 ### Maximizar un grupo
 
 Un grupo maximizado ocupa todo el dock y tapa lo demás: los otros grupos, los
@@ -497,6 +644,8 @@ dock.restoreGroup(); // lo devuelve a su sitio
 - Vale igual para un grupo de una ventana flotante: la ventana se pinta con
   el tamaño del dock y, al restaurarla, vuelve a su sitio y a su tamaño, que
   no han cambiado.
+- En una [ventana popout](#ventanas-popout), el grupo maximizado ocupa su
+  ventana del navegador y el dock sigue a la vista.
 - Lo que queda tapado no se desmonta. El contenido de los paneles no se
   recarga ni pierde su estado: recibe `setVisible(false)` y, al volver,
   `setVisible(true)`.
@@ -549,6 +698,108 @@ function CabeceraCamara({ group, dock }) {
 }
 ```
 
+### Teclado y accesibilidad
+
+El dock se maneja sin puntero. El core trae lo que hace falta para llegar a
+todo y para que un lector de pantalla lo entienda. Mover los paneles con
+atajos, lo que el puntero hace arrastrando, lo pone el plugin `keyboard`.
+
+Lo que trae el core:
+
+| Con el foco en | Tecla | Qué pasa |
+| --- | --- | --- |
+| Una pestaña | `←` `→` | El foco pasa a la pestaña de al lado, y da la vuelta al llegar al final. No cambia el panel a la vista. |
+| Una pestaña | `Inicio` `Fin` | El foco pasa a la primera pestaña o a la última. |
+| Una pestaña | `Intro` o `Espacio` | Pone su panel a la vista. |
+| Una pestaña | `Supr` | Cierra su panel. El foco pasa a la pestaña que ocupa su sitio. |
+| Un sash | Las flechas de su eje | Lo mueve 16 px. |
+| Un sash | `Inicio` `Fin` | Lo lleva a un tope o al otro. |
+
+- Cada tira de pestañas es una sola parada del tabulador: la pestaña del
+  panel a la vista. A las demás se llega con las flechas. El botón de cerrar
+  no es una parada: para eso está `Supr`.
+- Donde se escribe de derecha a izquierda (`direction: rtl`), las flechas
+  de las pestañas van al revés, como la tira.
+- La tira no atiende las teclas con Ctrl, Alt, Mayús o Meta: quedan para los
+  atajos del plugin y de la aplicación.
+- Si con la última pestaña se va el grupo, el foco pasa al grupo que queda
+  activo: a su pestaña o, si no tiene, a su contenido.
+- Cada sash que se puede mover es una parada del tabulador. Dice su posición
+  en `aria-valuenow`, de 0 a 100 entre sus topes, y su nombre es
+  `labels.resize`. Con `locked`, o entre grupos de tamaño fijo, sale
+  del orden del tabulador.
+- El foco se ve: un contorno de color `--dock-accent` en la pestaña o en el
+  contenido, y en el sash, su línea, como al pasar el ratón.
+- Para un lector de pantalla, la tira es un `tablist`, cada pestaña un
+  `tab` y el contenido de cada panel un `tabpanel` con el título del
+  panel como nombre. La pestaña a la vista señala su contenido con
+  `aria-controls`.
+- `dock.contentId(panelId)` da el `id` del elemento que envuelve el
+  contenido de un panel. No cambia mientras el panel exista, lo muevas a
+  donde lo muevas, y vale aunque el contenido aún no se haya creado.
+- El teclado de una cabecera propia es de quien la escribe: sus botones son
+  paradas del tabulador como en cualquier página.
+
+Los atajos los pone el plugin `keyboard`, que pesa 2,2 KB gzip:
+
+```js
+import { createDock } from '@chinampa/core';
+import { keyboard } from '@chinampa/core/keyboard';
+
+const dock = createDock(container, {
+  plugins: [keyboard()],
+  // ...
+});
+```
+
+| Atajo | Qué hace | Nombre |
+| --- | --- | --- |
+| `F6` | Lleva el foco al grupo siguiente: a su pestaña a la vista o, si no tiene pestañas, a su contenido. | `focusNext` |
+| `Mayús+F6` | Al grupo anterior. | `focusPrevious` |
+| `Tab` | Desde una pestaña, lleva el foco al contenido de su grupo. | `content` |
+| `Mayús+Tab` | Desde el contenido, de vuelta a su pestaña. | `header` |
+| `Mayús+flecha` | Mueve el panel hacia ese lado: dentro de su tira de pestañas, al grupo vecino o, si no hay vecino, a un hueco nuevo. | `move` |
+| `Ctrl+Mayús+flecha` | Saca el panel a un hueco nuevo a ese lado de su grupo. | `split` |
+| `Mayús+Intro` | [Maximiza](#maximizar-un-grupo) el grupo del panel, o lo devuelve a su sitio. | `maximize` |
+| `Escape` | Devuelve a su sitio el grupo maximizado. | `restore` |
+| `Alt+Intro` | Saca el panel a una [ventana flotante](#ventanas-flotantes) o, si ya está en una, lo devuelve al layout. | `float` |
+| `Alt+flecha` | Mueve 16 px la ventana en la que está el panel. | `moveWindow` |
+| `Alt+Mayús+flecha` | Le cambia el tamaño a esa ventana. | `resizeWindow` |
+
+- `F6` y `Mayús+F6` valen con el foco en cualquier parte del dock. Los
+  demás, con el foco en una pestaña, en otra parte de la cabecera de un grupo
+  o en el envoltorio del contenido de un panel, que es adonde lo llevan
+  `F6` y `Tab`. Con el foco dentro del contenido no hacen nada: ahí las
+  teclas son del contenido, y un campo de texto usa `Mayús+flecha` para
+  seleccionar.
+- Actúan sobre el panel de la pestaña que tiene el foco o, desde otra parte
+  de la cabecera o desde el contenido, sobre el que está a la vista.
+- Después de cada atajo el foco sigue al panel: el siguiente actúa sobre el
+  mismo, y un lector de pantalla dice dónde está.
+- `Mayús+flecha` elige el vecino por lo que se ve: el grupo más cercano por
+  ese lado y, entre varios, con el que más linda. Con un grupo que
+  [intercambia en lugar de apilar](#arrastrar-y-soltar), el panel cambia de
+  sitio con el suyo: así se reordena un mosaico de cámaras.
+- Mover respeta lo mismo que arrastrar: la opción `canDrop`, y nada se mueve
+  con `dragAndDrop: false`. Con `locked`, las ventanas no cambian de
+  tamaño.
+- No necesita los otros plugins: maximizar y las ventanas son del core.
+- Cada atajo se cambia o, con `null`, se quita:
+  `keyboard({ keys: { focusNext: 'Ctrl+F6', float: null } })`. Una
+  combinación son los modificadores (`Ctrl`, `Alt`, `Shift`,
+  `Meta`) y, al final, la tecla con el nombre de `KeyboardEvent.key`. En
+  los cuatro que llevan flecha se dan solo los modificadores:
+  `{ move: 'Ctrl+Alt' }`.
+- Conviene revisarlos: alguno puede chocar con los del navegador o del
+  sistema. `Alt+←` es «atrás» en muchos navegadores, y el plugin solo se
+  queda una tecla cuando hace algo con ella.
+- Las teclas no salen de un iframe: con el foco dentro de uno, los atajos no
+  llegan al dock.
+- Valen también dentro de una [ventana popout](#ventanas-popout): `F6` pasa
+  por sus grupos, y `Alt+Intro` devuelve el panel al dock. Una popout no se
+  mueve ni cambia de tamaño con los atajos: eso es del sistema.
+- Un dock que está dentro de un panel de otro atiende sus propias teclas.
+
 ### Plugins
 
 Un plugin es una función que recibe el dock y los puntos por los que se
@@ -567,21 +818,26 @@ dock.use(dockRight);
 | --- | --- |
 | `dock` | El dock, con toda su API. |
 | `size` | Tamaño del dock, `{ width, height }`. Es cero mientras no lo tiene. |
-| `decorateWindows(decorator)` | Añade algo al marco de cada ventana flotante, a las que hay y a las que vengan. `decorator` recibe `{ id, element, rect, minimumSize }`, y lo que devuelve se libera cuando la ventana desaparece. |
-| `addDropResolver(resolver)` | Decide dónde cae lo que se arrastra, antes que el dock. `resolver` recibe `{ source, state, x, y, shiftKey }` y devuelve `{ key, target }`, o nada para que decida el dock. |
+| `decorateWindows(decorator)` | Añade algo al marco de cada ventana, a las que hay y a las que vengan. `decorator` recibe `{ id, element, rect, minimumSize, hosted }`, y lo que devuelve se libera cuando la ventana desaparece. `hosted` es `true` en la que se pinta fuera del dock, como una popout: desde dentro ni se mueve ni cambia de tamaño. |
+| `decorateRoots(decorator)` | Añade algo a cada raíz en la que pinta el dock: la suya, `dock.element`, y la de cada ventana que se pinta fuera, las que hay y las que vengan. Es donde van los listeners de los gestos que valen en todas: los eventos de otro documento no llegan a `dock.element`. |
+| `hostWindow(windowId, container)` | Pinta una ventana del layout dentro de `container`, que puede ser de otro documento, en lugar de flotando sobre el dock. Devuelve `{ element, layout(width, height), dispose() }`; con `dispose()`, la ventana vuelve al dock. Es con lo que `popout` pinta en la ventana del navegador que abre. |
+| `addDropResolver(resolver, options?)` | Decide dónde cae lo que se arrastra, antes que el dock. `resolver` recibe `{ source, state, x, y, screenX, screenY, shiftKey, windowId }` y devuelve `{ key, target }`, o nada para que decida el dock. `windowId` solo viene cuando el puntero está sobre una ventana que se pinta fuera. Con `{ outside: true }` se le pregunta solo cuando el puntero está fuera de todas las ventanas del navegador en las que pinta el dock, que es donde el dock no deja soltar. |
+| `resolveDrop(source, target?)` | El comando con el que `source` (`{ panelId }`, `{ groupId }` o `{ panel }`, uno nuevo) iría a `target`, como si se arrastrara hasta allí y se soltara: en el centro de un grupo que intercambia es un intercambio, y la última palabra la tiene `canDrop`. `undefined` si no se puede, o si `dragAndDrop` es `false`. Es con lo que se mueve algo con otro gesto, como el teclado, sin saltarse lo que el dock permite. |
+| `rectOf(groupId)` | El hueco de un grupo que está a la vista, `{ x, y, width, height }`, en píxeles desde la esquina del dock o, si su ventana se pinta fuera, desde la de esa ventana. `undefined` si no lo está o si el dock aún no tiene tamaño. |
 | `onError` | El canal de errores del dock, para el código ajeno que llame el plugin. |
 
 - Lo que devuelve el plugin, si devuelve algo con `dispose()`, se libera al
-  desmontar el dock. `decorateWindows` y `addDropResolver` devuelven lo que
-  hay que liberar para retirarlos.
+  desmontar el dock. `decorateWindows`, `decorateRoots` y `addDropResolver`
+  devuelven lo que hay que liberar para retirarlos.
 - `target` es un destino como los de `movePanel`. `key` le pone nombre:
   mientras no cambie, `canDrop` no se vuelve a consultar aunque `target` siga
   al puntero.
 - Un plugin que falla, al instalarse o después, avisa a `onError` y el dock
   sigue funcionando.
 - El core solo trae lo que usa todo el mundo. Lo demás va en plugins, cada
-  uno en su entrada del paquete (`@chinampa/core/<nombre>`). Por ahora hay
-  dos: [`floating`](#ventanas-flotantes) y [`maximize`](#maximizar-un-grupo).
+  uno en su entrada del paquete (`@chinampa/core/<nombre>`). Hay cuatro:
+  [`floating`](#ventanas-flotantes), [`maximize`](#maximizar-un-grupo),
+  [`keyboard`](#teclado-y-accesibilidad) y [`popout`](#ventanas-popout).
 
 ### Opciones del dock
 
@@ -595,7 +851,7 @@ dock.use(dockRight);
 | `dragAndDrop` | Permite arrastrar paneles y grupos. También es `dock.dragAndDrop`. | `true` |
 | `canDrop` | Decide dónde se puede soltar lo que se arrastra. | En cualquier sitio |
 | `minimumGroupWidth`, `minimumGroupHeight` | Tamaño mínimo de los grupos que no traen el suyo, en píxeles. | `100`, `80` |
-| `labels` | Textos del dock. Hoy, `{ close }`. | `{ close: 'Cerrar' }` |
+| `labels` | Textos del dock: `close`, lo que dice el botón de cerrar una pestaña, y `resize`, el nombre de los sashes para un lector de pantalla. Los que falten se quedan como están. | `{ close: 'Cerrar', resize: 'Cambiar tamaño' }` |
 | `plugins` | [Plugins](#plugins) que se instalan al crear el dock, en orden. | Ninguno |
 | `className` | Clases CSS adicionales para el elemento raíz. | Ninguna |
 | `onError` | Recibe los errores de componentes, cabeceras propias, `canDrop`, plugins y listeners de los eventos. | Se relanzan como errores no capturados |
@@ -659,6 +915,9 @@ new ResizeObserver(() => {
 - Al arrastrar un sash, cuando una vista llega a su límite sigue cediendo la
   siguiente.
 - `splitview.locked = true` impide arrastrar los sashes, para layouts fijos.
+- Los sashes se mueven también con el teclado: las flechas de su eje,
+  `Inicio` y `Fin`. La opción `sashLabel` les da nombre para un lector de
+  pantalla.
 - `splitview.onDidUserResize(listener)` avisa cuando el usuario cambia los
   tamaños.
 
@@ -715,17 +974,18 @@ model.fromJSON(JSON.parse(localStorage.getItem('layout')));
 | `maximizeGroup` | Maximiza un grupo: le da el foco y lo deja como el único a la vista. El árbol no cambia. |
 | `restoreGroup` | Devuelve a su sitio el grupo maximizado. |
 | `setSizes` | Fija el reparto del espacio entre los hijos de una rama. |
-| `updateWindow` | Mueve una ventana flotante o le cambia el tamaño. |
+| `updateWindow` | Mueve una ventana, le cambia el tamaño o la hace popout. |
 | `load` | Sustituye el layout entero. |
 
 El destino de `addPanel`, `movePanel` y `moveGroup` va en
 `target: { groupId, position, index }`, con el mismo significado que en los
 [métodos del dock](#api-del-dock). Para las
 [ventanas flotantes](#ventanas-flotantes) admite además `position: 'window'`
-con `bounds`, y `windowId`.
+con `bounds` y, para las [popout](#ventanas-popout), `popout`; y `windowId`.
 
 El estado es `{ root, windows, activeGroupId, maximizedGroupId }`: el árbol
-principal y, encima, las ventanas, cada una con su propio árbol en `root`.
+principal y, encima, las ventanas, cada una con su propio árbol en `root`,
+sus medidas y, si es una popout, `popout: true`.
 `maximizedGroupId` es `null` o el id del grupo con el foco: un
 [grupo maximizado](#maximizar-un-grupo) deja de estarlo en cuanto el foco
 pasa a otro.
@@ -751,7 +1011,8 @@ un comando sin tocar ningún modelo.
 El JSON de un layout lleva `version: 1`, la versión del formato. Las opciones
 que se añadan al formato serán opcionales, así que un layout guardado hoy se
 seguirá cargando: las ventanas flotantes llegaron así, en la clave `windows`,
-y el grupo maximizado, en `maximizedGroupId`. Si algún día el formato cambia
+el grupo maximizado, en `maximizedGroupId`, y las ventanas popout, en la
+clave `popout` de cada ventana. Si algún día el formato cambia
 de forma incompatible, la versión subirá y el paquete sabrá leer las
 anteriores. Un layout con una
 versión que el paquete no conoce se rechaza con `invalid-layout`.
@@ -830,6 +1091,8 @@ new ResizeObserver(() => {
 - Pulsar dentro de un grupo, o llevarle el foco con el teclado, despacha
   `setActiveGroup`.
 - `grid.locked = true` impide arrastrar los sashes, para layouts fijos.
+- Los sashes se mueven también con el teclado, y la opción `sashLabel` les
+  da nombre para un lector de pantalla. El dock les pone `labels.resize`.
 - `grid.onDidRender(listener)` avisa después de cada pintado, con el estado
   pintado, el rectángulo de cada grupo y el tamaño del grid.
 - `grid.layoutOf(state)` calcula los rectángulos que tendría otro estado con
@@ -902,7 +1165,7 @@ export function App() {
 | `canDrop` | Decide [dónde se puede soltar](#arrastrar-y-soltar) lo que se arrastra. | Sí |
 | `minimumGroupWidth`, `minimumGroupHeight` | Tamaño mínimo de los grupos que no traen el suyo. | No |
 | `labels` | Textos del dock. | No |
-| `plugins` | [Plugins](#plugins) del dock, como `floating()` de `@chinampa/core/floating` o `maximize()` de `@chinampa/core/maximize`. | No |
+| `plugins` | [Plugins](#plugins) del dock, como `floating()` de `@chinampa/core/floating`, `maximize()` de `@chinampa/core/maximize`, `keyboard()` de `@chinampa/core/keyboard` o `popout()` de `@chinampa/core/popout`. | No |
 | `onLayoutChange` | Ha cambiado algo del layout. Recibe `{ state, previous, command }`. | Sí |
 | `onAddPanel`, `onRemovePanel` | Un panel ha entrado en el dock o ha salido. Reciben `{ panel }`. | Sí |
 | `onActivePanelChange` | El panel activo es otro. Recibe `{ panel, previous }`. | Sí |
@@ -914,9 +1177,11 @@ montar el dock de nuevo, con otra `key`: es otro dock, que empieza con su
 
 ### Componentes de panel y de cabecera
 
-El componente de un panel recibe `{ panel, dock, visible }`, y el de una
-cabecera, `{ group, dock }`. `panel` y `group` son los datos inmutables del
-layout: cuando cambian, llega otro objeto y el componente se vuelve a pintar.
+El componente de un panel recibe `{ panel, dock, visible, ownerDocument }`, y
+el de una cabecera, `{ group, dock }`. `panel` y `group` son los datos
+inmutables del layout: cuando cambian, llega otro objeto y el componente se
+vuelve a pintar. `ownerDocument` es el documento en el que está pintado el
+panel: el de la página o el de su [ventana popout](#ventanas-popout).
 
 ```jsx
 function CabeceraCamara({ group, dock }) {
@@ -937,11 +1202,17 @@ const HEADERS = { camera: { component: CabeceraCamara, swap: true } };
 
 - El componente se monta la primera vez que su panel se ve y sigue montado
   mientras el panel exista, también detrás de otra pestaña o tapado por un
-  grupo maximizado. Moverlo a otro grupo o a una ventana flotante, mover su
-  grupo o cargar un layout que lo conserva no lo desmonta.
+  grupo maximizado. Moverlo a otro grupo, a una ventana flotante o a una
+  popout, mover su grupo o cargar un layout que lo conserva no lo desmonta.
+- En una ventana popout sigue en el árbol de React de la página, con su
+  estado y su contexto, pero su DOM está en otro documento. Lo que dependa
+  del documento usa `ownerDocument`: un listener de teclado, un portal a
+  `ownerDocument.body` para un menú, o `ownerDocument.defaultView` en lugar
+  de `window`.
 - El componente de una cabecera propia sí se monta de nuevo cuando su grupo
-  entra en una ventana flotante o sale de ella. Lo que tenga que sobrevivir
-  va en el panel o en el estado de la aplicación.
+  entra en una ventana, flotante o popout, o sale de ella. Lo que tenga que
+  sobrevivir va en el panel o en el estado de la aplicación. Para saber en
+  qué documento está, lee `ownerDocument` de uno de sus elementos.
 - Ocupa todo su hueco sin pedirlo. Si su contenido no cabe, pon
   `overflow: auto` en su elemento raíz.
 - Define los componentes fuera del que pinta `<Dock>`. Uno creado en cada
@@ -1028,8 +1299,8 @@ dock o en un elemento concreto (un grupo, un splitview):
 | `--dock-sash-size` | Grosor de la zona de agarre entre vistas | `8px` |
 | `--dock-separator-size` | Grosor de la línea visible entre vistas | `1px` |
 | `--dock-separator-color` | Color de esa línea | `#d0d7de` |
-| `--dock-sash-active-size` | Grosor de la línea al pasar el ratón o arrastrar | `3px` |
-| `--dock-sash-active-color` | Color de la línea al pasar el ratón o arrastrar | `#0969da` |
+| `--dock-sash-active-size` | Grosor de la línea al pasar el ratón, al arrastrar o con el foco del teclado | `3px` |
+| `--dock-sash-active-color` | Color de la línea en esos mismos casos | `#0969da` |
 | `--dock-gap` | Separación entre grupos | `0px` |
 | `--dock-header-height` | Alto de la cabecera de un grupo | `32px` |
 | `--dock-header-bg` | Fondo de la cabecera | `#f6f8fa` |
@@ -1051,11 +1322,15 @@ El dock recoloca el contenido por su cuenta cuando estas variables cambian.
 Si hace falta relleno alrededor del dock, va en su contenedor, no en
 `.dock-root`.
 
+A una [ventana popout](#ventanas-popout) solo le llegan las variables que
+están en `:root`, en `<body>`, en el contenedor del dock o en su `className`:
+los demás ancestros del dock no existen en ella.
+
 Clases CSS, por si las variables no bastan:
 
 | Clase | Dónde |
 | --- | --- |
-| `dock-root` | Elemento raíz del dock. Con `dock-maximized` mientras hay un [grupo maximizado](#maximizar-un-grupo). |
+| `dock-root` | Elemento raíz del dock, y el de cada [ventana popout](#ventanas-popout), que lleva además `dock-popout`. Con `dock-maximized` mientras tiene dentro el [grupo maximizado](#maximizar-un-grupo). |
 | `dock-grid` | Reparto de los grupos. Con `dock-grid-locked` si está bloqueado. |
 | `dock-grid-cell` | Hueco de un grupo. Lleva el id en `data-group-id`. |
 | `dock-grid-cell-active` | Hueco del grupo que tiene el foco. |
@@ -1067,7 +1342,7 @@ Clases CSS, por si las variables no bastan:
 | `dock-tabs` | Tira de pestañas. |
 | `dock-tab` | Pestaña. Lleva el id del panel en `data-panel-id`. Con `dock-tab-active` si su panel está a la vista. Dentro, `dock-tab-title` y `dock-tab-close`. |
 | `dock-panels` | Capa con el contenido de todos los paneles. |
-| `dock-panel` | Envoltorio del contenido de un panel. Lleva el id en `data-panel-id`. Con `dock-panel-hidden` mientras no se ve. |
+| `dock-panel` | Envoltorio del contenido de un panel. Lleva el id en `data-panel-id`. Con `dock-panel-hidden` mientras no se ve. Es el `tabpanel` de su pestaña y admite el foco. |
 | `dock-panel-missing` | Contenido de un panel cuyo componente no está registrado. |
 | `dock-dragging` | En `dock-root`, mientras se arrastra un panel o un grupo. |
 | `dock-window` | Marco de una ventana flotante. Lleva el id en `data-window-id`, y `dock-window-active` si tiene el grupo con el foco. Dentro, su propio `dock-grid`. Con `dock-window-maximized` si tiene el grupo maximizado y ocupa todo el dock, y con `dock-window-hidden` si la tapa el de otro árbol. |

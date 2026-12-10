@@ -562,3 +562,423 @@ describe('WindowLayer con un grupo maximizado', () => {
     expect(layer.rectOf(applyCommand(model.state, { type: 'maximizeGroup', groupId: 'a' }), 'a')).toBeUndefined();
   });
 });
+
+describe('WindowLayer con una ventana fuera del dock', () => {
+  /** @param {HTMLElement} element @param {string} name */
+  const has = (element, name) => element.classList.contains(name);
+
+  /**
+   * Pinta una ventana en la raíz de otro documento, como hace una popout.
+   *
+   * @param {WindowLayer} layer
+   * @param {string} windowId
+   * @param {[number, number] | null} [size] Tamaño de la raíz; `null` para no
+   *   dárselo todavía.
+   */
+  function hostWindow(layer, windowId, size = [500, 400]) {
+    const otherDocument = document.implementation.createHTMLDocument('popout');
+    const root = otherDocument.body.appendChild(otherDocument.createElement('div'));
+    const panels = root.appendChild(otherDocument.createElement('div'));
+    /** Id de grupo → su vista. @type {Map<string, ReturnType<typeof createView>>} */
+    const views = new Map();
+    const createGroupView = vi.fn((/** @type {GroupNode} */ node) => {
+      const view = createView();
+      views.set(node.id, view);
+      return view;
+    });
+
+    const hosted = layer.host(windowId, { element: root, panels, createGroupView });
+    if (size) hosted.layout(size[0], size[1]);
+
+    /** El marco de la ventana, si está en esta raíz. */
+    const frame = () => /** @type {HTMLElement | null} */ (root.querySelector(':scope > .dock-window'));
+    return { hosted, root, panels, views, createGroupView, otherDocument, frame };
+  }
+
+  describe('marco', () => {
+    it('pasa a la raíz que se le da, delante de su capa de paneles', () => {
+      const { layer, container } = setup();
+
+      const { root, panels, otherDocument } = hostWindow(layer, 'w2');
+
+      expect([...root.children].map((child) => child.className)).toEqual(['dock-window', '']);
+      expect(root.lastElementChild).toBe(panels);
+      expect(root.firstElementChild?.getAttribute('data-window-id')).toBe('w2');
+      expect(root.firstElementChild?.ownerDocument).toBe(otherDocument);
+      expect(cellIds(root)).toEqual(['c', 'd']);
+      expect(container.querySelector('[data-window-id="w2"]')).toBeNull();
+      expect(layer.size).toBe(2);
+    });
+
+    it('estrena marco, con las vistas que crea su raíz', () => {
+      const { layer, views, createGroupView } = setup();
+      createGroupView.mockClear();
+      const before = [views.get('c'), views.get('d')];
+
+      const hosted = hostWindow(layer, 'w2');
+
+      for (const view of before) expect(view?.dispose).toHaveBeenCalledOnce();
+      expect(hosted.createGroupView.mock.calls.map(([node]) => node.id)).toEqual(['c', 'd']);
+      expect(createGroupView).not.toHaveBeenCalled();
+      expect(hosted.frame()?.contains(hosted.views.get('c')?.element ?? null)).toBe(true);
+    });
+
+    it('ocupa su raíz entera, y no el sitio que dicen sus medidas', () => {
+      const { layer, model } = setup();
+
+      const { frame, views } = hostWindow(layer, 'w1');
+
+      expect(box(/** @type {HTMLElement} */ (frame()))).toEqual([0, 0, 500, 400]);
+      expect(views.get('b')?.layout).toHaveBeenLastCalledWith(500, 400);
+
+      model.dispatch({ type: 'updateWindow', windowId: 'w1', changes: { x: 300, width: 200 } });
+
+      expect(box(/** @type {HTMLElement} */ (frame()))).toEqual([0, 0, 500, 400]);
+    });
+
+    it('no tiene sitio hasta que la raíz tiene tamaño, y después lo sigue', () => {
+      const { layer } = setup();
+
+      const { hosted, frame } = hostWindow(layer, 'w1', null);
+      const element = /** @type {HTMLElement} */ (frame());
+
+      expect(element.style.width).toBe('');
+
+      hosted.layout(500, 400);
+      expect(box(element)).toEqual([0, 0, 500, 400]);
+
+      hosted.layout(640, 480);
+      expect(box(element)).toEqual([0, 0, 640, 480]);
+    });
+
+    it('no depende de que el dock tenga tamaño, ni lo sigue', () => {
+      const { layer, frame } = setup({ size: null });
+
+      const hosted = hostWindow(layer, 'w1');
+
+      expect(box(/** @type {HTMLElement} */ (hosted.frame()))).toEqual([0, 0, 500, 400]);
+      // La que sigue en el dock aún no tiene sitio.
+      expect(frame('w2').style.width).toBe('');
+
+      layer.layout(800, 600);
+
+      expect(box(/** @type {HTMLElement} */ (hosted.frame()))).toEqual([0, 0, 500, 400]);
+    });
+
+    it('lleva `dock-window-active` mientras tiene el grupo con el foco', () => {
+      const { layer, model } = setup();
+      const { frame } = hostWindow(layer, 'w1');
+
+      expect(has(/** @type {HTMLElement} */ (frame()), 'dock-window-active')).toBe(false);
+
+      model.dispatch({ type: 'setActiveGroup', groupId: 'b' });
+
+      expect(has(/** @type {HTMLElement} */ (frame()), 'dock-window-active')).toBe(true);
+    });
+
+    it('vale para una ventana que aún no existe: se pinta ahí en cuanto aparece', () => {
+      const { layer, model, container, createGroupView } = setup();
+      /** @type {import('../model/commands.js').LayoutCommand} */
+      const command = { type: 'movePanel', panelId: 'pa', target: { groupId: 'b', position: 'window' } };
+      const id = /** @type {string} */ (applyCommand(model.state, command).windows.at(-1)?.id);
+      const hosted = hostWindow(layer, id);
+      createGroupView.mockClear();
+
+      expect(hosted.frame()).toBeNull();
+
+      model.dispatch(command);
+
+      expect(hosted.frame()?.getAttribute('data-window-id')).toBe(id);
+      expect(box(/** @type {HTMLElement} */ (hosted.frame()))).toEqual([0, 0, 500, 400]);
+      expect(container.querySelector(`[data-window-id="${id}"]`)).toBeNull();
+      expect(createGroupView).not.toHaveBeenCalled();
+    });
+
+    it('si la ventana desaparece, su marco sale de la raíz', () => {
+      const { layer, model } = setup();
+      const { frame, views } = hostWindow(layer, 'w1');
+
+      model.dispatch({ type: 'removeGroup', groupId: 'b' });
+
+      expect(frame()).toBeNull();
+      expect(views.get('b')?.dispose).toHaveBeenCalledOnce();
+      expect(layer.size).toBe(1);
+    });
+
+    it('las demás siguen flotando sobre el dock', () => {
+      const { layer, frame } = setup();
+
+      hostWindow(layer, 'w2');
+
+      expect(box(frame('w1'))).toEqual([10, 20, 300, 200]);
+    });
+  });
+
+  describe('al liberarla', () => {
+    it('vuelve al dock, con las medidas de su ventana y un marco nuevo', () => {
+      const { layer, frame, views, createGroupView } = setup();
+      const hosted = hostWindow(layer, 'w1');
+      createGroupView.mockClear();
+
+      hosted.hosted.dispose();
+
+      expect(hosted.frame()).toBeNull();
+      expect(box(frame('w1'))).toEqual([10, 20, 300, 200]);
+      expect(hosted.views.get('b')?.dispose).toHaveBeenCalledOnce();
+      expect(createGroupView.mock.calls.map(([node]) => node.id)).toEqual(['b']);
+      expect(frame('w1').contains(views.get('b')?.element ?? null)).toBe(true);
+    });
+
+    it('hacerlo dos veces, o después de que desaparezca la ventana, no tiene efecto', () => {
+      const { layer, model, createGroupView } = setup();
+      const { hosted } = hostWindow(layer, 'w1');
+      model.dispatch({ type: 'removeGroup', groupId: 'b' });
+      createGroupView.mockClear();
+
+      hosted.dispose();
+      hosted.dispose();
+      hosted.layout(300, 300);
+
+      expect(createGroupView).not.toHaveBeenCalled();
+      expect(layer.size).toBe(1);
+    });
+
+    it('si se pide pintarla en otro sitio, el anterior deja de contar', () => {
+      const { layer } = setup();
+      const first = hostWindow(layer, 'w1');
+
+      const second = hostWindow(layer, 'w1', [320, 240]);
+
+      expect(first.frame()).toBeNull();
+      expect(box(/** @type {HTMLElement} */ (second.frame()))).toEqual([0, 0, 320, 240]);
+
+      first.hosted.layout(900, 900);
+      first.hosted.dispose();
+
+      expect(box(/** @type {HTMLElement} */ (second.frame()))).toEqual([0, 0, 320, 240]);
+    });
+  });
+
+  describe('consultas', () => {
+    it('`areas` no la cuenta: no flota sobre el dock', () => {
+      const { layer } = setup();
+
+      hostWindow(layer, 'w2');
+
+      expect(layer.areas.map((area) => area.windowId)).toEqual(['w1']);
+    });
+
+    it('`surfaces` da su raíz, con lo último que se ha pintado en ella', () => {
+      const { layer, model } = setup();
+      expect(layer.surfaces).toEqual([]);
+
+      const { root } = hostWindow(layer, 'w1');
+      const [surface] = layer.surfaces;
+
+      expect(layer.surfaces).toHaveLength(1);
+      expect(surface.element).toBe(root);
+      expect(surface.windowId).toBe('w1');
+      expect(surface.getRender()?.layout?.groups.get('b')).toEqual({ x: 0, y: 0, width: 500, height: 400 });
+
+      model.dispatch({ type: 'movePanel', panelId: 'pa', target: { groupId: 'b', position: 'right' } });
+
+      expect(surface.getRender()?.layout?.groups.get('b')).toEqual({ x: 0, y: 0, width: 250, height: 400 });
+    });
+
+    it('`surfaces` no da la raíz de una ventana que no existe', () => {
+      const { layer, model } = setup();
+      hostWindow(layer, 'w1');
+
+      model.dispatch({ type: 'removeGroup', groupId: 'b' });
+
+      expect(layer.surfaces).toEqual([]);
+    });
+
+    it('`collect` da sus huecos en coordenadas de su raíz, con la capa de esta', () => {
+      const { layer } = setup();
+      const { panels } = hostWindow(layer, 'w1');
+      /** @type {Map<string, Slot>} */
+      const slots = new Map();
+
+      layer.collect(slots);
+
+      expect(slots.get('b')).toEqual({ x: 0, y: 0, width: 500, height: 400, z: 11, layer: panels });
+      expect(slots.get('c')?.layer).toBeUndefined();
+    });
+
+    it('`rectOf` da el hueco de un grupo dentro de su raíz', () => {
+      const { layer, model } = setup();
+      hostWindow(layer, 'w1');
+      const state = applyCommand(model.state, {
+        type: 'movePanel',
+        panelId: 'pa',
+        target: { groupId: 'b', position: 'right' },
+      });
+
+      expect(layer.rectOf(model.state, 'b')).toEqual({ x: 0, y: 0, width: 500, height: 400 });
+      expect(layer.rectOf(state, /** @type {string} */ (state.activeGroupId))).toEqual({
+        x: 250,
+        y: 0,
+        width: 250,
+        height: 400,
+      });
+    });
+
+    it('`rectOf` no da nada mientras la raíz no tiene tamaño', () => {
+      const { layer, model } = setup();
+
+      hostWindow(layer, 'w1', null);
+
+      expect(layer.rectOf(model.state, 'b')).toBeUndefined();
+    });
+
+    it('`rectOf`, si se pide como si flotara, da el sitio que tendría la ventana en el dock', () => {
+      const { layer, model } = setup();
+      hostWindow(layer, 'w1');
+      const state = applyCommand(model.state, { type: 'updateWindow', windowId: 'w1', changes: { x: 40, y: 60 } });
+
+      expect(layer.rectOf(state, 'b', true)).toEqual({ x: 40, y: 60, width: 300, height: 200 });
+      // Y no cabe fuera del dock, ni por debajo de lo que piden sus grupos.
+      const far = applyCommand(model.state, {
+        type: 'updateWindow',
+        windowId: 'w1',
+        changes: { x: 5000, width: 10 },
+      });
+      expect(layer.rectOf(far, 'b', true)).toEqual({ x: 700, y: 20, width: 100, height: 200 });
+    });
+
+    it('`rectOf`, como si flotara, no da nada mientras el dock no tiene tamaño', () => {
+      const { layer, model } = setup({ size: null });
+      hostWindow(layer, 'w1');
+
+      expect(layer.rectOf(model.state, 'b', true)).toBeUndefined();
+    });
+  });
+
+  describe('decorate', () => {
+    it('el marco dice si la ventana se pinta fuera, y estrena decoración cada vez que cambia', () => {
+      const { layer } = setup();
+      /** @type {{ id: string, hosted: boolean, dispose: import('vitest').Mock }[]} */
+      const seen = [];
+      layer.decorate((frame) => {
+        const dispose = vi.fn();
+        seen.push({ id: frame.id, hosted: frame.hosted, dispose });
+        return { dispose };
+      });
+
+      const { hosted } = hostWindow(layer, 'w1');
+
+      expect(seen.map((item) => [item.id, item.hosted])).toEqual([
+        ['w1', false],
+        ['w2', false],
+        ['w1', true],
+      ]);
+      expect(seen[0].dispose).toHaveBeenCalledOnce();
+      expect(seen[1].dispose).not.toHaveBeenCalled();
+
+      hosted.dispose();
+
+      expect(seen.map((item) => item.hosted)).toEqual([false, false, true, false]);
+      expect(seen[2].dispose).toHaveBeenCalledOnce();
+    });
+
+    it('`rect` es su raíz entera', () => {
+      const { layer } = setup();
+      /** @type {WindowFrame[]} */
+      const frames = [];
+      const { hosted } = hostWindow(layer, 'w1', null);
+      layer.decorate((frame) => void frames.push(frame));
+      const frame = /** @type {WindowFrame} */ (frames.find((item) => item.id === 'w1'));
+
+      expect(frame.rect).toEqual({ x: 0, y: 0, width: 0, height: 0 });
+
+      hosted.layout(500, 400);
+
+      expect(frame.rect).toEqual({ x: 0, y: 0, width: 500, height: 400 });
+    });
+  });
+
+  describe('con un grupo maximizado', () => {
+    it('el del dock no la oculta, y sí a las que flotan', () => {
+      const { layer, model, frame } = setup();
+      const hosted = hostWindow(layer, 'w2');
+
+      model.dispatch({ type: 'maximizeGroup', groupId: 'a' });
+
+      expect(layer.maximizedOf(model.state)).toBe('a');
+      expect(has(frame('w1'), 'dock-window-hidden')).toBe(true);
+      expect(has(/** @type {HTMLElement} */ (hosted.frame()), 'dock-window-hidden')).toBe(false);
+      expect(has(hosted.root, 'dock-maximized')).toBe(false);
+      expect(cellIds(hosted.root)).toEqual(['c', 'd']);
+      expect(hosted.root.querySelectorAll('.dock-grid-cell-hidden')).toHaveLength(0);
+    });
+
+    it('el de una ventana que flota tampoco', () => {
+      const { layer, model, frame } = setup();
+      const hosted = hostWindow(layer, 'w2');
+
+      model.dispatch({ type: 'maximizeGroup', groupId: 'b' });
+
+      expect(has(frame('w1'), 'dock-window-maximized')).toBe(true);
+      expect(has(/** @type {HTMLElement} */ (hosted.frame()), 'dock-window-hidden')).toBe(false);
+      expect(hosted.root.querySelectorAll('.dock-grid-cell-hidden')).toHaveLength(0);
+    });
+
+    it('el suyo ocupa su raíz, que lleva `dock-maximized`, y no oculta nada del dock', () => {
+      const { layer, model, frame } = setup();
+      const hosted = hostWindow(layer, 'w2');
+
+      model.dispatch({ type: 'maximizeGroup', groupId: 'c' });
+
+      const [c, d] = /** @type {HTMLElement[]} */ ([...hosted.root.querySelectorAll('.dock-grid-cell')]);
+      expect(box(c)).toEqual([0, 0, 500, 400]);
+      expect(has(c, 'dock-grid-cell-maximized')).toBe(true);
+      expect(has(d, 'dock-grid-cell-hidden')).toBe(true);
+      expect(has(hosted.root, 'dock-maximized')).toBe(true);
+      expect(has(/** @type {HTMLElement} */ (hosted.frame()), 'dock-window-maximized')).toBe(true);
+      // En el dock no cuenta.
+      expect(layer.maximizedOf(model.state)).toBeNull();
+      expect(has(frame('w1'), 'dock-window-hidden')).toBe(false);
+      expect(layer.areas.map((area) => area.windowId)).toEqual(['w1']);
+
+      model.dispatch({ type: 'restoreGroup' });
+
+      expect(has(hosted.root, 'dock-maximized')).toBe(false);
+      expect(has(d, 'dock-grid-cell-hidden')).toBe(false);
+    });
+
+    it('`rectOf` da su raíz entera para él, y a los del dock, su sitio de siempre', () => {
+      const { layer, model } = setup();
+      hostWindow(layer, 'w2');
+      const state = applyCommand(model.state, { type: 'maximizeGroup', groupId: 'c' });
+
+      expect(layer.rectOf(state, 'c')).toEqual({ x: 0, y: 0, width: 500, height: 400 });
+      expect(layer.rectOf(state, 'd')).toBeUndefined();
+      expect(layer.rectOf(state, 'b')).toEqual({ x: 10, y: 20, width: 300, height: 200 });
+    });
+
+    it('al volver al dock con su grupo maximizado, pasa a ocuparlo entero y la raíz deja de estarlo', () => {
+      const { layer, model, frame } = setup();
+      const hosted = hostWindow(layer, 'w2');
+      model.dispatch({ type: 'maximizeGroup', groupId: 'c' });
+
+      hosted.hosted.dispose();
+
+      expect(has(hosted.root, 'dock-maximized')).toBe(false);
+      expect(layer.maximizedOf(model.state)).toBe('c');
+      expect(box(frame('w2'))).toEqual([0, 0, 800, 600]);
+      expect(has(frame('w1'), 'dock-window-hidden')).toBe(true);
+    });
+  });
+
+  it('`dispose` quita también los marcos que están fuera', () => {
+    const { layer } = setup();
+    const { frame, views, hosted } = hostWindow(layer, 'w1');
+
+    layer.dispose();
+    hosted.dispose();
+
+    expect(frame()).toBeNull();
+    expect(views.get('b')?.dispose).toHaveBeenCalledOnce();
+  });
+});

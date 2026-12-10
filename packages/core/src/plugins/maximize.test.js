@@ -8,6 +8,7 @@ import { maximize } from './maximize.js';
 /** @typedef {import('../index.js').DockOptions} DockOptions */
 /** @typedef {import('../index.js').LayoutInput} LayoutInput */
 /** @typedef {import('../index.js').PanelContext} PanelContext */
+/** @typedef {import('../index.js').PluginContext} PluginContext */
 
 /** Docks creados en el test en curso. @type {Dock[]} */
 const docks = [];
@@ -360,5 +361,76 @@ describe('maximize', () => {
       expect(remove).toHaveBeenCalledWith('dblclick', expect.any(Function));
       expect(() => doubleClick(element)).not.toThrow();
     });
+  });
+});
+
+describe('maximize en una ventana que se pinta fuera del dock', () => {
+  /**
+   * El dock de siempre, con la ventana `w1` pintada por otro plugin en una
+   * raíz propia.
+   *
+   * @param {Document} [doc] Documento de esa raíz. Por defecto, el del dock.
+   */
+  function setupHosted(doc = document) {
+    /** @type {PluginContext | undefined} */
+    let received;
+    const result = setup({ plugins: [maximize(), (context) => void (received = context)] });
+    if (!received) throw new Error('El plugin no ha recibido su contexto');
+
+    const host = doc.body.appendChild(doc.createElement('div'));
+    const hosted = received.hostWindow('w1', host);
+    hosted.layout(500, 400);
+    const inner = /** @type {HTMLElement} */ (hosted.element.querySelector('.dock-tabs'));
+    return { ...result, hosted, inner };
+  }
+
+  it('un doble clic en la cabecera de su grupo lo maximiza, y otro lo restaura', () => {
+    const { dock, inner } = setupHosted();
+
+    doubleClick(inner);
+    expect(dock.maximizedGroup?.id).toBe('flota');
+
+    doubleClick(inner);
+    expect(dock.maximizedGroup).toBeUndefined();
+  });
+
+  it('también si su raíz está en otro documento', () => {
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    const { dock, inner } = setupHosted(/** @type {Document} */ (frame.contentDocument));
+
+    doubleClick(inner);
+
+    expect(dock.maximizedGroup?.id).toBe('flota');
+  });
+
+  it('con el puntero capturado, busca lo que hay debajo en el documento de su raíz', () => {
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    const doc = /** @type {Document} */ (frame.contentDocument);
+    const { dock, hosted, inner } = setupHosted(doc);
+    const elementFromPoint = vi.fn(() => inner);
+    Object.defineProperty(doc, 'elementFromPoint', { configurable: true, value: elementFromPoint });
+
+    doubleClick(/** @type {HTMLElement} */ (hosted.element.querySelector('.dock-window')));
+
+    expect(dock.maximizedGroup?.id).toBe('flota');
+    expect(elementFromPoint).toHaveBeenLastCalledWith(20, 10);
+  });
+
+  it('un clic en el dock y otro en la ventana no son un doble clic', () => {
+    const { dock, inner } = setupHosted();
+
+    doubleClick(header(dock, 'der'), inner);
+
+    expect(dock.maximizedGroup).toBeUndefined();
+  });
+
+  it('cuando la ventana deja de pintarse fuera, su raíz deja de escuchar', () => {
+    const { hosted } = setupHosted();
+    const remove = vi.spyOn(hosted.element, 'removeEventListener');
+
+    hosted.dispose();
+
+    expect(remove).toHaveBeenCalledWith('click', expect.any(Function), true);
+    expect(remove).toHaveBeenCalledWith('dblclick', expect.any(Function));
   });
 });

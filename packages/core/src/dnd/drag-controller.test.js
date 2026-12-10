@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { computeLayout } from '../grid/geometry.js';
 import { LayoutModel } from '../model/layout-model.js';
-import { getWindowOf } from '../model/layout.js';
+import { findWindow, getWindowOf } from '../model/layout.js';
 import { sketch } from '../model/testing.js';
 import { DragController } from './drag-controller.js';
 
@@ -10,6 +10,7 @@ import { DragController } from './drag-controller.js';
 /** @typedef {import('../model/serialize.js').LayoutInput} LayoutInput */
 /** @typedef {import('./drag-controller.js').DragGroupView} DragGroupView */
 /** @typedef {import('./drag-controller.js').DragSource} DragSource */
+/** @typedef {import('./drag-controller.js').DragSurface} DragSurface */
 
 /** Dónde está el dock dentro de la ventana, en los tests. */
 const ORIGIN = { x: 10, y: 20 };
@@ -127,11 +128,15 @@ function setup({ layout = twoGroups(), views = {}, ownerDocument = document, can
   const paint = () => ({ state: model.state, layout: layoutOf(model.state), width: WIDTH, height: HEIGHT });
   /** @type {GridRender | null} */
   let render = paint();
+  /** Raíces de las ventanas que se pintan fuera del dock. @type {DragSurface[]} */
+  const surfaces = [];
+  let windowRectOf = rectOf;
 
   const controller = new DragController({
     element,
     model,
     getRender: () => render,
+    getSurfaces: () => surfaces,
     layoutOf,
     getGroupView: (groupId) => ({
       hasHeader: true,
@@ -142,7 +147,7 @@ function setup({ layout = twoGroups(), views = {}, ownerDocument = document, can
       ...views[groupId],
     }),
     canDrop,
-    rectOf,
+    rectOf: (state, groupId, floating) => windowRectOf?.(state, groupId, floating),
   });
   controllers.push(controller);
   // Como el dock: cada cambio del modelo se pinta y el arrastre se entera.
@@ -219,6 +224,10 @@ function setup({ layout = twoGroups(), views = {}, ownerDocument = document, can
     shown,
     setRender: (/** @type {GridRender | null} */ value) => {
       render = value;
+    },
+    surfaces,
+    setRectOf: (/** @type {import('./drag-controller.js').DragHost['rectOf']} */ value) => {
+      windowRectOf = value;
     },
   };
 }
@@ -879,11 +888,28 @@ describe('DragController', () => {
       const source = { panelId: 'b' };
       press(source, 40, 10);
 
-      move(550, 300, { shiftKey: true });
-      expect(resolver).toHaveBeenLastCalledWith({ source, state: model.state, x: 550, y: 300, shiftKey: true });
+      move(550, 300, { shiftKey: true, screenX: 1560, screenY: 420 });
+      expect(resolver).toHaveBeenLastCalledWith({
+        source,
+        state: model.state,
+        x: 550,
+        y: 300,
+        screenX: 1560,
+        screenY: 420,
+        shiftKey: true,
+      });
+      expect(resolver.mock.lastCall?.[0]).not.toHaveProperty('windowId');
 
       move(560, 310);
-      expect(resolver).toHaveBeenLastCalledWith({ source, state: model.state, x: 560, y: 310, shiftKey: false });
+      expect(resolver).toHaveBeenLastCalledWith({
+        source,
+        state: model.state,
+        x: 560,
+        y: 310,
+        screenX: 0,
+        screenY: 0,
+        shiftKey: false,
+      });
     });
 
     it('se les pregunta en orden y vale el primero que propone', () => {
@@ -1339,6 +1365,596 @@ describe('DragController', () => {
 
       release(550, 300);
       expect(sketch(model.state)).toBe('H[(a*) >(c b*)]');
+    });
+  });
+});
+
+describe('DragController con más de una raíz', () => {
+  /**
+   * Tamaño de la raíz de la ventana, en los tests. Cabe a la derecha del dock
+   * dentro de la página de jsdom, que mide 1024 × 768.
+   */
+  const HOSTED = { width: 200, height: 140 };
+
+  /**
+   * `H[(a* b) (c*)]` y la ventana `w1`, con el grupo `pop`: `(d* e)`.
+   *
+   * @returns {LayoutInput}
+   */
+  const withWindow = () => ({
+    ...twoGroups(),
+    windows: [
+      {
+        id: 'w1',
+        x: 0,
+        y: 0,
+        width: 400,
+        height: 300,
+        root: { type: 'group', id: 'pop', panels: [{ id: 'd', title: 'Vídeo' }, { id: 'e' }] },
+      },
+    ],
+  });
+
+  /**
+   * Dock con la ventana `w1` pintada en su propia raíz, de 200 × 140.
+   *
+   * @param {Object} [options]
+   * @param {Document} [options.doc] Documento de esa raíz. Por defecto, el
+   *   del dock.
+   * @param {{ x: number, y: number }} [options.corner] Dónde está dentro de
+   *   su ventana.
+   * @param {Parameters<typeof setup>[0]} [options.dock]
+   */
+  function setupHosted({ doc = document, corner = { x: 815, y: 20 }, dock = {} } = {}) {
+    const result = setup({ layout: withWindow(), ...dock });
+    const { model, surfaces, setRectOf, controller } = result;
+
+    const root = doc.createElement('div');
+    doc.body.appendChild(root);
+    root.getBoundingClientRect = () => domRect(corner.x, corner.y, HOSTED.width, HOSTED.height);
+
+    /** @param {LayoutState} state */
+    const layoutOf = (state) => {
+      const tree = findWindow(state, 'w1')?.root;
+      return tree ? computeLayout(tree, HOSTED.width, HOSTED.height, () => ({})) : null;
+    };
+    /** @returns {GridRender} */
+    const paint = () => ({ state: model.state, layout: layoutOf(model.state), ...HOSTED });
+    let render = paint();
+    model.onDidChange(() => {
+      render = paint();
+    });
+    /** @type {DragSurface} */
+    const surface = { element: root, windowId: 'w1', getRender: () => render };
+    surfaces.push(surface);
+    // Como el dock: el hueco de un grupo de esa ventana cuenta desde su raíz.
+    setRectOf((state, groupId) =>
+      getWindowOf(state, groupId)?.id === 'w1' ? layoutOf(state)?.groups.get(groupId) : undefined,
+    );
+
+    /**
+     * Coordenadas, en la ventana de la raíz, de un punto de ella.
+     *
+     * @param {number} x
+     * @param {number} y
+     */
+    const inside = (x, y) => ({ clientX: corner.x + x, clientY: corner.y + y });
+
+    /**
+     * Pulsa dentro de la raíz de la ventana para arrastrar `source`.
+     *
+     * @param {DragSource} source
+     */
+    const pressInside = (source) => {
+      const handle = root.appendChild(doc.createElement('div'));
+      let started = false;
+      handle.addEventListener('pointerdown', (event) => {
+        started = controller.start(/** @type {PointerEvent} */ (event), source);
+      });
+      handle.dispatchEvent(
+        new PointerEvent('pointerdown', { pointerId: 1, button: 0, bubbles: true, ...inside(40, 10) }),
+      );
+      return started;
+    };
+
+    /** `[left, top, width, height]` de lo que se enseña en la raíz de la ventana. */
+    const shownInside = () => {
+      const found = /** @type {HTMLElement | null} */ (root.querySelector('.dock-drop-overlay'));
+      if (!found || found.hidden) return null;
+      return ['left', 'top', 'width', 'height'].map((property) => parseFloat(found.style.getPropertyValue(property)));
+    };
+    return { ...result, root, surface, pressInside, inside, shownInside };
+  }
+
+  describe('en el mismo documento', () => {
+    it('lo que se suelta sobre la raíz de una ventana cae en ella', () => {
+      const { model, press, pointer, inside, shownInside, shown } = setupHosted();
+      press({ panelId: 'b' }, 40, 10);
+
+      pointer('pointermove', { buttons: 1, ...inside(100, 100) });
+
+      // El sitio se enseña en esa raíz, con sus coordenadas.
+      expect(shownInside()).toEqual([0, 0, 200, 140]);
+      expect(shown()).toBeNull();
+
+      pointer('pointerup', inside(100, 100));
+
+      expect(sketch(model.state)).toBe('H[(a*) (c*)] w1{>(d e b*)}');
+    });
+
+    it('junto a un borde de la raíz, cae a ese lado de todo lo que hay en la ventana', () => {
+      const { model, press, pointer, inside, shownInside } = setupHosted();
+      press({ panelId: 'b' }, 40, 10);
+
+      pointer('pointermove', { buttons: 1, ...inside(5, 100) });
+
+      expect(shownInside()).toEqual([0, 0, 100, 140]);
+
+      pointer('pointerup', inside(5, 100));
+
+      expect(sketch(model.state)).toBe('H[(a*) (c*)] w1{H[>(b*) (d* e)]}');
+    });
+
+    it('la etiqueta pasa a la raíz que hay bajo el puntero, y vuelve', () => {
+      const { element, root, press, move, pointer, inside } = setupHosted();
+      press({ panelId: 'b' }, 40, 10);
+      move(100, 100);
+      const ghost = /** @type {HTMLElement} */ (element.querySelector('.dock-drag-ghost'));
+
+      pointer('pointermove', { buttons: 1, ...inside(30, 60) });
+
+      expect(ghost.parentElement).toBe(root);
+      expect(ghost.style.transform).toBe('translate(30px, 60px)');
+
+      move(100, 100);
+
+      expect(ghost.parentElement).toBe(element);
+      expect(ghost.style.transform).toBe('translate(100px, 100px)');
+    });
+
+    it('a quien propone destinos le llega la ventana y el puntero en coordenadas de su raíz', () => {
+      const { controller, press, pointer, inside } = setupHosted();
+      const resolver = vi.fn();
+      controller.addResolver(resolver);
+      press({ panelId: 'b' }, 40, 10);
+
+      pointer('pointermove', { buttons: 1, ...inside(30, 60) });
+
+      expect(resolver).toHaveBeenLastCalledWith(expect.objectContaining({ windowId: 'w1', x: 30, y: 60 }));
+    });
+
+    it('lo que propone se enseña en la raíz en la que caería', () => {
+      const { controller, press, move, shownInside, shown } = setupHosted();
+      // Desde el dock, a la ventana que se pinta fuera.
+      controller.addResolver(() => ({ key: 'a-la-ventana', target: { groupId: 'pop' } }));
+      press({ panelId: 'b' }, 40, 10);
+
+      move(550, 300);
+
+      expect(shownInside()).toEqual([0, 0, 200, 140]);
+      expect(shown()).toBeNull();
+    });
+
+    it('el arrastre que empieza en la raíz de una ventana es de ella', () => {
+      const { model, root, element, pressInside, pointer, inside, move, release } = setupHosted();
+
+      expect(pressInside({ panelId: 'e' })).toBe(true);
+      pointer('pointermove', { buttons: 1, ...inside(60, 40) });
+
+      expect(vi.mocked(HTMLElement.prototype.setPointerCapture).mock.contexts).toEqual([root]);
+      expect(root.classList.contains('dock-dragging')).toBe(true);
+      expect(element.classList.contains('dock-dragging')).toBe(false);
+
+      // Y cae en el dock si se suelta sobre él.
+      move(550, 300);
+      release(550, 300);
+
+      expect(sketch(model.state)).toBe('H[(a* b) >(c e*)] w1{(d*)}');
+      expect(root.classList.contains('dock-dragging')).toBe(false);
+      expect(root.querySelector('.dock-drag-ghost, .dock-drop-overlay')).toBeNull();
+    });
+
+    it('dentro de su ventana, una pestaña se puede cambiar de sitio', () => {
+      const { model, pressInside, pointer, inside, shownInside } = setupHosted();
+      pressInside({ panelId: 'e' });
+
+      pointer('pointermove', { buttons: 1, ...inside(195, 100) });
+
+      expect(shownInside()).toEqual([100, 0, 100, 140]);
+
+      pointer('pointerup', inside(195, 100));
+
+      expect(sketch(model.state)).toBe('H[(a* b) (c*)] w1{H[(d*) >(e*)]}');
+    });
+
+    it('sobre la ventana que solo tiene lo que se arrastra no se puede soltar', () => {
+      const { model, pressInside, pointer, inside, shownInside } = setupHosted();
+      pressInside({ groupId: 'pop' });
+
+      pointer('pointermove', { buttons: 1, ...inside(100, 100) });
+      pointer('pointerup', inside(100, 100));
+
+      expect(shownInside()).toBeNull();
+      expect(sketch(model.state)).toBe('H[>(a* b) (c*)] w1{(d* e)}');
+    });
+
+    it('si su raíz aún no tiene tamaño, no se puede soltar en ella', () => {
+      const { model, surface, press, pointer, inside, shownInside } = setupHosted();
+      surface.getRender = () => ({ state: model.state, layout: null, ...HOSTED });
+      press({ panelId: 'b' }, 40, 10);
+
+      pointer('pointermove', { buttons: 1, ...inside(100, 100) });
+
+      expect(shownInside()).toBeNull();
+    });
+
+    it('tampoco si el layout principal está vacío: lo que se suelta no acaba en él', () => {
+      const { model, surface, press, pointer, inside, shown, shownInside } = setupHosted({
+        dock: { layout: { version: 1, windows: withWindow().windows } },
+      });
+      surface.getRender = () => ({ state: model.state, layout: null, ...HOSTED });
+      press({ panel: { id: 'nuevo' } }, 40, 10);
+
+      pointer('pointermove', { buttons: 1, ...inside(100, 100) });
+
+      expect(shownInside()).toBeNull();
+      expect(shown()).toBeNull();
+    });
+
+    describe('con la ventana popout', () => {
+      /** La ventana `w1`, popout. @returns {LayoutInput} */
+      const withPopout = () => {
+        const layout = withWindow();
+        return { ...layout, windows: (layout.windows ?? []).map((item) => ({ ...item, popout: true })) };
+      };
+      /** Sitio que tendría la ventana flotando sobre el dock. */
+      const FLOATING = { x: 300, y: 200, width: 400, height: 300 };
+
+      it('si al soltar deja de serlo, su sitio se enseña en el dock, donde va a flotar', () => {
+        const { controller, setRectOf, pressInside, move, shown, shownInside } = setupHosted({
+          dock: { layout: withPopout() },
+        });
+        const rectOf = vi.fn((_state, _groupId, floating) => (floating ? FLOATING : undefined));
+        setRectOf(rectOf);
+        controller.addResolver(() => ({ key: 'flota', target: { position: 'window', bounds: { x: 300, y: 200 } } }));
+        pressInside({ groupId: 'pop' });
+
+        move(550, 300);
+
+        expect(rectOf).toHaveBeenLastCalledWith(expect.anything(), 'pop', true);
+        expect(shown()).toEqual([300, 200, 400, 300]);
+        expect(shownInside()).toBeNull();
+      });
+
+      it('si sigue siéndolo, se enseña en su raíz', () => {
+        const { controller, pressInside, move, shown, shownInside } = setupHosted({ dock: { layout: withPopout() } });
+        controller.addResolver(() => ({
+          key: 'fuera',
+          target: { position: 'window', popout: true, bounds: { x: 300, y: 200 } },
+        }));
+        pressInside({ groupId: 'pop' });
+
+        move(550, 300);
+
+        expect(shownInside()).toEqual([0, 0, 200, 140]);
+        expect(shown()).toBeNull();
+      });
+
+      it('la que no era popout sigue en su raíz, aunque tampoco lo sea después', () => {
+        const { controller, pressInside, move, shown, shownInside } = setupHosted();
+        controller.addResolver(() => ({ key: 'flota', target: { position: 'window', bounds: { x: 300, y: 200 } } }));
+        pressInside({ groupId: 'pop' });
+
+        move(550, 300);
+
+        expect(shownInside()).toEqual([0, 0, 200, 140]);
+        expect(shown()).toBeNull();
+      });
+    });
+
+    it('si la raíz del arrastre desaparece, el arrastre termina', () => {
+      const { controller, surfaces, root, pressInside, pointer, inside } = setupHosted();
+      pressInside({ panelId: 'e' });
+      pointer('pointermove', { buttons: 1, ...inside(60, 40) });
+      expect(controller.dragging).toBe(true);
+
+      surfaces.length = 0;
+      controller.refresh();
+
+      expect(controller.dragging).toBe(false);
+      expect(root.querySelector('.dock-drag-ghost')).toBeNull();
+    });
+
+    it('fuera de las dos raíces, dentro de la ventana, no hay dónde soltar', () => {
+      const { controller, press, pointer, shown, shownInside } = setupHosted();
+      const outside = vi.fn();
+      controller.addResolver(outside, { outside: true });
+      press({ panelId: 'b' }, 40, 10);
+
+      pointer('pointermove', { buttons: 1, clientX: 900, clientY: 700 });
+
+      expect(shown()).toBeNull();
+      expect(shownInside()).toBeNull();
+      expect(outside).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('en otra ventana del navegador', () => {
+    /**
+     * Otra ventana, de 500 × 400 de página, con la esquina en (2000, 100) de
+     * la pantalla, 8 px de borde y 72 px de título.
+     */
+    function otherWindow() {
+      const frame = document.body.appendChild(document.createElement('iframe'));
+      const view = /** @type {Window} */ (frame.contentWindow);
+      for (const [name, value] of Object.entries({
+        screenX: 2000,
+        screenY: 100,
+        innerWidth: 500,
+        innerHeight: 400,
+        outerWidth: 516,
+        outerHeight: 480,
+      })) {
+        Object.defineProperty(view, name, { configurable: true, value });
+      }
+      // jsdom no implementa la captura de puntero, tampoco en esa ventana.
+      Object.assign(/** @type {any} */ (view).HTMLElement.prototype, {
+        setPointerCapture: vi.fn(),
+        releasePointerCapture: vi.fn(),
+        hasPointerCapture: vi.fn(() => false),
+      });
+      return view;
+    }
+
+    /**
+     * Posición, en la pantalla, de un punto de la página de esa ventana.
+     *
+     * @param {number} x
+     * @param {number} y
+     */
+    const onScreen = (x, y) => ({ screenX: 2000 + 8 + x, screenY: 100 + 72 + y });
+
+    /** Coordenadas, en la ventana del dock, de un punto que queda fuera de su página. */
+    const AWAY = { clientX: 3000, clientY: 200 };
+
+    it('el puntero se sitúa en ella con su posición en la pantalla', () => {
+      const view = otherWindow();
+      const { model, root, press, pointer, shownInside } = setupHosted({
+        doc: view.document,
+        corner: { x: 20, y: 30 },
+      });
+      press({ panelId: 'b' }, 40, 10);
+
+      // La raíz empieza en (20, 30) de su página: el puntero está en (100, 100) de la raíz.
+      pointer('pointermove', { buttons: 1, ...AWAY, ...onScreen(120, 130) });
+
+      expect(shownInside()).toEqual([0, 0, 200, 140]);
+      const ghost = /** @type {HTMLElement} */ (root.querySelector('.dock-drag-ghost'));
+      expect(ghost.ownerDocument).toBe(view.document);
+      expect(ghost.style.transform).toBe('translate(100px, 100px)');
+
+      pointer('pointerup', { ...AWAY, ...onScreen(120, 130) });
+
+      expect(sketch(model.state)).toBe('H[(a*) (c*)] w1{>(d e b*)}');
+    });
+
+    it('con el puntero ya visto en ella, cuenta lo que mide de verdad su marco', () => {
+      const view = otherWindow();
+      const { controller, press, pointer, shownInside } = setupHosted({ doc: view.document, corner: { x: 0, y: 0 } });
+      // Con una barra a la izquierda de 150 px y 100 px por arriba.
+      const entering = { view, clientX: 10, clientY: 10, screenX: 2000 + 150 + 10, screenY: 100 + 100 + 10 };
+      controller.calibrate(new MouseEvent('pointerenter', entering));
+      press({ panelId: 'b' }, 40, 10);
+
+      // Con los bordes supuestos, este punto quedaría fuera de la raíz.
+      pointer('pointermove', { buttons: 1, ...AWAY, screenX: 2000 + 150 + 100, screenY: 100 + 100 + 100 });
+      expect(shownInside()).toEqual([0, 0, 200, 140]);
+
+      pointer('pointermove', { buttons: 1, ...AWAY, screenX: 2000 + 150 + 5, screenY: 100 + 100 + 100 });
+      expect(shownInside()).toEqual([0, 0, 100, 140]);
+    });
+
+    it('sigue valiendo si la ventana se mueve después', () => {
+      const view = otherWindow();
+      const { controller, press, pointer, shownInside } = setupHosted({ doc: view.document, corner: { x: 0, y: 0 } });
+      const entering = { view, clientX: 10, clientY: 10, screenX: 2000 + 40 + 10, screenY: 100 + 100 + 10 };
+      controller.calibrate(new MouseEvent('pointerenter', entering));
+      Object.defineProperty(view, 'screenX', { configurable: true, value: 2500 });
+      press({ panelId: 'b' }, 40, 10);
+
+      pointer('pointermove', { buttons: 1, ...AWAY, screenX: 2500 + 40 + 5, screenY: 100 + 100 + 100 });
+
+      expect(shownInside()).toEqual([0, 0, 100, 140]);
+    });
+
+    it('dentro de la página de la ventana del arrastre, manda esa ventana', () => {
+      const view = otherWindow();
+      const { press, pointer, shown, shownInside } = setupHosted({ doc: view.document, corner: { x: 0, y: 0 } });
+      press({ panelId: 'b' }, 40, 10);
+
+      // El punto está sobre las dos ventanas: la del dock es la que se ha pulsado.
+      pointer('pointermove', { buttons: 1, ...at(550, 300), ...onScreen(100, 100) });
+
+      expect(shown()).toEqual([300, 0, 500, 600]);
+      expect(shownInside()).toBeNull();
+    });
+
+    it('el arrastre que empieza en ella lo mueven los eventos de su documento', () => {
+      const view = otherWindow();
+      const { model, controller, pressInside, pointer, shown } = setupHosted({
+        doc: view.document,
+        corner: { x: 0, y: 0 },
+      });
+      // El dock está en (10, 20) de su página, y esa ventana, en la esquina de la pantalla.
+      pressInside({ panelId: 'e' });
+      const body = view.document.body;
+
+      // Los del documento del dock no cuentan.
+      pointer('pointermove', { buttons: 1, ...at(550, 300) });
+      expect(controller.dragging).toBe(false);
+
+      pointer('pointermove', { buttons: 1, clientX: 60, clientY: 40 }, body);
+      expect(controller.dragging).toBe(true);
+
+      // Fuera de la página de su ventana, sobre el dock: (550, 300) de él.
+      pointer('pointermove', { buttons: 1, clientX: -900, clientY: 40, screenX: 560, screenY: 320 }, body);
+      expect(shown()).toEqual([300, 0, 500, 600]);
+
+      pointer('pointerup', { clientX: -900, clientY: 40, screenX: 560, screenY: 320 }, body);
+      expect(sketch(model.state)).toBe('H[(a* b) >(c e*)] w1{(d*)}');
+    });
+
+    it('si hay más de una en ese punto de la pantalla, la última en la que se vio el puntero', () => {
+      const first = otherWindow();
+      const second = otherWindow();
+      const { model, controller, surfaces, press, pointer, shownInside } = setupHosted({
+        doc: first.document,
+        corner: { x: 0, y: 0 },
+      });
+      const other = second.document.body.appendChild(second.document.createElement('div'));
+      other.getBoundingClientRect = () => domRect(0, 0, HOSTED.width, HOSTED.height);
+      surfaces.push({
+        element: other,
+        windowId: 'otra',
+        getRender: () => ({ state: model.state, layout: null, ...HOSTED }),
+      });
+      /** @param {Window} view */
+      const seen = (view) => controller.calibrate(new MouseEvent('pointerenter', { view, ...onScreen(0, 0) }));
+      seen(second);
+      seen(first);
+      press({ panelId: 'b' }, 40, 10);
+
+      pointer('pointermove', { buttons: 1, ...AWAY, ...onScreen(100, 100) });
+      expect(shownInside()).toEqual([0, 0, 200, 140]);
+
+      seen(second);
+      pointer('pointermove', { buttons: 1, ...AWAY, ...onScreen(101, 100) });
+      expect(shownInside()).toBeNull();
+    });
+  });
+
+  describe('fuera de todas las ventanas', () => {
+    /** Coordenadas de un punto que queda fuera de la página del dock. */
+    const AWAY = { clientX: -200, clientY: 300, screenX: 4000, screenY: 500 };
+    /** @type {import('./drag-controller.js').DropProposal} */
+    const NEW_WINDOW = {
+      key: 'fuera',
+      target: { position: 'window', bounds: { x: 4000, y: 500, width: 300, height: 200 } },
+    };
+
+    it('sin nadie que proponga, no se puede soltar', () => {
+      const { model, press, pointer, shown } = setup();
+      press({ panelId: 'b' }, 40, 10);
+
+      pointer('pointermove', { buttons: 1, ...AWAY });
+      pointer('pointerup', AWAY);
+
+      expect(shown()).toBeNull();
+      expect(sketch(model.state)).toBe('H[>(a* b) (c*)]');
+    });
+
+    it('vale lo que proponga quien decide ahí, sin sitio que enseñar', () => {
+      const { model, controller, press, pointer, overlay } = setup();
+      const resolver = vi.fn(() => NEW_WINDOW);
+      controller.addResolver(resolver, { outside: true });
+      press({ panelId: 'b' }, 40, 10);
+
+      pointer('pointermove', { buttons: 1, ...AWAY });
+
+      expect(overlay()?.hidden).toBe(true);
+      // El puntero, en coordenadas del dock, aunque quede fuera; y en las de la pantalla.
+      expect(resolver).toHaveBeenLastCalledWith({
+        source: { panelId: 'b' },
+        state: model.state,
+        x: -210,
+        y: 280,
+        screenX: 4000,
+        screenY: 500,
+        shiftKey: false,
+      });
+
+      pointer('pointerup', AWAY);
+
+      expect(sketch(model.state)).toBe('H[(a*) (c*)] w2{>(b*)}');
+      expect(model.state.windows[0]).toMatchObject({ x: 4000, y: 500, width: 300, height: 200 });
+    });
+
+    it('a los que deciden sobre el dock no se les pregunta ahí, ni a este sobre el dock', () => {
+      const { controller, press, move, pointer } = setup();
+      const inside = vi.fn();
+      const outside = vi.fn();
+      controller.addResolver(inside);
+      controller.addResolver(outside, { outside: true });
+      press({ panelId: 'b' }, 40, 10);
+
+      move(550, 300);
+      expect(inside).toHaveBeenCalledOnce();
+      expect(outside).not.toHaveBeenCalled();
+
+      pointer('pointermove', { buttons: 1, ...AWAY });
+      expect(inside).toHaveBeenCalledOnce();
+      expect(outside).toHaveBeenCalledOnce();
+    });
+
+    it('la etiqueta se queda en la raíz del arrastre', () => {
+      const { element, controller, press, pointer, ghost } = setup();
+      controller.addResolver(() => NEW_WINDOW, { outside: true });
+      press({ panelId: 'b' }, 40, 10);
+
+      pointer('pointermove', { buttons: 1, ...AWAY });
+
+      expect(ghost()?.parentElement).toBe(element);
+      expect(ghost()?.style.transform).toBe('translate(-210px, 280px)');
+    });
+
+    it('`canDrop` tiene la última palabra, y se le pregunta una vez por destino', () => {
+      const canDrop = vi.fn(() => false);
+      const { model, controller, press, pointer } = setup({ canDrop });
+      controller.addResolver(() => NEW_WINDOW, { outside: true });
+      press({ panelId: 'b' }, 40, 10);
+
+      pointer('pointermove', { buttons: 1, ...AWAY });
+      pointer('pointermove', { buttons: 1, ...AWAY, screenX: 4010 });
+      pointer('pointerup', AWAY);
+
+      expect(canDrop).toHaveBeenCalledOnce();
+      expect(sketch(model.state)).toBe('H[>(a* b) (c*)]');
+    });
+
+    it('un destino de fuera no se confunde con uno del dock que se llame igual', () => {
+      const canDrop = vi.fn(() => true);
+      const { controller, press, move, pointer } = setup({ canDrop });
+      controller.addResolver(() => ({ key: 'fuera', target: { position: 'window' } }));
+      controller.addResolver(() => NEW_WINDOW, { outside: true });
+      press({ panelId: 'b' }, 40, 10);
+
+      move(550, 300);
+      expect(canDrop).toHaveBeenCalledTimes(1);
+
+      pointer('pointermove', { buttons: 1, ...AWAY });
+      expect(canDrop).toHaveBeenCalledTimes(2);
+    });
+
+    it('al volver al dock, se enseña otra vez el sitio', () => {
+      const { controller, press, move, pointer, shown } = setup();
+      controller.addResolver(() => NEW_WINDOW, { outside: true });
+      press({ panelId: 'b' }, 40, 10);
+      pointer('pointermove', { buttons: 1, ...AWAY });
+
+      move(550, 300);
+
+      expect(shown()).toEqual([300, 0, 500, 600]);
+    });
+
+    it('lo que devuelve `addResolver` lo retira', () => {
+      const { controller, press, pointer } = setup();
+      const resolver = vi.fn();
+      controller.addResolver(resolver, { outside: true }).dispose();
+      press({ panelId: 'b' }, 40, 10);
+
+      pointer('pointermove', { buttons: 1, ...AWAY });
+
+      expect(resolver).not.toHaveBeenCalled();
     });
   });
 });

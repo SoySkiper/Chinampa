@@ -76,10 +76,20 @@ function createView(ownerDocument, limits = {}) {
  * @param {LayoutInput | null} [options.layout] `null` para un modelo vacío.
  * @param {Record<string, GroupLimits>} [options.limits] Límites por id de grupo.
  * @param {boolean} [options.locked]
+ * @param {string} [options.sashLabel]
  * @param {(state: LayoutState) => LayoutNode | null} [options.getRoot]
+ * @param {(state: LayoutState) => string | null} [options.getMaximized]
  * @param {[number, number] | null} [options.size] `null` para no llamar a `layout`.
  */
-function setup({ layout = threePanes(), limits = {}, locked, getRoot, size = [800, 600] } = {}) {
+function setup({
+  layout = threePanes(),
+  limits = {},
+  locked,
+  sashLabel,
+  getRoot,
+  getMaximized,
+  size = [800, 600],
+} = {}) {
   const model = layout ? new LayoutModel({ layout }) : new LayoutModel();
   /** @type {Map<string, TestView>} */
   const views = new Map();
@@ -91,7 +101,7 @@ function setup({ layout = threePanes(), limits = {}, locked, getRoot, size = [80
 
   const container = document.createElement('div');
   document.body.appendChild(container);
-  const grid = new Grid(container, { model, createGroupView, locked, getRoot });
+  const grid = new Grid(container, { model, createGroupView, locked, sashLabel, getRoot, getMaximized });
   if (size) grid.layout(size[0], size[1]);
 
   /** @param {string} id */
@@ -1052,5 +1062,190 @@ describe('grupo maximizado', () => {
     pointer(sash, 'pointerup', { clientX: 500, clientY: 500 });
 
     expect(/** @type {{ sizes: readonly number[] }} */ (model.state.root).sizes).toBe(sizes);
+  });
+});
+
+/**
+ * @param {HTMLElement} target
+ * @param {string} key
+ */
+function keydown(target, key) {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+  target.dispatchEvent(event);
+  return event;
+}
+
+describe('sashes con el teclado', () => {
+  it('cada sash es una parada del tabulador y dice dónde está dentro de su recorrido', () => {
+    const { grid } = setup();
+
+    // `a` mide 240 de 800, y nada limita el recorrido.
+    expect(sashOf(grid, 'horizontal').tabIndex).toBe(0);
+    expect(sashOf(grid, 'horizontal').getAttribute('aria-valuenow')).toBe('30');
+    // `b` mide 400 de 600.
+    expect(sashOf(grid, 'vertical').tabIndex).toBe(0);
+    expect(sashOf(grid, 'vertical').getAttribute('aria-valuenow')).toBe('67');
+  });
+
+  it('las flechas mueven el sash un paso, y el modelo cambia', () => {
+    const { grid, model } = setup();
+    const sash = sashOf(grid, 'horizontal');
+
+    const event = keydown(sash, 'ArrowRight');
+
+    expect(rootBranch(model.state).sizes).toEqual([256, 544]);
+    expect(box(cell(grid, 'a'))).toEqual([0, 0, 256, 600]);
+    expect(sash.style.left).toBe('256px');
+    expect(sash.getAttribute('aria-valuenow')).toBe('32');
+    expect(event.defaultPrevented).toBe(true);
+
+    keydown(sash, 'ArrowLeft');
+    keydown(sash, 'ArrowLeft');
+
+    expect(rootBranch(model.state).sizes).toEqual([224, 576]);
+  });
+
+  it('el sash de una rama anidada reparte solo esa rama, con las flechas de su eje', () => {
+    const { grid, model } = setup();
+    const sash = sashOf(grid, 'vertical');
+
+    keydown(sash, 'ArrowUp');
+
+    expect(findBranchSizes(model, 'col')).toEqual([384, 216]);
+    expect(rootBranch(model.state).sizes).toEqual([240, 560]);
+
+    // Las del otro eje no son suyas.
+    expect(keydown(sash, 'ArrowRight').defaultPrevented).toBe(false);
+    expect(findBranchSizes(model, 'col')).toEqual([384, 216]);
+  });
+
+  it('Inicio y Fin lo llevan a cada extremo de su recorrido, que respeta los límites', () => {
+    const { grid, model } = setup({ limits: { a: { minimumWidth: 100 }, b: { minimumWidth: 200 } } });
+    const sash = sashOf(grid, 'horizontal');
+
+    keydown(sash, 'Home');
+
+    expect(rootBranch(model.state).sizes).toEqual([100, 700]);
+    expect(sash.getAttribute('aria-valuenow')).toBe('0');
+
+    keydown(sash, 'End');
+
+    expect(rootBranch(model.state).sizes).toEqual([600, 200]);
+    expect(sash.getAttribute('aria-valuenow')).toBe('100');
+  });
+
+  it('en el extremo, otro paso no cambia el modelo', () => {
+    const { grid, model } = setup({ limits: { a: { minimumWidth: 230 } } });
+    const sash = sashOf(grid, 'horizontal');
+    keydown(sash, 'ArrowLeft');
+    expect(rootBranch(model.state).sizes).toEqual([230, 570]);
+    const listener = vi.fn();
+    model.onDidChange(listener);
+
+    keydown(sash, 'ArrowLeft');
+
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('cada pulsación es un arrastre entero: no deja ninguno a medias', () => {
+    const { grid, model } = setup();
+    const sash = sashOf(grid, 'horizontal');
+
+    keydown(sash, 'ArrowRight');
+
+    expect(sash.classList.contains('dock-sash-active')).toBe(false);
+    // Después, el puntero arrastra como siempre, desde donde ha quedado.
+    drag(sash, 256, 300);
+    expect(rootBranch(model.state).sizes).toEqual([300, 500]);
+  });
+
+  it('a mitad de un arrastre con el puntero, las teclas no cuentan', () => {
+    const { grid, model } = setup();
+    const sash = sashOf(grid, 'horizontal');
+    drag(sash, 240, 300, { release: false });
+
+    keydown(sash, 'End');
+
+    expect(rootBranch(model.state).sizes).toEqual([300, 500]);
+  });
+
+  it('bloqueado, los sashes ni se mueven ni reciben el foco', () => {
+    const { grid, model } = setup({ locked: true });
+    const sash = sashOf(grid, 'horizontal');
+
+    expect(sash.hasAttribute('tabindex')).toBe(false);
+    expect(sash.hasAttribute('aria-valuenow')).toBe(false);
+    expect(keydown(sash, 'ArrowRight').defaultPrevented).toBe(false);
+    expect(rootBranch(model.state).sizes).toEqual([240, 560]);
+
+    grid.locked = false;
+
+    expect(sash.tabIndex).toBe(0);
+    expect(sash.getAttribute('aria-valuenow')).toBe('30');
+  });
+
+  it('un sash sin recorrido no recibe el foco', () => {
+    const { grid } = setup({ limits: { a: { minimumWidth: 240, maximumWidth: 240 } } });
+
+    expect(sashOf(grid, 'horizontal').hasAttribute('tabindex')).toBe(false);
+    expect(sashOf(grid, 'vertical').tabIndex).toBe(0);
+  });
+
+  it('llevan el nombre que recibe el grid', () => {
+    const { grid } = setup({ sashLabel: 'Cambiar tamaño' });
+    const { grid: unnamed } = setup();
+
+    expect(sashOf(grid, 'horizontal').getAttribute('aria-label')).toBe('Cambiar tamaño');
+    expect(sashOf(grid, 'vertical').getAttribute('aria-label')).toBe('Cambiar tamaño');
+    expect(sashOf(unnamed, 'horizontal').hasAttribute('aria-label')).toBe(false);
+  });
+});
+
+describe('getMaximized', () => {
+  it('si el grupo maximizado no cuenta aquí, el grid se pinta entero', () => {
+    const { grid, model } = setup({ getMaximized: () => null });
+
+    model.dispatch({ type: 'maximizeGroup', groupId: 'b' });
+
+    expect(box(cell(grid, 'a'))).toEqual([0, 0, 240, 600]);
+    expect(box(cell(grid, 'b'))).toEqual([240, 0, 560, 400]);
+    expect(grid.element.querySelectorAll('.dock-grid-cell-hidden, .dock-grid-cell-maximized')).toHaveLength(0);
+    expect(grid.element.querySelectorAll('.dock-sash')).toHaveLength(2);
+    expect(grid.layoutOf(model.state)?.groups.size).toBe(3);
+  });
+
+  it('el que cuenta es el que ocupa todo el grid, lo diga o no el modelo', () => {
+    const { grid, model } = setup({ getMaximized: () => 'c' });
+
+    expect(model.state.maximizedGroupId).toBeNull();
+    expect(box(cell(grid, 'c'))).toEqual([0, 0, 800, 600]);
+    expect(cell(grid, 'c').classList.contains('dock-grid-cell-maximized')).toBe(true);
+    expect(cell(grid, 'a').classList.contains('dock-grid-cell-hidden')).toBe(true);
+    expect([...(grid.layoutOf(model.state)?.groups.keys() ?? [])]).toEqual(['c']);
+  });
+
+  it('`refresh` vuelve a pintar con lo que devuelva en ese momento', () => {
+    let counts = false;
+    const { grid, model } = setup({ getMaximized: (state) => (counts ? state.maximizedGroupId : null) });
+    model.dispatch({ type: 'maximizeGroup', groupId: 'b' });
+    const onRender = vi.fn();
+    grid.onDidRender(onRender);
+
+    counts = true;
+    grid.refresh();
+
+    expect(box(cell(grid, 'b'))).toEqual([0, 0, 800, 600]);
+    expect(onRender).toHaveBeenCalledOnce();
+    expect([...(onRender.mock.calls[0][0].layout?.groups.keys() ?? [])]).toEqual(['b']);
+  });
+
+  it('`refresh` no hace nada en un grid destruido', () => {
+    const { grid, view } = setup();
+    grid.dispose();
+    view('a').layout.mockClear();
+
+    grid.refresh();
+
+    expect(view('a').layout).not.toHaveBeenCalled();
   });
 });

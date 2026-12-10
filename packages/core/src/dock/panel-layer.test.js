@@ -54,7 +54,14 @@ function createContent(panel) {
   const element = document.createElement('div');
   element.className = 'contenido';
   element.textContent = panel.id;
-  return { element, update: vi.fn(), layout: vi.fn(), setVisible: vi.fn(), dispose: vi.fn() };
+  return {
+    element,
+    update: vi.fn(),
+    layout: vi.fn(),
+    setVisible: vi.fn(),
+    setDocument: vi.fn(),
+    dispose: vi.fn(),
+  };
 }
 
 /**
@@ -83,7 +90,8 @@ function setup({ layout = twoGroups(), insets = {}, size = [800, 600] } = {}) {
 
   const container = document.createElement('div');
   document.body.appendChild(container);
-  const layer = createLayer(container, { model, createRenderer, getInsets, onError });
+  const getId = (/** @type {string} */ panelId) => `contenido-${panelId}`;
+  const layer = createLayer(container, { model, createRenderer, getInsets, getId, onError });
 
   let current = size;
   /** Pinta el estado actual del modelo, como hace el dock tras cada pintado del grid. */
@@ -169,6 +177,7 @@ describe('PanelLayer', () => {
         model,
         createRenderer: (panel) => ({ element: otherDocument.createElement(panel.id === 'a' ? 'section' : 'div') }),
         getInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+        getId: (panelId) => panelId,
         onError: vi.fn(),
       });
       layer.render({
@@ -354,6 +363,7 @@ describe('PanelLayer', () => {
           };
         },
         getInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+        getId: (panelId) => panelId,
         onError: vi.fn(),
       });
 
@@ -622,6 +632,40 @@ describe('PanelLayer', () => {
       expect(model.state.activeGroupId).toBe('der');
     });
 
+    it('si el foco estaba en un panel y no en un iframe, perderlo no se lo devuelve a su grupo', () => {
+      vi.useFakeTimers();
+      const { model, content } = setup();
+      const input = content('c').element.appendChild(document.createElement('input'));
+      input.focus();
+      expect(model.state.activeGroupId).toBe('der');
+      // Como al pulsar en otra ventana del navegador en la que el dock también
+      // pinta: el foco pasa al grupo de allí, y aquí el elemento activo no cambia.
+      model.dispatch({ type: 'setActiveGroup', groupId: 'izq' });
+
+      window.dispatchEvent(new Event('blur'));
+      vi.advanceTimersByTime(1000);
+
+      expect(document.activeElement).toBe(input);
+      expect(model.state.activeGroupId).toBe('izq');
+    });
+
+    it('cuenta el iframe que está dentro de un shadow root', () => {
+      vi.useFakeTimers();
+      const { model, content } = setup();
+      const host = content('c').element.appendChild(document.createElement('div'));
+      const shadow = host.attachShadow({ mode: 'open' });
+      const frame = shadow.appendChild(document.createElement('iframe'));
+      // Desde fuera, el elemento activo es el que tiene el shadow root.
+      const active = vi.spyOn(document, 'activeElement', 'get').mockReturnValue(host);
+      Object.defineProperty(shadow, 'activeElement', { get: () => frame });
+
+      window.dispatchEvent(new Event('blur'));
+      vi.advanceTimersByTime(0);
+
+      expect(model.state.activeGroupId).toBe('der');
+      active.mockRestore();
+    });
+
     it('si la ventana pierde el foco por otro motivo, no cambia nada', () => {
       vi.useFakeTimers();
       const { model } = setup();
@@ -743,6 +787,7 @@ describe('PanelLayer', () => {
           },
         }),
         getInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+        getId: (panelId) => panelId,
         onError: vi.fn(),
       });
       /** Pintados en curso, para comprobar que no se anidan. */
@@ -812,5 +857,279 @@ describe('PanelLayer', () => {
       window.dispatchEvent(new Event('blur'));
       expect(vi.getTimerCount()).toBe(0);
     });
+  });
+});
+
+describe('PanelLayer y los lectores de pantalla', () => {
+  it('cada envoltorio es el panel de su pestaña, con el título como nombre', () => {
+    const { layer } = setup();
+
+    expect(wrapper(layer, 'a').getAttribute('role')).toBe('tabpanel');
+    expect(wrapper(layer, 'a').getAttribute('aria-label')).toBe('Mapa');
+    // Sin título, su id.
+    expect(wrapper(layer, 'c').getAttribute('aria-label')).toBe('c');
+  });
+
+  it('lleva el id que el dock le da a ese panel', () => {
+    const { model, layer } = setup();
+
+    expect(wrapper(layer, 'a').id).toBe('contenido-a');
+
+    model.dispatch({ type: 'setActivePanel', panelId: 'b' });
+
+    expect(wrapper(layer, 'b').id).toBe('contenido-b');
+  });
+
+  it('el nombre sigue al título del panel', () => {
+    const { model, layer } = setup();
+
+    model.dispatch({ type: 'updatePanel', panelId: 'a', changes: { title: 'Plano' } });
+    expect(wrapper(layer, 'a').getAttribute('aria-label')).toBe('Plano');
+
+    model.dispatch({ type: 'updatePanel', panelId: 'a', changes: { title: undefined } });
+    expect(wrapper(layer, 'a').getAttribute('aria-label')).toBe('a');
+  });
+
+  it('se le puede dar el foco, pero no es una parada del tabulador', () => {
+    const { model, layer } = setup();
+    model.dispatch({ type: 'setActiveGroup', groupId: 'izq' });
+
+    expect(wrapper(layer, 'c').tabIndex).toBe(-1);
+
+    wrapper(layer, 'c').focus();
+
+    expect(document.activeElement).toBe(wrapper(layer, 'c'));
+    // Como al pulsar dentro: el foco del dock pasa a su grupo.
+    expect(model.state.activeGroupId).toBe('der');
+  });
+});
+
+describe('PanelLayer con otra capa', () => {
+  /**
+   * Como `setup`, con otra capa. Mientras `outside` tenga el id de un grupo,
+   * su hueco la nombra: es lo que hace el dock con los grupos de una ventana
+   * que se pinta fuera de él.
+   *
+   * @param {Object} [options]
+   * @param {HTMLElement} [options.container] Dónde va la otra capa. Por
+   *   defecto, en otro documento.
+   */
+  function setupLayers({ container } = {}) {
+    const context = setup({ size: null });
+    const otherDocument = document.implementation.createHTMLDocument('popout');
+    const added = context.layer.addLayer(container ?? otherDocument.body);
+    /** Grupos que se pintan en la otra capa. @type {Set<string>} */
+    const outside = new Set();
+
+    const render = () => {
+      const { state } = context.model;
+      const { groups } = computeLayout(/** @type {any} */ (state.root), 800, 600, () => ({}));
+      /** @type {Map<string, import('./panel-layer.js').Slot>} */
+      const slots = new Map(groups);
+      for (const id of outside) {
+        if (slots.has(id)) slots.set(id, { x: 0, y: 0, width: 400, height: 300, layer: added.element });
+      }
+      context.layer.render({ state, layout: { groups: slots } });
+    };
+    context.model.onDidChange(render);
+    return { ...context, render, added, outside, otherDocument };
+  }
+
+  /**
+   * Envoltorio de un panel que está en la otra capa.
+   *
+   * @param {HTMLElement} layer
+   * @param {string} id
+   */
+  function inside(layer, id) {
+    const element = [...layer.children].find((child) => child.getAttribute('data-panel-id') === id);
+    if (!element) throw new Error(`El panel "${id}" no está en esa capa`);
+    return /** @type {HTMLElement} */ (element);
+  }
+
+  it('`addLayer` crea la capa en el contenedor que se le da, con su documento', () => {
+    const { added, otherDocument } = setupLayers();
+
+    expect(added.element.parentElement).toBe(otherDocument.body);
+    expect(added.element.ownerDocument).toBe(otherDocument);
+    expect(added.element.className).toBe('dock-panels');
+  });
+
+  it('el contenido de un grupo va en la capa que nombra su hueco, con las coordenadas de ella', () => {
+    const { layer, added, outside, render, otherDocument } = setupLayers();
+    outside.add('der');
+
+    render();
+
+    expect(panelIds(layer)).toEqual(['a']);
+    expect(inside(added.element, 'c').ownerDocument).toBe(otherDocument);
+    expect(box(inside(added.element, 'c'))).toEqual([0, 0, 400, 300]);
+  });
+
+  it('si el panel se crea fuera, su renderer se entera de en qué documento está', () => {
+    const { outside, render, content, otherDocument } = setupLayers();
+    outside.add('der');
+
+    render();
+
+    expect(content('c').setDocument).toHaveBeenCalledExactlyOnceWith(otherDocument);
+    expect(content('c').element.ownerDocument).toBe(otherDocument);
+    expect(content('a').setDocument).not.toHaveBeenCalled();
+  });
+
+  it('un panel que ya existía pasa a la otra capa sin crearse de nuevo, y su renderer se entera', () => {
+    const { layer, added, outside, render, content, createRenderer, otherDocument } = setupLayers();
+    render();
+    const before = wrapper(layer, 'c');
+    createRenderer.mockClear();
+
+    outside.add('der');
+    render();
+
+    expect(inside(added.element, 'c')).toBe(before);
+    expect(before.firstElementChild).toBe(content('c').element);
+    expect(createRenderer).not.toHaveBeenCalled();
+    expect(content('c').setDocument).toHaveBeenCalledExactlyOnceWith(otherDocument);
+    expect(content('c').layout).toHaveBeenLastCalledWith(400, 300);
+    // No ha dejado de estar a la vista: no se le avisa otra vez.
+    expect(content('c').setVisible).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it('y vuelve a la del dock cuando su hueco deja de nombrarla', () => {
+    const { layer, added, outside, render, content, otherDocument } = setupLayers();
+    outside.add('der');
+    render();
+
+    outside.delete('der');
+    render();
+
+    expect(wrapper(layer, 'c').ownerDocument).toBe(document);
+    expect(box(wrapper(layer, 'c'))).toEqual([300, 0, 500, 600]);
+    expect(content('c').setDocument.mock.calls).toEqual([[otherDocument], [document]]);
+    expect(added.element.childElementCount).toBe(0);
+  });
+
+  it('entre dos capas del mismo documento, el renderer no tiene de qué enterarse', () => {
+    const container = document.body.appendChild(document.createElement('div'));
+    const { added, outside, render, content } = setupLayers({ container });
+    render();
+
+    outside.add('der');
+    render();
+
+    expect(inside(added.element, 'c').firstElementChild).toBe(content('c').element);
+    expect(content('c').setDocument).not.toHaveBeenCalled();
+  });
+
+  it('el que no está a la vista se queda donde estaba hasta que se vuelve a ver', () => {
+    const { model, layer, added, outside, render } = setupLayers();
+    outside.add('izq');
+    render();
+    model.dispatch({ type: 'setActivePanel', panelId: 'b' });
+
+    outside.delete('izq');
+    render();
+
+    expect(wrapper(layer, 'b').classList.contains('dock-panel-hidden')).toBe(false);
+    expect(inside(added.element, 'a').classList.contains('dock-panel-hidden')).toBe(true);
+
+    model.dispatch({ type: 'setActivePanel', panelId: 'a' });
+
+    expect(wrapper(layer, 'a').classList.contains('dock-panel-hidden')).toBe(false);
+    expect(added.element.childElementCount).toBe(0);
+  });
+
+  it('al pulsar dentro de un panel que está fuera, su grupo recibe el foco', () => {
+    const { model, outside, render, content } = setupLayers();
+    outside.add('der');
+    render();
+    model.dispatch({ type: 'setActiveGroup', groupId: 'izq' });
+
+    content('c').element.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, bubbles: true }));
+
+    expect(model.state.activeGroupId).toBe('der');
+  });
+
+  it('sigue también el foco de la ventana de la otra capa', async () => {
+    const host = document.body.appendChild(document.createElement('iframe'));
+    const view = /** @type {Window} */ (host.contentWindow);
+    const { model, outside, render, content } = setupLayers({ container: view.document.body });
+    outside.add('der');
+    render();
+    const frame = content('c').element.appendChild(view.document.createElement('iframe'));
+    const active = vi.spyOn(view.document, 'activeElement', 'get').mockReturnValue(frame);
+    model.dispatch({ type: 'setActiveGroup', groupId: 'izq' });
+
+    view.dispatchEvent(new Event('blur'));
+
+    // Los temporizadores son los de esa ventana.
+    await vi.waitFor(() => expect(model.state.activeGroupId).toBe('der'));
+    active.mockRestore();
+  });
+
+  it('un panel que se cierra estando fuera se destruye y sale de su capa', () => {
+    const { model, added, outside, render, content } = setupLayers();
+    outside.add('der');
+    render();
+
+    model.dispatch({ type: 'removePanel', panelId: 'c' });
+
+    expect(content('c').dispose).toHaveBeenCalledOnce();
+    expect(added.element.childElementCount).toBe(0);
+  });
+
+  it('si `setDocument` falla, avisa a `onError` y el panel se coloca igual', () => {
+    const error = new Error('boom');
+    const { added, outside, render, content, onError } = setupLayers();
+    render();
+    content('c').setDocument.mockImplementation(() => {
+      throw error;
+    });
+
+    outside.add('der');
+    render();
+
+    expect(onError).toHaveBeenCalledExactlyOnceWith(error);
+    expect(box(inside(added.element, 'c'))).toEqual([0, 0, 400, 300]);
+  });
+
+  it('al liberar la capa, el contenido que tenga vuelve a la del dock, esté a la vista o no', () => {
+    const { model, layer, added, outside, render, content, otherDocument } = setupLayers();
+    outside.add('izq');
+    render();
+    model.dispatch({ type: 'setActivePanel', panelId: 'b' });
+
+    added.dispose();
+    added.dispose();
+
+    expect(panelIds(layer).sort()).toEqual(['a', 'b', 'c']);
+    expect(wrapper(layer, 'a').classList.contains('dock-panel-hidden')).toBe(true);
+    expect(content('a').setDocument.mock.calls).toEqual([[otherDocument], [document]]);
+    expect(content('a').dispose).not.toHaveBeenCalled();
+    expect(otherDocument.body.childElementCount).toBe(0);
+  });
+
+  it('al destruir la capa de paneles, se destruye lo que hay en las demás y se quitan', () => {
+    const { layer, outside, render, content, otherDocument } = setupLayers();
+    outside.add('der');
+    render();
+
+    layer.dispose();
+
+    expect(content('c').dispose).toHaveBeenCalledOnce();
+    // Se destruye donde está: no vuelve antes a la capa del dock.
+    expect(content('c').setDocument).toHaveBeenCalledOnce();
+    expect(otherDocument.body.childElementCount).toBe(0);
+  });
+
+  it('y deja de escuchar a sus ventanas', () => {
+    const host = document.body.appendChild(document.createElement('iframe'));
+    const view = /** @type {Window} */ (host.contentWindow);
+    const remove = vi.spyOn(view, 'removeEventListener');
+    const { layer } = setupLayers({ container: view.document.body });
+
+    layer.dispose();
+
+    expect(remove.mock.calls.map(([type]) => type).sort()).toEqual(['blur', 'focus']);
   });
 });

@@ -106,6 +106,10 @@ function track(event, target, onMove) {
  * maximizado ocupa todo el dock: ni se mueve ni cambia de tamaño hasta que
  * vuelve a su sitio.
  *
+ * Una ventana que se pinta fuera del dock, como las popout, no es de este
+ * plugin: no tiene asas, y su cabecera arrastra el grupo, como las del layout
+ * principal. Con Mayús, lo que se suelta sobre el dock también flota.
+ *
  * Sin el plugin, las ventanas se abren y se mueven con el API:
  * `dock.movePanel(id, { position: 'window' })` y `dock.updateWindow`.
  *
@@ -129,8 +133,27 @@ export function floating({ width = 400, height = 300 } = {}) {
       }
     };
 
+    /** Ventanas que flotan sobre el dock: las que se pintan fuera no cuentan. @type {Set<string>} */
+    const floats = new Set();
+
+    /**
+     * Con un grupo maximizado en el dock, ninguna ventana se mueve: la que lo
+     * tiene lo ocupa entero, y a las demás las tapa. El que está maximizado
+     * en una ventana que se pinta fuera no tapa nada del dock.
+     */
+    const covered = () => {
+      const group = dock.maximizedGroup;
+      if (!group) return false;
+
+      const owner = getWindowOf(dock.model.state, group.id);
+      return !owner || floats.has(owner.id);
+    };
+
     const decoration = context.decorateWindows((frame) => {
       const { id, element } = frame;
+      if (frame.hosted) return undefined;
+
+      floats.add(id);
 
       /**
        * La cabecera de un grupo que está en una ventana no arrastra el grupo:
@@ -149,9 +172,7 @@ export function floating({ width = 400, height = 300 } = {}) {
         if (!header || origin?.closest?.(INTERACTIVE) || (tab && header.contains(tab))) return;
 
         event.preventDefault();
-        // Con un grupo maximizado, la ventana que se ve ocupa todo el dock:
-        // no se mueve hasta que vuelve a su sitio.
-        if (dock.maximizedGroup) return;
+        if (covered()) return;
 
         const start = frame.rect;
         track(event, element, (dx, dy) => {
@@ -203,17 +224,21 @@ export function floating({ width = 400, height = 300 } = {}) {
 
       return {
         dispose: () => {
+          floats.delete(id);
           element.removeEventListener('pointerdown', onHeaderDown, true);
           for (const handle of handles) handle.remove();
         },
       };
     });
 
-    const resolver = context.addDropResolver(({ source, state, x, y, shiftKey }) => {
+    const resolver = context.addDropResolver(({ source, state, x, y, shiftKey, windowId }) => {
+      // Sobre una ventana que se pinta fuera del dock no flota nada.
+      if (windowId !== undefined) return undefined;
+
       // Lo que está acoplado flota con Mayús. La cabecera de un grupo que ya
       // flota, al revés: sin Mayús se queda flotando, y con ella se acopla.
-      const floats = 'groupId' in source && getWindowOf(state, source.groupId) !== undefined;
-      if (shiftKey === floats) return undefined;
+      const floating = 'groupId' in source && floats.has(getWindowOf(state, source.groupId)?.id ?? '');
+      if (shiftKey === floating) return undefined;
 
       // Lo que ya es todo lo que hay en su ventana se la lleva consigo, con
       // el tamaño que tiene.

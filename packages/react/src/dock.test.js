@@ -16,6 +16,7 @@ import { Dock } from './dock.js';
 import { useDock } from './hooks.js';
 import { Catch, Texto, cleanup, dragTo, mountDock, panelElement, pointer, render, tab, twoGroups } from './testing.js';
 
+/** @typedef {import('@chinampa/core').PluginContext} PluginContext */
 /** @typedef {import('./context.js').DockHandle} DockHandle */
 /** @typedef {import('./dock.js').HeaderProps} HeaderProps */
 /** @typedef {import('./dock.js').PanelProps} PanelProps */
@@ -274,6 +275,154 @@ describe('<Dock>', () => {
       update({ components: { texto: Contador } });
 
       expect(button('mapa').textContent).toBe('Mapa: 0');
+    });
+  });
+
+  describe('en una ventana que se pinta fuera del dock', () => {
+    /** Panel que apunta en `seen` cada documento que recibe, y cuenta sus pulsaciones. */
+    const tracking = (/** @type {Document[]} */ seen) =>
+      function Rastro(/** @type {PanelProps} */ { panel, ownerDocument }) {
+        const [count, setCount] = useState(0);
+        useEffect(() => {
+          seen.push(ownerDocument);
+        }, [ownerDocument]);
+        return h('button', { className: 'contador', onClick: () => setCount(count + 1) }, `${panel.title}: ${count}`);
+      };
+
+    /**
+     * Dock con `camara` en una ventana y un plugin que la pinta, cuando se
+     * le pide, en otra ventana del navegador.
+     *
+     * @param {Document[]} seen
+     */
+    function mountWithWindow(seen) {
+      /** @type {PluginContext | undefined} */
+      let received;
+      const mounted = mountDock({
+        components: { texto: tracking(seen) },
+        plugins: [(context) => void (received = context)],
+      });
+      const { dock } = mounted;
+      act(() => dock.moveGroup('der', { position: 'window', bounds: { x: 40, y: 30, width: 300, height: 200 } }));
+
+      const frame = document.body.appendChild(document.createElement('iframe'));
+      const other = /** @type {Document} */ (frame.contentDocument);
+      /** Saca la ventana a ese documento. */
+      const popOut = () => {
+        const context = /** @type {PluginContext} */ (received);
+        const hosted = context.hostWindow(dock.windows[0].id, other.body.appendChild(other.createElement('div')));
+        hosted.layout(500, 400);
+        return hosted;
+      };
+      /** El botón del panel `camara`, esté en el documento que esté. */
+      const cameraButton = () => {
+        const where = other.querySelector('.contador') ? other : document;
+        return /** @type {HTMLElement} */ (where.querySelector('.dock-panel[data-panel-id="camara"] button'));
+      };
+      return { ...mounted, other, popOut, cameraButton };
+    }
+
+    it('el componente de un panel recibe el documento en el que está', () => {
+      /** @type {Document[]} */
+      const seen = [];
+      mountDock({ components: { texto: tracking(seen) } });
+
+      expect(seen).toEqual([document, document]);
+    });
+
+    it('si el dock entero está en otro documento, recibe ese', () => {
+      const frame = document.body.appendChild(document.createElement('iframe'));
+      const other = /** @type {Document} */ (frame.contentDocument);
+      /** @type {Document[]} */
+      const seen = [];
+      /** @type {DockHandle | null} */
+      let handle = null;
+      const ref = (/** @type {DockHandle | null} */ value) => void (handle = value);
+
+      render(
+        h(Dock, { ref, defaultLayout: twoGroups(), components: { texto: tracking(seen) } }),
+        other.body.appendChild(other.createElement('div')),
+      );
+      act(() => /** @type {DockHandle | null} */ (handle)?.layout(800, 600));
+
+      expect(seen).toEqual([other, other]);
+    });
+
+    it('al salir su ventana a otro documento recibe el nuevo, sin desmontarse ni perder su estado', () => {
+      /** @type {Document[]} */
+      const seen = [];
+      const { other, popOut, cameraButton } = mountWithWindow(seen);
+      click(cameraButton());
+      const node = cameraButton();
+      seen.length = 0;
+
+      act(() => void popOut());
+
+      expect(node.ownerDocument).toBe(other);
+      expect(cameraButton()).toBe(node);
+      expect(node.textContent).toBe('Cámara 1: 1');
+      // Solo lo recibe el panel que ha cambiado de documento.
+      expect(seen).toEqual([other]);
+    });
+
+    it('sus eventos siguen llegando a React en el otro documento', () => {
+      const { popOut, cameraButton } = mountWithWindow([]);
+      act(() => void popOut());
+
+      click(cameraButton());
+      click(cameraButton());
+
+      expect(cameraButton().textContent).toBe('Cámara 1: 2');
+    });
+
+    it('al volver al dock recibe otra vez el de la página', () => {
+      /** @type {Document[]} */
+      const seen = [];
+      const { popOut, cameraButton } = mountWithWindow(seen);
+      /** @type {ReturnType<typeof popOut> | undefined} */
+      let hosted;
+      act(() => void (hosted = popOut()));
+      click(cameraButton());
+      const node = cameraButton();
+      seen.length = 0;
+
+      act(() => hosted?.dispose());
+
+      expect(node.ownerDocument).toBe(document);
+      expect(node.textContent).toBe('Cámara 1: 1');
+      expect(seen).toEqual([document]);
+    });
+
+    it('una cabecera propia se monta de nuevo en el otro documento', () => {
+      /** @type {Document[]} */
+      const mountedIn = [];
+      function Cabecera(/** @type {HeaderProps} */ { group }) {
+        const ref = useRef(/** @type {HTMLDivElement | null} */ (null));
+        useEffect(() => {
+          if (ref.current) mountedIn.push(ref.current.ownerDocument);
+        }, []);
+        return h('div', { ref, className: 'titulos' }, group.id);
+      }
+      /** @type {PluginContext | undefined} */
+      let received;
+      const { dock } = mountDock({
+        defaultLayout: withHeader(),
+        headers: { titulos: Cabecera },
+        plugins: [(context) => void (received = context)],
+      });
+      act(() => dock.moveGroup('der', { position: 'window', bounds: { x: 40, y: 30, width: 300, height: 200 } }));
+      const frame = document.body.appendChild(document.createElement('iframe'));
+      const other = /** @type {Document} */ (frame.contentDocument);
+      mountedIn.length = 0;
+
+      act(() => {
+        const context = /** @type {PluginContext} */ (received);
+        context.hostWindow(dock.windows[0].id, other.body.appendChild(other.createElement('div'))).layout(500, 400);
+      });
+
+      expect(mountedIn).toEqual([other]);
+      expect(other.querySelector('.titulos')?.textContent).toBe('der');
+      expect(document.querySelector('.titulos')).toBeNull();
     });
   });
 
