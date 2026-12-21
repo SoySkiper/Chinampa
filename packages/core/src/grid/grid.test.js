@@ -1113,15 +1113,65 @@ function keydown(target, key) {
 }
 
 describe('sashes con el teclado', () => {
-  it('cada sash es una parada del tabulador y dice dónde está dentro de su recorrido', () => {
+  it('cada sash admite el foco y dice dónde está dentro de su recorrido', () => {
     const { grid } = setup();
 
     // `a` mide 240 de 800, y nada limita el recorrido.
-    expect(sashOf(grid, 'horizontal').tabIndex).toBe(0);
+    expect(sashOf(grid, 'horizontal').hasAttribute('tabindex')).toBe(true);
     expect(sashOf(grid, 'horizontal').getAttribute('aria-valuenow')).toBe('30');
     // `b` mide 400 de 600.
-    expect(sashOf(grid, 'vertical').tabIndex).toBe(0);
+    expect(sashOf(grid, 'vertical').hasAttribute('tabindex')).toBe(true);
     expect(sashOf(grid, 'vertical').getAttribute('aria-valuenow')).toBe('67');
+  });
+
+  it('entre todos son una sola parada del tabulador: el primero en el orden en que se leen', () => {
+    const { grid } = setup();
+
+    expect(sashOf(grid, 'horizontal').tabIndex).toBe(0);
+    expect(sashOf(grid, 'vertical').tabIndex).toBe(-1);
+  });
+
+  it('AvPág y RePág pasan el foco de un sash a otro, y la parada va con él', () => {
+    const { grid } = setup();
+    const first = sashOf(grid, 'horizontal');
+    const second = sashOf(grid, 'vertical');
+    first.focus();
+
+    const event = keydown(first, 'PageDown');
+
+    expect(document.activeElement).toBe(second);
+    expect([first.tabIndex, second.tabIndex]).toEqual([-1, 0]);
+    // Sin esto, la tecla desplazaría la página.
+    expect(event.defaultPrevented).toBe(true);
+
+    // Del último vuelve al primero, y al revés.
+    keydown(second, 'PageDown');
+    expect(document.activeElement).toBe(first);
+    keydown(first, 'PageUp');
+    expect(document.activeElement).toBe(second);
+  });
+
+  it('la parada sigue en su sash cuando el layout se vuelve a pintar', () => {
+    const { grid, model } = setup();
+    keydown(sashOf(grid, 'horizontal'), 'PageDown');
+
+    model.dispatch({ type: 'setActiveGroup', groupId: model.state.activeGroupId ?? '' });
+    grid.layout(800, 600);
+
+    expect(sashOf(grid, 'vertical').tabIndex).toBe(0);
+  });
+
+  it('si el sash de la parada deja de poder moverse, pasa al primero que pueda', () => {
+    const { grid } = setup();
+    keydown(sashOf(grid, 'horizontal'), 'PageDown');
+
+    // Tan estrecho que el reparto vertical se queda sin recorrido no vale:
+    // se bloquea todo y se desbloquea.
+    grid.locked = true;
+    expect(grid.element.querySelectorAll('.dock-sash[tabindex]')).toHaveLength(0);
+    grid.locked = false;
+
+    expect(grid.element.querySelectorAll('.dock-sash[tabindex="0"]')).toHaveLength(1);
   });
 
   it('las flechas mueven el sash un paso, y el modelo cambia', () => {

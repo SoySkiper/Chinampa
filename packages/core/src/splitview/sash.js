@@ -15,6 +15,9 @@
  *   infinito: hasta donde llegue.
  * @property {() => void} [onDragEnd] Se llama cuando el arrastre termina,
  *   también si se cancela.
+ * @property {(step: 1 | -1) => void} [onStep] Se llama con AvPág (`1`) y con
+ *   RePág (`-1`): es con lo que quien tiene varios sashes pasa el foco de
+ *   uno a otro. Sin ella, esas teclas no son suyas.
  */
 
 /** Píxeles que mueve el sash cada pulsación de una flecha. */
@@ -29,6 +32,9 @@ const KEY_STEP = 16;
  * WAI-ARIA: con el foco en él, las flechas de su eje lo mueven un paso, e
  * Inicio y Fin lo llevan a cada extremo de su recorrido. Cada paso es un
  * arrastre entero: empieza, se mueve y termina.
+ *
+ * Con `tabStop` en `false` sigue admitiendo el foco, pero el tabulador no para
+ * en él: así varios sashes pueden ser una sola parada.
  */
 export class Sash {
   /**
@@ -43,6 +49,7 @@ export class Sash {
   #drag = null;
   /** Valor de `aria-valuenow`; `null` mientras no se puede mover. @type {string | null} */
   #now = null;
+  #tabStop = true;
 
   /**
    * @param {Document} ownerDocument Documento en el que se crea el elemento.
@@ -71,6 +78,21 @@ export class Sash {
     return this.#drag !== null;
   }
 
+  /** `true` si se puede mover: tiene recorrido y no está bloqueado. */
+  get usable() {
+    return this.#now !== null;
+  }
+
+  get tabStop() {
+    return this.#tabStop;
+  }
+
+  /** Con `false`, el tabulador no para en él aunque se pueda mover. */
+  set tabStop(value) {
+    this.#tabStop = value;
+    if (this.usable) this.element.tabIndex = value ? 0 : -1;
+  }
+
   /**
    * Refleja el recorrido del sash: cuánto puede moverse hacia cada lado desde
    * donde está. Mientras no tenga recorrido, o con `enabled` en `false`, ni
@@ -95,7 +117,7 @@ export class Sash {
       this.element.removeAttribute('tabindex');
       this.element.removeAttribute('aria-valuenow');
     } else {
-      this.element.tabIndex = 0;
+      this.element.tabIndex = this.#tabStop ? 0 : -1;
       this.element.setAttribute('aria-valuenow', now);
     }
   }
@@ -131,6 +153,14 @@ export class Sash {
 
     const horizontal = this.#options.orientation === 'horizontal';
     const { key } = event;
+    const { onStep } = this.#options;
+    if (onStep && (key === 'PageDown' || key === 'PageUp')) {
+      // Sin esto, la tecla desplazaría la página.
+      event.preventDefault();
+      onStep(key === 'PageDown' ? 1 : -1);
+      return;
+    }
+
     /** @type {number | undefined} */
     let delta;
     if (key === (horizontal ? 'ArrowLeft' : 'ArrowUp')) delta = -KEY_STEP;

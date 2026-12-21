@@ -115,6 +115,10 @@ const childIds = (branch) => branch.children.map((child) => child.id).join(' ');
  * El grid no guarda tamaños: los calcula a partir de los pesos del modelo. Al
  * arrastrar un sash despacha `setSizes`, y es el modelo quien cambia.
  *
+ * Todos sus sashes son una sola parada del tabulador: con el foco en uno,
+ * AvPág y RePág lo pasan al siguiente y al anterior, en el orden en que se
+ * leen. En un mosaico de 4 × 4 son quince sashes, y serían quince paradas.
+ *
  * Si el modelo tiene un grupo maximizado, el grid le da todo su sitio y
  * oculta los demás, sin quitarlos: al restaurarlo, cada uno sigue donde
  * estaba. Con `getMaximized`, quien lo crea decide si ese grupo cuenta aquí.
@@ -148,6 +152,8 @@ export class Grid {
   #laidOut = false;
   /** @type {SashDrag | null} */
   #drag = null;
+  /** Clave del sash en el que para el tabulador. @type {string | undefined} */
+  #stop;
   #rendering = false;
   /** Hay un cambio pendiente de pintar que llegó a mitad de un render. */
   #stale = false;
@@ -457,6 +463,8 @@ export class Grid {
       entry.sash.dispose();
     }
 
+    this.#markStop();
+
     // Si la rama del sash que se arrastra ya no tiene los mismos hijos, el
     // reparto con el que empezó el arrastre no sirve.
     const drag = this.#drag;
@@ -464,6 +472,33 @@ export class Grid {
     if (drag && dragged && childIds(dragged.item.layout.branch) !== drag.children) {
       dragged.sash.cancel();
     }
+  }
+
+  /**
+   * Sashes que se pueden mover, en el orden en que se leen: de arriba abajo
+   * y de izquierda a derecha.
+   *
+   * @returns {[key: string, entry: SashEntry][]}
+   */
+  #usableSashes() {
+    return [...this.#sashes]
+      .filter(([, { sash }]) => sash.usable)
+      .sort(([, { item: a }], [, { item: b }]) => a.y - b.y || a.x - b.x);
+  }
+
+  /**
+   * Deja el tabulador en un solo sash: el último al que se llevó el foco o,
+   * si ya no se puede mover, el primero.
+   *
+   * @param {string} [key] Sash al que pasa la parada.
+   * @returns {Sash | undefined} El que la tiene.
+   */
+  #markStop(key = this.#stop) {
+    const usable = this.#usableSashes();
+    const stop = usable.find(([id]) => id === key) ?? usable[0];
+    this.#stop = stop?.[0];
+    for (const [id, { sash }] of this.#sashes) sash.tabStop = id === this.#stop;
+    return stop?.[1].sash;
   }
 
   /**
@@ -496,6 +531,12 @@ export class Grid {
       },
       onDragEnd: () => {
         this.#drag = null;
+      },
+      onStep: (step) => {
+        const usable = this.#usableSashes();
+        const index = usable.findIndex(([id]) => id === key);
+        const next = usable[(index + step + usable.length) % usable.length];
+        this.#markStop(next?.[0])?.element.focus();
       },
     });
   }
