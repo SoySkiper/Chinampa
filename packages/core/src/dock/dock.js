@@ -764,7 +764,20 @@ export function createDock(container, options = {}) {
   );
   // Después de la capa de paneles: en el DOM, y en el orden del tabulador,
   // las ventanas van detrás del layout principal.
-  windows = disposables.add(new WindowLayer(element, { model, createGroupView, locked, sashLabel, onError }));
+  windows = disposables.add(
+    new WindowLayer(element, {
+      model,
+      createGroupView,
+      locked,
+      sashLabel,
+      onError,
+      // Una ventana que le hace sitio a su barra mueve el contenido de sus paneles.
+      onDidInset: () => {
+        paint();
+        drag.refresh();
+      },
+    }),
+  );
   grid.onDidRender((render) => {
     lastRender = render;
     paint();

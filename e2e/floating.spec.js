@@ -182,6 +182,45 @@ test.describe('mover y cambiar el tamaño', () => {
     await expectPanelsAligned(page);
   });
 
+  test('una ventana con varios grupos lleva una barra: la barra la mueve, y cada cabecera arrastra su grupo', async ({
+    page,
+  }) => {
+    await float(page, 'mapa');
+    const frame = frameOf(page, 'mapa');
+    const bar = frame.locator('.dock-window-bar');
+    await expect(bar).toBeHidden();
+
+    await dragTo(page, tab(page, 'p-eventos'), pointIn(await boxOf(body(page, 'mapa')), 0.9, 0.5));
+
+    await expect(frame.locator('.dock-grid-cell')).toHaveCount(2);
+    await expect(bar).toBeVisible();
+    const before = await boxOf(frame);
+    // La barra ocupa su sitio arriba, y los grupos, el resto.
+    expect((await boxOf(cell(page, 'mapa'))).y).toBe(before.y + 20);
+    expect((await boxOf(cell(page, 'mapa'))).height).toBe(before.height - 20);
+    await expectPanelsAligned(page);
+
+    const from = pointIn(await boxOf(bar));
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 60, from.y + 40, { steps: 6 });
+    await expect(page.locator('.dock-drag-ghost')).toHaveCount(0);
+    await page.mouse.up();
+
+    expect(await boxOf(frame)).toEqual({ ...before, x: before.x + 60, y: before.y + 40 });
+    await expectPanelsAligned(page);
+
+    // La cabecera de uno de sus grupos ya no mueve la ventana: arrastra el grupo.
+    const header = await headerPoint(page, 'mapa');
+    await page.mouse.move(header.x, header.y);
+    await page.mouse.down();
+    await page.mouse.move(header.x + 30, header.y + 60, { steps: 6 });
+    await expect(page.locator('.dock-drag-ghost')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    expect(await boxOf(frame)).toEqual({ ...before, x: before.x + 60, y: before.y + 40 });
+  });
+
   test('no se puede sacar del dock', async ({ page }) => {
     await float(page, 'detalle');
     const dock = await boxOf(page.locator('.dock-root'));

@@ -39,11 +39,15 @@ import { findWindow, getWindowOf } from '../model/layout.js';
  *   quepa, o el dock entero si tiene el grupo maximizado. Con `hosted`, es
  *   todo su sitio, desde la esquina de este. Vale cero mientras no hay
  *   tamaño.
+ * @property {number} inset Alto, en píxeles, que el marco reserva arriba,
+ *   por encima de sus grupos: es el sitio de una barra de la ventana. Lo fija
+ *   quien pone la barra; por defecto, 0. Cuenta dentro del tamaño de la
+ *   ventana: sus grupos se reparten lo que queda.
  * @property {Size} minimumSize Tamaño por debajo del cual sus grupos ya no
- *   caben.
+ *   caben, con `inset`.
  * @property {Size} maximumSize Tamaño del que la ventana no pasa, por el
- *   máximo de sus grupos. Es `Infinity` en el eje en el que alguno no lo
- *   tiene.
+ *   máximo de sus grupos, con `inset`. Es `Infinity` en el eje en el que
+ *   alguno no lo tiene.
  */
 
 /**
@@ -99,6 +103,8 @@ import { findWindow, getWindowOf } from '../model/layout.js';
  *   pantalla.
  * @property {(error: unknown) => void} onError Recibe los errores de los
  *   decoradores.
+ * @property {() => void} [onDidInset] Un marco ha cambiado su `inset` y ya
+ *   está pintado con él.
  */
 
 /**
@@ -108,6 +114,8 @@ import { findWindow, getWindowOf } from '../model/layout.js';
  * @property {GridRender | null} render Lo último que ha pintado.
  * @property {number} z Nivel del marco. El contenido va uno por encima.
  * @property {boolean} hidden La tapa un grupo maximizado que no es suyo.
+ * @property {boolean} stale El grid tiene que ajustarse aunque el marco no
+ *   haya cambiado de tamaño.
  * @property {Hosting | undefined} hosting Dónde se pinta, si no es en el dock.
  */
 
@@ -127,6 +135,15 @@ const LEVELS = 3;
 
 /** @type {Rect} */
 const NO_RECT = Object.freeze({ x: 0, y: 0, width: 0, height: 0 });
+
+/**
+ * Sitio de los grupos de una ventana: el del marco, sin lo que reserva arriba.
+ *
+ * @param {WindowFrame} frame
+ * @returns {Rect}
+ */
+const inner = ({ rect, inset }) =>
+  inset ? { x: rect.x, y: rect.y + inset, width: rect.width, height: Math.max(0, rect.height - inset) } : rect;
 
 /**
  * Sitio en el que se pinta una ventana dentro de un hueco de `width` ×
@@ -250,7 +267,7 @@ export class WindowLayer {
       const entry = this.#entries.get(id);
       const render = entry?.render;
       if (entry && !entry.hosting && !entry.hidden && render?.layout) {
-        areas.unshift({ windowId: id, rect: entry.frame.rect, render, layoutOf: (state) => entry.grid.layoutOf(state) });
+        areas.unshift({ windowId: id, rect: inner(entry.frame), render, layoutOf: (state) => entry.grid.layoutOf(state) });
       }
     }
     return areas;
@@ -367,7 +384,7 @@ export class WindowLayer {
       for (const [id, cell] of render?.layout?.groups ?? []) {
         slots.set(id, {
           x: frame.rect.x + cell.x,
-          y: frame.rect.y + cell.y,
+          y: frame.rect.y + frame.inset + cell.y,
           width: cell.width,
           height: cell.height,
           z: z + 1,
@@ -406,15 +423,16 @@ export class WindowLayer {
     // Una ventana que aún no flota, porque no existe o porque se pinta fuera:
     // lo que cae en ella la ocupa entera.
     if (!entry || hosted) {
-      return fitWindow(owner, this.#width, this.#height, entry?.grid.minimumSize, entry?.grid.maximumSize);
+      return fitWindow(owner, this.#width, this.#height, entry?.frame.minimumSize, entry?.frame.maximumSize);
     }
 
     const cell = entry.grid.layoutOf(state)?.groups.get(groupId);
     if (!cell) return undefined;
 
     // Dónde estaría la ventana, no dónde está: puede que en `state` se mueva.
-    const rect = fitWindow(owner, this.#width, this.#height, entry.grid.minimumSize, entry.grid.maximumSize);
-    return { x: rect.x + cell.x, y: rect.y + cell.y, width: cell.width, height: cell.height };
+    const { frame } = entry;
+    const rect = fitWindow(owner, this.#width, this.#height, frame.minimumSize, frame.maximumSize);
+    return { x: rect.x + cell.x, y: rect.y + frame.inset + cell.y, width: cell.width, height: cell.height };
   }
 
   /**
@@ -466,6 +484,16 @@ export class WindowLayer {
       sashLabel: this.#options.sashLabel,
     });
 
+    let inset = 0;
+    /** Suma el sitio de la barra al alto de un tamaño del grid. @param {Size} size */
+    const withInset = (size) => (inset ? { width: size.width, height: size.height + inset } : size);
+    const place = () => {
+      if (this.#disposed || this.#entries.get(id) !== entry) return;
+
+      this.#place();
+      this.#options.onDidInset?.();
+    };
+
     /** @type {Entry} */
     const entry = {
       frame: {
@@ -473,17 +501,30 @@ export class WindowLayer {
         element,
         hosted: hosting !== undefined,
         rect: NO_RECT,
+        get inset() {
+          return inset;
+        },
+        set inset(value) {
+          if (value === inset) return;
+
+          inset = value;
+          // El grid ocupa lo que queda del marco por debajo.
+          element.style.paddingTop = `${value}px`;
+          entry.stale = true;
+          place();
+        },
         get minimumSize() {
-          return grid.minimumSize;
+          return withInset(grid.minimumSize);
         },
         get maximumSize() {
-          return grid.maximumSize;
+          return withInset(grid.maximumSize);
         },
       },
       grid,
       render: null,
       z: -1,
       hidden: false,
+      stale: false,
       hosting,
     };
     grid.onDidRender((render) => {
@@ -543,14 +584,15 @@ export class WindowLayer {
         ? { x: 0, y: 0, width: hosting.width, height: hosting.height }
         : maximized
           ? this.#whole()
-          : fitWindow(item, this.#width, this.#height, grid.minimumSize, grid.maximumSize);
+          : fitWindow(item, this.#width, this.#height, frame.minimumSize, frame.maximumSize);
       frame.rect = rect;
       if (first || previous.x !== rect.x) style.left = `${rect.x}px`;
       if (first || previous.y !== rect.y) style.top = `${rect.y}px`;
       if (first || previous.width !== rect.width) style.width = `${rect.width}px`;
       if (first || previous.height !== rect.height) style.height = `${rect.height}px`;
-      if (first || previous.width !== rect.width || previous.height !== rect.height) {
-        grid.layout(rect.width, rect.height);
+      if (first || entry.stale || previous.width !== rect.width || previous.height !== rect.height) {
+        entry.stale = false;
+        grid.layout(rect.width, Math.max(0, rect.height - frame.inset));
       }
     });
   }

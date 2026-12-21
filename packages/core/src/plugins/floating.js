@@ -11,6 +11,8 @@ import { findGroup, findPanel, getWindowOf } from '../index.js';
  * @property {number} [width] Ancho, en píxeles, de la ventana que se abre al
  *   soltar algo con Mayús. Por defecto, 400.
  * @property {number} [height] Su alto. Por defecto, 300.
+ * @property {number} [barHeight] Alto, en píxeles, de la barra de las
+ *   ventanas que la llevan. Por defecto, 20. Con 0 no hay barra.
  */
 
 /**
@@ -94,6 +96,10 @@ function track(event, target, onMove) {
  * deja soltar en ellas; este plugin añade los gestos para manejarlas:
  *
  * - Arrastrar la cabecera de una ventana, fuera de sus pestañas, la mueve.
+ * - La ventana que no es un solo grupo con cabecera lleva arriba una barra, y
+ *   es la barra la que la mueve: si sus grupos no tienen cabecera, no habría
+ *   de dónde cogerla, y si tiene varios, la cabecera de cada uno arrastra ese
+ *   grupo, como en el layout principal.
  * - Ocho asas, en sus lados y sus esquinas, le cambian el tamaño.
  * - Arrastrar con Mayús una pestaña o la cabecera de un grupo lo suelta en
  *   una ventana nueva, donde esté el puntero.
@@ -116,7 +122,7 @@ function track(event, target, onMove) {
  * @param {FloatingOptions} [options]
  * @returns {DockPlugin}
  */
-export function floating({ width = 400, height = 300 } = {}) {
+export function floating({ width = 400, height = 300, barHeight = 20 } = {}) {
   return (context) => {
     const { dock } = context;
 
@@ -167,23 +173,49 @@ export function floating({ width = 400, height = 300 } = {}) {
 
       floats.add(id);
 
+      const bar = element.ownerDocument.createElement('div');
+      bar.className = 'dock-window-bar';
+      bar.style.height = `${barHeight}px`;
+      element.prepend(bar);
+
       /**
-       * La cabecera de un grupo que está en una ventana no arrastra el grupo:
-       * mueve la ventana. En fase de captura, antes de que la cabecera empiece
-       * su arrastre.
+       * La barra está en la ventana que no es un solo grupo con cabecera, y
+       * mientras no tenga el grupo maximizado.
+       */
+      const fit = () => {
+        const root = dock.findWindow(id)?.root;
+        const shown =
+          barHeight > 0 &&
+          !element.classList.contains('dock-window-maximized') &&
+          !(root?.type === 'group' && element.querySelector('.dock-group-header'));
+        bar.hidden = !shown;
+        frame.inset = shown ? barHeight : 0;
+      };
+      fit();
+      // Después de cada cambio, ya pintado.
+      const watching = dock.onDidLayoutChange(fit);
+
+      /**
+       * La barra mueve la ventana. Donde no la hay, la mueve la cabecera de
+       * su grupo, que ahí no lo arrastra: en fase de captura, antes de que
+       * la cabecera empiece su arrastre.
        *
        * @param {PointerEvent} event
        */
       const onHeaderDown = (event) => {
-        if (event.button !== 0 || event.shiftKey || event.defaultPrevented || !dock.dragAndDrop) return;
+        if (event.button !== 0 || event.defaultPrevented || !dock.dragAndDrop) return;
 
         // No usa `instanceof`: el evento puede venir de otra ventana.
         const origin = /** @type {Partial<Element> | null} */ (event.target);
-        const header = origin?.closest?.('.dock-group-header');
-        const tab = origin?.closest?.('[data-panel-id]');
-        if (!header || origin?.closest?.(INTERACTIVE) || (tab && header.contains(tab))) return;
+        if (origin !== bar) {
+          const header = origin?.closest?.('.dock-group-header');
+          const tab = origin?.closest?.('[data-panel-id]');
+          if (!bar.hidden || event.shiftKey || !header) return;
+          if (origin?.closest?.(INTERACTIVE) || (tab && header.contains(tab))) return;
+        }
 
         event.preventDefault();
+        if (origin === bar) raise(id);
         if (covered()) return;
 
         const start = frame.rect;
@@ -240,6 +272,9 @@ export function floating({ width = 400, height = 300 } = {}) {
       return {
         dispose: () => {
           floats.delete(id);
+          watching.dispose();
+          bar.remove();
+          frame.inset = 0;
           element.removeEventListener('pointerdown', onHeaderDown, true);
           for (const handle of handles) handle.remove();
         },
@@ -250,9 +285,13 @@ export function floating({ width = 400, height = 300 } = {}) {
       // Sobre una ventana que se pinta fuera del dock no flota nada.
       if (windowId !== undefined) return undefined;
 
-      // Lo que está acoplado flota con Mayús. La cabecera de un grupo que ya
-      // flota, al revés: sin Mayús se queda flotando, y con ella se acopla.
-      const floating = 'groupId' in source && floats.has(getWindowOf(state, source.groupId)?.id ?? '');
+      // Lo que está acoplado flota con Mayús. El grupo que es todo lo que
+      // hay en una ventana que ya flota, al revés: sin Mayús se queda
+      // flotando, y con ella se acopla. El que comparte ventana con otros se
+      // arrastra como los del layout principal.
+      const dragged = 'groupId' in source ? source.groupId : undefined;
+      const from = dragged === undefined ? undefined : getWindowOf(state, dragged);
+      const floating = from !== undefined && floats.has(from.id) && from.root.id === dragged;
       if (shiftKey === floating) return undefined;
 
       // Lo que ya es todo lo que hay en su ventana se la lleva consigo, con

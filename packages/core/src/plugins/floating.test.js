@@ -307,11 +307,109 @@ describe('floating', () => {
       expect(sketch(dock.model.state)).toBe('H[(camara*) >(mapa* lista)] w1{(plano*)}');
     });
 
-    it('en una ventana con varios grupos, la cabecera de cualquiera la mueve entera', () => {
+  });
+
+  describe('barra de la ventana', () => {
+    /** @param {Dock} dock */
+    const bar = (dock) => find(dock, '[data-window-id="w1"] > .dock-window-bar');
+
+    it('la ventana de un solo grupo con cabecera no la enseña: la mueve su cabecera', () => {
+      const { dock } = setup();
+
+      expect(bar(dock).hidden).toBe(true);
+      expect(frame(dock).style.paddingTop).toBe('');
+    });
+
+    it('en una ventana con varios grupos la mueve la barra, que ocupa su sitio arriba', () => {
+      const { dock } = setup();
+      dock.movePanel('camara', { groupId: 'flota', position: 'bottom' });
+
+      expect(bar(dock).hidden).toBe(false);
+      expect(bar(dock).style.height).toBe('20px');
+      expect(frame(dock).style.paddingTop).toBe('20px');
+      // El contenido baja con sus grupos: 50 de la ventana y 20 de la barra.
+      // jsdom no mide la cabecera.
+      expect(box(panel(dock, 'plano'))[1]).toBe(70);
+
+      pull(bar(dock), 50, 30, { capture: frame(dock) });
+
+      expect(box(frame(dock))).toEqual([150, 80, 400, 300]);
+      expect(sketch(dock.model.state)).toBe('(mapa* lista) w1{V[(plano*) >(camara*)]}');
+    });
+
+    it('con la barra, la cabecera de cada grupo arrastra ese grupo, y sin Mayús se acopla', () => {
       const { dock } = setup();
       dock.movePanel('camara', { groupId: 'flota', position: 'bottom' });
       const added = /** @type {string} */ (dock.activeGroup?.id);
 
+      dragTo(header(dock, added), [10, 300]);
+      drop([10, 300]);
+
+      expect(box(frame(dock))).toEqual([100, 50, 400, 300]);
+      expect(dock.windowOf(added)).toBeUndefined();
+      expect(dock.findPanel('plano')?.group.id).toBe('flota');
+    });
+
+    it('cuando la ventana vuelve a ser un solo grupo con cabecera, la barra se va', () => {
+      const { dock } = setup();
+      dock.movePanel('camara', { groupId: 'flota', position: 'bottom' });
+
+      dock.movePanel('camara', { groupId: 'flota' });
+
+      expect(bar(dock).hidden).toBe(true);
+      expect(frame(dock).style.paddingTop).toBe('0px');
+      expect(box(panel(dock, 'camara'))[1]).toBe(50);
+    });
+
+    it('la ventana cuyo grupo no tiene cabecera se coge de la barra', () => {
+      const { dock } = setup();
+      dock.updateGroup('flota', { header: 'none' });
+
+      expect(bar(dock).hidden).toBe(false);
+      expect(box(panel(dock, 'plano'))).toEqual([100, 70, 400, 280]);
+
+      pull(bar(dock), 50, 30, { capture: frame(dock) });
+
+      expect(box(frame(dock))).toEqual([150, 80, 400, 300]);
+    });
+
+    it('pulsar la barra sube la ventana', () => {
+      const { dock } = setup();
+      dock.updateGroup('flota', { header: 'none' });
+      dock.setActiveGroup('izq');
+
+      pull(bar(dock), 0, 0, { capture: frame(dock) });
+
+      expect(dock.activeGroup?.id).toBe('flota');
+    });
+
+    it('el alto de la barra cuenta en el mínimo de la ventana', () => {
+      const { dock } = setup({ minimumGroupHeight: 100 });
+      dock.updateGroup('flota', { header: 'none' });
+
+      pull(grip(dock, 's'), 0, -500);
+
+      expect(box(frame(dock))).toEqual([100, 50, 400, 120]);
+    });
+
+    it('con el grupo maximizado no hay barra', () => {
+      const { dock } = setup();
+      dock.updateGroup('flota', { header: 'none' });
+
+      dock.maximizeGroup('flota');
+      expect(bar(dock).hidden).toBe(true);
+      expect(box(panel(dock, 'plano'))).toEqual([0, 0, 800, 600]);
+
+      dock.restoreGroup();
+      expect(bar(dock).hidden).toBe(false);
+    });
+
+    it('con `barHeight` en 0 no hay barra, y la cabecera de cualquier grupo mueve la ventana', () => {
+      const { dock } = setup({ floating: { barHeight: 0 } });
+      dock.movePanel('camara', { groupId: 'flota', position: 'bottom' });
+      const added = /** @type {string} */ (dock.activeGroup?.id);
+
+      expect(bar(dock).hidden).toBe(true);
       pull(header(dock, added), 50, 30, { capture: frame(dock) });
 
       expect(box(frame(dock))).toEqual([150, 80, 400, 300]);

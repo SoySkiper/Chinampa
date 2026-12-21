@@ -26,6 +26,7 @@
  *   --dock-window-border-color  Color de la línea que rodea una ventana.
  *   --dock-window-shadow      Sombra de una ventana.
  *   --dock-window-resize-size  Grosor de las asas que le cambian el tamaño.
+ *   --dock-window-bar-bg      Fondo de la barra de una ventana.
  *   --dock-tab-min-width      Ancho del que una pestaña no baja cuando no
  *                             caben todas: a partir de ahí, la tira se
  *                             desplaza.
@@ -465,6 +466,27 @@
  */
 .dock-window {
   position: absolute;
+  box-sizing: border-box;
+}
+
+/*
+ * Barra de una ventana: la pone el plugin `floating` en las que no tienen una
+ * cabecera de la que cogerlas, y arrastrarla mueve la ventana. El marco le
+ * reserva su alto, por encima de los grupos.
+ */
+.dock-window-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: var(--dock-window-z, 10);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  background: var(--dock-window-bar-bg, var(--dock-header-bg, #f6f8fa));
+  box-shadow: inset 0 -1px 0 var(--dock-separator-color, #d0d7de);
+}
+
+.dock-window-bar[hidden] {
+  display: none;
 }
 
 /* Fondo, línea y sombra. La línea va por fuera: no le quita sitio al grid. */

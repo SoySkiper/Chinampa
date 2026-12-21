@@ -339,6 +339,77 @@ describe('WindowLayer', () => {
     });
   });
 
+  describe('sitio reservado en el marco', () => {
+    /** Capa en la que cada marco reserva `inset` píxeles arriba. @param {number} inset */
+    const setupWithInset = (inset) => {
+      const onDidInset = vi.fn();
+      const result = setup();
+      /** @type {Map<string, WindowFrame>} */
+      const frames = new Map();
+      result.layer.decorate((frame) => void frames.set(frame.id, frame));
+      const set = (/** @type {string} */ id) => {
+        /** @type {WindowFrame} */ (frames.get(id)).inset = inset;
+      };
+      return { ...result, frames, set, onDidInset };
+    };
+
+    it('por defecto no reserva nada', () => {
+      const { frames } = setupWithInset(0);
+
+      expect(frames.get('w1')?.inset).toBe(0);
+      expect(frames.get('w1')?.minimumSize).toEqual({ width: 100, height: 80 });
+    });
+
+    it('lo reservado queda arriba, dentro del tamaño de la ventana, y los grupos se reparten el resto', () => {
+      const { layer, frame, set } = setupWithInset(20);
+
+      set('w2');
+
+      expect(box(frame('w2'))).toEqual([400, 100, 300, 200]);
+      expect(frame('w2').style.paddingTop).toBe('20px');
+      /** @type {Map<string, Slot>} */
+      const slots = new Map();
+      layer.collect(slots);
+      expect(slots.get('c')).toEqual({ x: 400, y: 120, width: 100, height: 180, z: 14 });
+      expect(slots.get('b')).toEqual({ x: 10, y: 20, width: 300, height: 200, z: 11 });
+    });
+
+    it('cuenta en el mínimo y en el máximo de la ventana', () => {
+      const { frames, set } = setupWithInset(20);
+
+      set('w1');
+
+      expect(frames.get('w1')?.minimumSize).toEqual({ width: 100, height: 100 });
+      expect(frames.get('w1')?.maximumSize).toEqual({ width: Infinity, height: Infinity });
+    });
+
+    it('lo que se suelta en la ventana cae en sus grupos, no en lo reservado', () => {
+      const { layer, model, set } = setupWithInset(20);
+
+      set('w2');
+
+      const [top] = layer.areas;
+      expect(top.rect).toEqual({ x: 400, y: 120, width: 300, height: 180 });
+      expect(layer.rectOf(model.state, 'd')).toEqual({ x: 500, y: 120, width: 200, height: 180 });
+    });
+
+    it('avisa cuando cambia, con la ventana ya pintada', () => {
+      const model = new LayoutModel({ layout: twoWindows() });
+      const container = document.body.appendChild(document.createElement('div'));
+      const onDidInset = vi.fn();
+      const layer = new WindowLayer(container, { model, createGroupView: createView, onError: vi.fn(), onDidInset });
+      layer.layout(800, 600);
+      /** @type {WindowFrame[]} */
+      const frames = [];
+      layer.decorate((frame) => void frames.push(frame));
+
+      frames[0].inset = 20;
+      frames[0].inset = 20;
+
+      expect(onDidInset).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('decorate', () => {
     it('se aplica al marco de cada ventana, a las que hay y a las que vengan', () => {
       const { layer, model, frame } = setup();
