@@ -79,6 +79,18 @@ describe('maximizeGroup', () => {
     expect(sketch(maximize(state, 'b'))).toBe('(a*) w5{(c*)} w3{>>(b*)}');
   });
 
+  it('el único grupo de un layout sin ventanas recibe el foco, pero no se maximiza', () => {
+    const state = build(add('a'), add('b'));
+
+    expect(maximize(state, 'a')).toBe(state);
+  });
+
+  it('el único grupo del layout principal sí se maximiza si hay ventanas: las tapa', () => {
+    const state = build(add('a'), add('b', { position: 'window' }));
+
+    expect(sketch(maximize(state, 'a'))).toBe('>>(a*) w3{(b*)}');
+  });
+
   it('rechaza un grupo que no existe, y el id de una rama', () => {
     const state = sample();
 

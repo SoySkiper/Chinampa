@@ -306,6 +306,57 @@ describe('ventanas: quitar, foco e intercambio', () => {
   });
 });
 
+describe('removeWindow', () => {
+  it('quita la ventana con todos sus grupos', () => {
+    let start = floating();
+    start = applyCommand(start, add('d', { position: 'right', windowId: 'w5' }));
+    expect(sketch(start)).toBe('H[(a*) (b*)] w5{H[(c*) >(d*)]}');
+
+    const state = applyCommand(start, { type: 'removeWindow', windowId: 'w5' });
+
+    expect(sketch(state)).toBe('H[>(a*) (b*)]');
+    expect(state.root).toBe(start.root);
+    expect(state.windows).toEqual([]);
+    expect(problems(state)).toEqual([]);
+  });
+
+  it('si el foco estaba en otro sitio, no cambia', () => {
+    const start = twoWindows();
+
+    const state = applyCommand(start, { type: 'removeWindow', windowId: 'w5' });
+
+    expect(sketch(state)).toBe('H[(a*) (b*)] w7{>(d*)}');
+    expect(state.windows[0]).toBe(start.windows[1]);
+  });
+
+  it('si no queda layout principal, el foco pasa a la ventana de más arriba', () => {
+    let start = build(add('a', { position: 'window' }), add('b', { position: 'window' }));
+    start = applyCommand(start, add('c', { position: 'window' }));
+    const [, second, third] = start.windows;
+
+    const state = applyCommand(start, { type: 'removeWindow', windowId: third.id });
+
+    expect(state.windows).toHaveLength(2);
+    expect(getWindowOf(state, /** @type {string} */ (state.activeGroupId))).toBe(second);
+  });
+
+  it('quitar la única que hay en un layout sin nada más lo deja vacío', () => {
+    const start = build(add('a', { position: 'window' }));
+
+    const state = applyCommand(start, { type: 'removeWindow', windowId: start.windows[0].id });
+
+    expect(state.root).toBeNull();
+    expect(state.windows).toEqual([]);
+    expect(state.activeGroupId).toBeNull();
+  });
+
+  it('rechaza una ventana que no existe', () => {
+    expectError(() => applyCommand(floating(), { type: 'removeWindow', windowId: 'nada' }), 'unknown-window');
+    // @ts-expect-error Falta el id de la ventana.
+    expectError(() => applyCommand(floating(), { type: 'removeWindow' }), 'unknown-window');
+  });
+});
+
 describe('updateWindow', () => {
   it('mueve la ventana o le cambia el tamaño', () => {
     const start = floating();

@@ -224,7 +224,10 @@ export function popout({ width = 600, height = 400, title, onOpen } = {}) {
     /**
      * Id de ventana del layout → la del navegador en la que está.
      *
-     * @type {Map<string, Disposable & { popup: Window, seen?: Bounds }>}
+     * `gesture` es el gesto con el que se apunta lo que el usuario hace con
+     * ella, mientras no para: moverla de un sitio a otro es un solo paso.
+     *
+     * @type {Map<string, Disposable & { popup: Window, seen?: Bounds, gesture?: number }>}
      */
     const open = new Map();
     /** Las que el navegador no ha dejado abrir, a la espera de un gesto. @type {Set<string>} */
@@ -306,7 +309,13 @@ export function popout({ width = 600, height = 400, title, onOpen } = {}) {
         entry.seen = bounds;
         // Lo primero que dice es lo que el navegador hizo con lo que se le
         // pidió, que puede no ser lo mismo: solo cuenta lo que cambia después.
-        if (seen && MEASURES.some((key) => bounds[key] !== seen[key])) dock.updateWindow(id, bounds);
+        if (seen && MEASURES.some((key) => bounds[key] !== seen[key])) {
+          entry.gesture ??= dock.model.createGesture();
+          dock.model.dispatch({ type: 'updateWindow', windowId: id, changes: bounds }, entry.gesture);
+        } else {
+          // Se ha quedado quieta: lo siguiente es otro gesto.
+          entry.gesture = undefined;
+        }
       }
     };
 

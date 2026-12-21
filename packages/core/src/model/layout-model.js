@@ -14,6 +14,10 @@ import { deserializeLayout, serializeLayout } from './serialize.js';
  * @property {LayoutState} previous Estado anterior. Las partes del árbol que
  *   no han cambiado son los mismos objetos que en `state`.
  * @property {LayoutCommand} command Comando que produjo el cambio.
+ * @property {number} [gesture] Gesto del que forma parte el cambio, si se
+ *   despachó con uno: arrastrar un sash, o mover una ventana, son muchos
+ *   comandos seguidos. Los cambios con el mismo número son un solo paso para
+ *   quien los quiera deshacer.
  */
 
 /**
@@ -39,6 +43,7 @@ export class LayoutModel {
   /** Cambios que aún no se han comunicado. @type {LayoutChange[]} */
   #pending = [];
   #notifying = false;
+  #gestures = 0;
 
   /**
    * Se emite después de cada comando que cambia el estado. Un comando que no
@@ -67,15 +72,20 @@ export class LayoutModel {
    * cambia.
    *
    * @param {LayoutCommand} command
+   * @param {number} [gesture] Gesto del que forma parte el comando, de
+   *   `createGesture`. Llega a `onDidChange` con el cambio.
    * @returns {LayoutState} El estado después del comando.
    */
-  dispatch(command) {
+  dispatch(command, gesture) {
     const previous = this.#state;
     const state = applyCommand(previous, command);
     if (state === previous) return state;
 
     this.#state = state;
-    this.#pending.push({ state, previous, command });
+    /** @type {LayoutChange} */
+    const change = { state, previous, command };
+    if (gesture !== undefined) change.gesture = gesture;
+    this.#pending.push(change);
 
     // Si un listener despacha otro comando, su aviso espera a que termine el
     // que está en curso. Así todos los listeners reciben los cambios en orden.
@@ -90,6 +100,17 @@ export class LayoutModel {
       this.#notifying = false;
     }
     return state;
+  }
+
+  /**
+   * Número para un gesto nuevo: el que acompaña en `dispatch` a todos los
+   * comandos de un mismo gesto del usuario, como cada movimiento de un
+   * arrastre.
+   *
+   * @returns {number}
+   */
+  createGesture() {
+    return ++this.#gestures;
   }
 
   /**

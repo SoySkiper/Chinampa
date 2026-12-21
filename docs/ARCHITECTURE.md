@@ -704,6 +704,33 @@ navegador la dirige el JS de la página.
     componente de un panel recibe `ownerDocument` para lo que dependa del
     documento.
 
+## Decisiones de los pendientes de la API
+
+Lo que se cerró después del plan, de la tabla «Mejoras de la API» de
+[PENDIENTES.md](PENDIENTES.md).
+
+1. **El tamaño de un hueco nuevo es una parte del destino, no píxeles.** El
+   destino de un comando admite `size`, entre 0 y 1. El modelo no sabe de
+   píxeles: los pesos de una rama solo valen por su proporción. Un ancho en
+   píxeles se sigue pidiendo con los límites del grupo.
+2. **Las opciones del grupo nuevo van en el destino** (`group`), porque es el
+   destino el que decide si se estrena grupo. Si no se estrena, no cuentan:
+   un grupo que ya existe solo cambia con `updateGroup`.
+3. **Un gesto es un número, no un principio y un final.** `dispatch` admite
+   un número de gesto y lo pasa a `onDidChange`. No hay estado de «gesto
+   abierto» en el modelo: un arrastre que se queda a medias no deja nada que
+   cerrar, y dos gestos a la vez no se mezclan. El modelo no guarda
+   historial: con `previous` y `gesture`, quien lo quiera lo hace fuera.
+4. **El único grupo de un layout sin ventanas no se maximiza.** Lo decide el
+   modelo, que es quien sabe que no hay nada más que tapar. Así el estado no
+   dice «maximizado» cuando no se nota.
+5. **Los eventos del arrastre son del dock, no del modelo.** Un arrastre que
+   se cancela no cambia el layout, y aun así hay que avisar de que terminó.
+   `onDidEndDrag` trae el comando aplicado, o ninguno.
+6. **Un grupo es el mismo mientras conserva su id,** como un panel: los
+   eventos `onDidAddGroup` y `onDidRemoveGroup` no saltan cuando se mueve o
+   cambian sus opciones.
+
 ## Orden de construcción
 
 - [x] 1. Herramientas: monorepo, build, tipos, tests unitarios y e2e

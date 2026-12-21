@@ -42,7 +42,7 @@ import { computeLayout, createMeasure } from './geometry.js';
  * Lo que el grid usa del modelo: su estado, sus comandos y el aviso de que ha
  * cambiado. Un `LayoutModel` lo cumple.
  *
- * @typedef {Pick<LayoutModel, 'state' | 'dispatch' | 'onDidChange'>} GridModel
+ * @typedef {Pick<LayoutModel, 'state' | 'dispatch' | 'onDidChange'> & Partial<Pick<LayoutModel, 'createGesture'>>} GridModel
  */
 
 /**
@@ -96,6 +96,8 @@ import { computeLayout, createMeasure } from './geometry.js';
  * @property {string} key
  * @property {number[]} sizes Reparto de la rama al empezar.
  * @property {string} children Ids de los hijos de la rama al empezar.
+ * @property {number | undefined} gesture Gesto con el que se despachan sus
+ *   comandos: todo el arrastre es un solo paso.
  */
 
 /** @param {BranchNode} branch */
@@ -255,11 +257,26 @@ export class Grid {
    * @returns {{ width: number, height: number }}
    */
   get minimumSize() {
+    return this.#sizeOf('min');
+  }
+
+  /**
+   * Tamaño por encima del cual a los grupos les sobra sitio: sale de sus
+   * máximos. Es `Infinity` en el eje en el que alguno no lo tiene.
+   *
+   * @returns {{ width: number, height: number }}
+   */
+  get maximumSize() {
+    return this.#sizeOf('max');
+  }
+
+  /** @param {'min' | 'max'} limit */
+  #sizeOf(limit) {
     const root = this.#getRoot(this.#model.state);
-    if (!root) return { width: 0, height: 0 };
+    if (!root) return limit === 'min' ? { width: 0, height: 0 } : { width: Infinity, height: Infinity };
 
     const measure = createMeasure(this.#limitsOf);
-    return { width: measure(root, 'horizontal').min, height: measure(root, 'vertical').min };
+    return { width: measure(root, 'horizontal')[limit], height: measure(root, 'vertical')[limit] };
   }
 
   /**
@@ -462,7 +479,7 @@ export class Grid {
         if (!entry || this.#drag || this.#locked) return false;
 
         const { branch, sizes } = entry.item.layout;
-        this.#drag = { key, sizes: [...sizes], children: childIds(branch) };
+        this.#drag = { key, sizes: [...sizes], children: childIds(branch), gesture: this.#model.createGesture?.() };
         return true;
       },
       onDrag: (delta) => {
@@ -475,7 +492,7 @@ export class Grid {
         if (sizes.every((size, index) => size === current[index])) return;
 
         // El modelo cambia y, al avisar, este grid se vuelve a pintar.
-        this.#model.dispatch({ type: 'setSizes', branchId: branch.id, sizes });
+        this.#model.dispatch({ type: 'setSizes', branchId: branch.id, sizes }, drag.gesture);
       },
       onDragEnd: () => {
         this.#drag = null;

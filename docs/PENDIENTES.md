@@ -18,7 +18,7 @@ El diseño y sus motivos no van aquí, sino en [ARCHITECTURE.md](ARCHITECTURE.md
 
 ## Estado
 
-Actualizado el 9 de diciembre de 2026.
+Actualizado el 20 de diciembre de 2026.
 
 - **Hecho:** pasos 1 a 9 del plan (herramientas, base y bus, splitview,
   modelo del árbol, grid, dock, drag & drop, API pública y adaptador de
@@ -71,8 +71,24 @@ Actualizado el 9 de diciembre de 2026.
   Lo que se decidió y por qué está en «Decisiones de las ventanas popout»
   de [ARCHITECTURE.md](ARCHITECTURE.md), y lo que quedó abierto, en la tabla
   «Ventanas popout» de más abajo. Solo se ha probado en Edge (T-82).
-- **Siguiente:** el plan está completo. Lo que queda son los pendientes de
-  este documento y las decisiones del usuario: publicar en npm (D-04) y el
+- **Hecho:** los pasos 10.3 y 10.4 ya están en `main`, con los pull
+  requests 12 y 13.
+- **En curso: los pendientes de este documento, por lotes,** cada uno en su
+  rama y con su pull request. El primero, `feature/pendientes-api`, sale de
+  `main` y está sin subir: opciones del grupo nuevo y su tamaño al añadir un
+  panel (T-40, T-16), `removeWindow` y `windowOf` (T-59), `minimumSize`
+  (T-22), eventos de los grupos (T-41) y del arrastre (T-31), gestos que se
+  deshacen como un paso (T-20, T-52, T-89), el máximo de las ventanas
+  (T-50), el foco al cerrar el último panel (T-77), el grupo único que no
+  se maximiza (T-67) y la integración continua (T-11, T-42). Hay 1485 tests
+  unitarios (1440 del core y 45 del adaptador) y 155 e2e; el core pesa
+  22,45 KB gzip de 25, `floating` 1,71 de 2, `keyboard` 2,27 de 2,5 y
+  `popout` 2,48 de 3. Lo que se decidió está en «Decisiones de los
+  pendientes de la API» de [ARCHITECTURE.md](ARCHITECTURE.md).
+- **Siguiente:** los lotes que quedan, por este orden: pestañas que no caben
+  y acciones de cabecera (T-27, T-33, T-62, T-48, T-57), accesibilidad
+  (T-69 a T-76, T-09), popout (T-79 a T-88) y React (T-43 a T-46). Las
+  decisiones del usuario siguen abiertas: publicar en npm (D-04) y el
   adaptador de Vue (D-08). Antes de usar las popout en producción conviene
   probarlas a mano con dos pantallas, en los navegadores que se vayan a usar
   (T-82) y con las cámaras de verdad (T-04).
@@ -97,16 +113,13 @@ Actualizado el 9 de diciembre de 2026.
 
 ### Mejoras de la API
 
-Se pueden añadir sin romper la API de la versión 0.2.0.
+Se pueden añadir sin romper la API de la versión 0.2.0. T-15, T-17 y T-32
+son preguntas de producto: esperan a que el usuario diga qué quiere.
 
 | Id | Pendiente |
 | --- | --- |
 | T-15 | El modelo no admite grupos vacíos: al quedarse sin paneles, el grupo desaparece. Para soltar una cámara sobre otra ya no hace falta (D-07 se resolvió con el intercambio). Queda el caso de cerrar una cámara de un mosaico: su hueco desaparece y los demás se reparten el sitio. Decidir si tiene que quedar un hueco vacío. Es una pregunta de producto. |
-| T-40 | `addPanel` no deja dar opciones al grupo que crea cuando el panel va a un lado: nace con la cabecera y los límites por defecto. Añadir una cámara a un mosaico sin cabeceras son hoy dos llamadas (`addPanel` y `updateGroup`), con dos pintados y dos avisos de cambio. Falta una opción `group` en el destino. |
-| T-16 | Al añadir un panel a un lado no se puede pedir su tamaño inicial: recibe la mitad del destino o la media de los huecos. Una barra lateral de ancho fijo ya se consigue con los límites del grupo (T-25); falta el tamaño de partida de un grupo que sí se puede redimensionar. Iría en la misma opción que T-40. |
 | T-24 | Los sashes se bloquean en todo el dock (`locked`). Un grupo se fija dándole el mínimo igual al máximo (T-25), pero eso exige saber sus píxeles. Falta bloquear los sashes de una parte del layout conservando su reparto proporcional, para un mosaico fijo dentro de un layout que sí se redimensiona. |
-| T-22 | El dock no expone su tamaño mínimo (la suma de los mínimos de sus grupos). Si el contenedor es más pequeño, el layout sobresale y se recorta. Con los límites por grupo es más fácil llegar a ese caso. Hace falta para fijar el `min-width` del contenedor. Las ventanas flotantes ya respetan el mínimo de sus grupos. Una ventana popout, no: el navegador no deja fijar el tamaño mínimo de una ventana, y si el usuario la encoge de más, su contenido se recorta. |
-| T-41 | El dock no avisa de los grupos que aparecen y desaparecen ni del grupo que recibe el foco: solo de los paneles. Se deduce de `onDidLayoutChange`, pero a mano. El adaptador de React no los ha necesitado: `useLayoutState(getGroups)` cubre el caso. Añadir `onDidAddGroup`, `onDidRemoveGroup` y `onDidActiveGroupChange` si una aplicación sin React los echa en falta. |
 | T-17 | Al cerrar el panel a la vista se activa el que ocupa su sitio. Valorar activar el último que se usó. Cambia el comportamiento, no la API. |
 | T-32 | El borde superior del dock no se alcanza arrastrando si los grupos de arriba tienen cabecera: ahí manda la cabecera. Los otros tres bordes sí. Valorar una franja fina por encima de la cabecera. |
 
@@ -130,9 +143,7 @@ partes.
 | T-27 | Con muchas pestañas, encogen hasta 48 px y las que no caben quedan recortadas: no hay desplazamiento ni menú con las que no se ven. |
 | T-33 | Un grupo con pestañas se arrastra por el hueco libre de su tira. Si las pestañas la llenan, no hay de dónde cogerlo. Se resuelve junto con T-27, o con un asa de grupo. |
 | T-78 | No se puede arrastrar de un dock a otro: cada dock solo conoce sus raíces, y lo que se suelta sobre otro dock de la misma página se cancela. Haría falta que dos docks compartieran el arrastre, o que un destino de fuera recibiera el panel como datos. |
-| T-31 | El arrastre no avisa de que empieza, termina o se cancela. Vetar un destino se puede con `canDrop`; cambiarlo por otro, desde un plugin con `addDropResolver`, y recoger lo que se suelta fuera de todo, con su opción `outside`. Faltan los eventos, si una aplicación los pide: por ejemplo, para resaltar una papelera mientras se arrastra. |
 | T-04 | Probar cada reproductor de cámara (`<video>`, WebRTC, HLS, iframe) en los dos casos que quedan: oculto con `display: none` al cambiar de pestaña (el renderer recibe `setVisible`) y al pasar a una ventana popout, que cambia el nodo de documento. Ahí un iframe se recarga seguro, y lo demás depende del reproductor: el renderer recibe `setDocument` para volver a arrancar lo que haga falta. Dentro del dock ya no cambia de padre. |
-| T-20 | Cada movimiento del arrastre de un sash despacha un `setSizes`. Para deshacer, todo el arrastre tiene que contar como un solo paso: hace falta marcar su principio y su final. |
 | T-10 | Transporte `BroadcastChannel` para que el bus cruce páginas cargadas por separado. Las ventanas popout no lo han necesitado: sus paneles se ejecutan en la página y comparten el bus. |
 
 ### Ventanas flotantes y plugins
@@ -144,14 +155,11 @@ Lo que dejó abierto el paso 10.1.
 | T-47 | En una pantalla táctil no hay Mayús: las ventanas flotantes solo se abren por código, con un botón. Falta un gesto, como una pulsación larga. Soltar fuera de la ventana del navegador ya tiene dueño: con el plugin `popout`, saca a una ventana popout. |
 | T-48 | Una ventana cuyos grupos no tienen cabecera no se puede mover con el ratón: no hay de dónde cogerla. Falta un asa del marco o una barra de título opcional de la ventana. Un mosaico de cámaras que flote lo va a pedir. |
 | T-49 | La cabecera propia de un grupo se crea de nuevo cuando el grupo entra en una ventana o sale de ella: cada ventana tiene su `Grid`, y la vista del grupo es de su grid. El contenido de los paneles no se toca. En React, el componente de la cabecera se monta de nuevo y pierde su estado. Arreglarlo es dejar que la vista de un grupo cambie de grid sin destruirse. Pasa lo mismo cuando una ventana sale a una popout o vuelve: sus cabeceras se crean en el otro documento. |
-| T-50 | Una ventana respeta el tamaño mínimo de sus grupos, pero no el máximo: se puede hacer más grande que el `maximumWidth` de su único grupo. |
-| T-52 | Cada movimiento al arrastrar una ventana o una de sus asas despacha un `updateWindow`. Para deshacer, todo el gesto tiene que contar como un solo paso. Es el mismo caso que T-20. |
 | T-53 | Las ventanas no tienen esquinas redondeadas. El contenido de los paneles no está dentro del marco, sino en la capa plana, y un `border-radius` en el marco no lo recorta. Haría falta recortar también el envoltorio de cada panel de la ventana. |
 | T-54 | La vista previa de una ventana nueva, al arrastrar con Mayús, no conoce el mínimo de un grupo que todavía no existe. Si el tamaño que se le dio a `floating` es menor que ese mínimo, la ventana sale algo más grande de lo que se enseñó. Es T-35 en las ventanas. |
 | T-55 | Las asas de tamaño montan 4 px sobre el borde de dentro de la ventana, también sobre lo alto de las pestañas: en esos 4 px manda el asa. Valorar sacarlas del todo si estorban al pulsar una pestaña. |
 | T-56 | `.dock-window-active` no tiene estilo por defecto: la ventana con el foco solo se distingue por la marca de su pestaña y por estar encima. Valorar un borde o una sombra más marcados. |
 | T-57 | En una ventana con varios grupos, cualquier cabecera mueve la ventana entera. Para sacar un grupo de ella hay que arrastrarlo con Mayús. Valorar que solo una barra de la ventana la mueva (va con T-48). |
-| T-59 | No hay método para cerrar una ventana con todo lo que tiene, ni para saber desde el dock en qué ventana está un grupo. Hoy es un `removeGroup` por grupo y `getWindowOf(dock.model.state, id)`. Añadir `removeWindow` y una consulta del dock si se echan en falta. |
 | T-60 | Los puntos de extensión de los plugins son seis: `decorateWindows` y `addDropResolver`, los que necesitó `floating`; `resolveDrop` y `rectOf`, los de `keyboard`, y `hostWindow` y `decorateRoots`, los de `popout`, que además le añadió la opción `outside` a `addDropResolver`. Las acciones de cabecera (T-62) pedirán otro, para decorar cabeceras. Se añaden a `PluginContext` cuando haga falta, no antes. |
 
 ### Maximizar un grupo
@@ -164,7 +172,6 @@ Lo que dejó abierto el paso 10.2.
 | T-64 | Un grupo sin cabecera, como cada cámara de un mosaico, no tiene dónde recibir el doble clic, y es el caso que más lo va a pedir: doble clic en una cámara para verla grande. El plugin no puede escuchar el contenido de los paneles sin más, porque si es un iframe el doble clic no sale de él. Hoy lo resuelve la aplicación: un botón en el contenido, o el panel que lo pide por el bus. Valorar una opción del plugin para el contenido que no es un iframe. |
 | T-65 | Al arrastrar desde el grupo maximizado solo se puede soltar en él y en sus lados, porque los demás grupos no se ven. La vista previa enseña el hueco tal como quedará con el layout entero, que aparece al soltar. Valorar que el layout se restaure al empezar el arrastre, para poder soltar en cualquier grupo. |
 | T-66 | Con `floating`, la ventana que ocupa todo el dock no se mueve ni cambia de tamaño: hay que restaurarla antes. Valorar que arrastrar su cabecera la restaure y la mueva, como en un escritorio. |
-| T-67 | Un dock con un solo grupo y sin ventanas se puede maximizar aunque no se note: el estado lo dice y la raíz lleva `dock-maximized`. Valorar que el comando no haga nada en ese caso. Lo mismo vale para el único grupo de una ventana popout. |
 
 ### Accesibilidad y teclado
 
@@ -179,8 +186,7 @@ Lo que dejó abierto el paso 10.3.
 | T-73 | Los atajos no llegan desde dentro de un iframe: la tecla se queda en su documento, como en T-34. Desde una cámara no se sale con `F6`. Lo resolvería que el contenido reenvíe la tecla, por ejemplo por el bus. |
 | T-74 | Los atajos por defecto pueden chocar con los del navegador o del sistema, y el plugin solo se queda la tecla cuando hace algo con ella: `Alt+←` sobre un panel que no está en una ventana es «atrás» en el navegador. Valorar quedarse siempre los atajos con el foco en una pestaña, o cambiar los que vienen por defecto. |
 | T-75 | Está probado con Playwright, que manda las teclas a la página. No está probado con un lector de pantalla (NVDA, JAWS, VoiceOver) ni con las teclas del navegador de verdad: falta saber si `F6` llega a la página en todos, y cómo se oye. |
-| T-76 | Una ventana flotante no tiene rol ni nombre: un lector de pantalla no sabe que un grupo está en una ventana. Tampoco hay atajo para cerrarla entera (va con T-59). |
-| T-77 | Al cerrar con `Supr` el último panel del dock, el foco se queda sin sitio y vuelve a `body`. Valorar que la raíz del dock lo reciba. |
+| T-76 | Una ventana flotante no tiene rol ni nombre: un lector de pantalla no sabe que un grupo está en una ventana. Tampoco hay atajo para cerrarla entera, aunque ya hay con qué: `dock.removeWindow`. |
 
 ### Ventanas popout
 
@@ -198,15 +204,12 @@ Lo que dejó abierto el paso 10.4.
 | T-86 | No hay atajo de teclado para sacar un panel a una popout. `Alt+Intro` lo trae de vuelta, pero lo acopla; para dejarlo flotando hay que arrastrarlo con Mayús. Sería otro atajo del plugin `keyboard`. |
 | T-87 | En React, lo que una librería monta en `document.body`, como un menú o un diálogo, sale en la página y no en la popout: hay que darle `ownerDocument.body`. Y los eventos que React escucha en el documento y no en su contenedor, como `selectionchange`, puede que no lleguen desde una popout. No está probado con ninguna librería de componentes. |
 | T-88 | Una popout tiene la barra de título del sistema y, dentro, la cabecera de su grupo: con un solo panel, el título se ve dos veces. Valorar una opción que oculte la cabecera del grupo que es toda su ventana. |
-| T-89 | El plugin mira cada medio segundo dónde está cada ventana, porque no hay evento que avise de que se ha movido. Cada cambio que ve es un `updateWindow`: para deshacer cuenta como un paso, igual que en T-52. |
 | T-90 | Al recargar la página, las popout se cierran y se vuelven a abrir con el primer gesto. Para que sigan abiertas entre cargas, cada una tendría que ser una página por su cuenta, con el bus entre páginas (T-10). |
 
 ### Sin paso asignado
 
 | Id | Pendiente |
 | --- | --- |
-| T-11 | No hay integración continua. `npm run check` y los e2e solo corren en local. En CI hará falta `npx playwright install chromium`. |
-| T-42 | Los tests del adaptador corren con el React instalado, el 19. Contra React 18.3 se pasaron a mano el 5 de diciembre de 2026, apuntando los imports de `react` y `react-dom` a otra carpeta con un alias de Vitest, y pasaron los 35. Falta que lo repita la integración continua (T-11) con las dos versiones, porque `peerDependencies` promete las dos. |
 | T-12 | El arrastre de paneles se prueba con ratón y con el dedo (dos e2e con eventos táctiles). Los sashes, solo con ratón. Falta el lápiz en los dos, aunque el código usa pointer events. |
 | T-34 | Escape no cancela un arrastre si el foco está dentro de un iframe: la tecla no llega al documento del dock. Soltar fuera del dock sí lo cancela. |
 | T-35 | El hueco que se enseña al arrastrar no cuenta el tamaño mínimo de un grupo que todavía no existe: no hay vista de la que leerlo, y los mínimos del dock los pone la vista. Si los mínimos aprietan, el hueco real puede diferir unos píxeles del que se enseñó. |
@@ -218,6 +221,20 @@ Lo que dejó abierto el paso 10.4.
 
 | Id | Qué | Cuándo |
 | --- | --- | --- |
+| T-11 | Hay integración continua con GitHub Actions (`.github/workflows/ci.yml`): `npm run check`, los tests del adaptador con React 18 y los e2e con el Chromium de Playwright, en cada pull request y en `main`. No ha corrido todavía en GitHub: lo hará al subir la rama. | 20 de diciembre de 2026 |
+| T-42 | La integración continua repite los tests del adaptador con React 18.3, instalado sin tocar el `package.json`. En local pasan los 45 (20 de diciembre de 2026). | 20 de diciembre de 2026 |
+| T-31 | El dock avisa del arrastre con `onDidStartDrag` (`{ source }`) y `onDidEndDrag` (`{ source, command }`, sin `command` si se cancela o se suelta donde no se puede). Con ellos una aplicación resalta su papelera mientras dura y recoge lo que se suelta en ella. | 20 de diciembre de 2026 |
+| T-20 | Los comandos de un mismo gesto se despachan con el mismo número (`model.createGesture()` y `model.dispatch(command, gesture)`), que llega a `onDidChange` en `gesture`: quien deshace los cuenta como un paso. El grid lo hace al arrastrar un sash. No hay principio ni final que marcar, así que un gesto que se queda a medias no deja nada abierto. | 20 de diciembre de 2026 |
+| T-52 | Mover una ventana flotante, o tirar de una de sus asas, despacha todos sus `updateWindow` con el mismo gesto. Ver T-20. | 20 de diciembre de 2026 |
+| T-89 | Lo que el plugin `popout` apunta mientras el usuario mueve una ventana, sondeo tras sondeo, va con el mismo gesto hasta que la ventana se queda quieta. Ver T-20. El sondeo cada medio segundo sigue: no hay evento que avise de que una ventana se ha movido. | 20 de diciembre de 2026 |
+| T-77 | Al cerrar con `Supr` el último panel del dock, el foco pasa a su elemento raíz en lugar de volver a `body`. La raíz recibe entonces `tabindex="-1"`: no es una parada del tabulador. | 20 de diciembre de 2026 |
+| T-50 | Una ventana flotante no pasa del máximo de sus grupos: se pinta con él aunque sus medidas pidan más, y las asas de `floating` y los atajos de `keyboard` paran ahí. El marco lo expone en `maximumSize`, junto a `minimumSize`. | 20 de diciembre de 2026 |
+| T-59 | El comando `removeWindow` y `dock.removeWindow(windowId)` quitan una ventana con todo lo que tiene, y `dock.windowOf(groupId)` dice en cuál está un grupo. | 20 de diciembre de 2026 |
+| T-67 | El único grupo de un layout sin ventanas no se maximiza: `maximizeGroup` le da el foco y nada más, porque ya ocupa todo el dock. Lo decide el modelo. El único grupo de una ventana popout sí se puede seguir maximizando sin que se note: el modelo no sabe si esa ventana se pinta fuera o flota, y flotando sí se nota. | 20 de diciembre de 2026 |
+| T-22 | `dock.minimumSize` da el tamaño por debajo del cual el layout principal ya no cabe, para el `min-width` y el `min-height` del contenedor. Las ventanas flotantes no cuentan: se ajustan al dock. Una popout no tiene arreglo: el navegador no deja fijar el tamaño mínimo de una ventana. | 20 de diciembre de 2026 |
+| T-41 | El dock avisa de los grupos: `onDidAddGroup`, `onDidRemoveGroup` y `onDidActiveGroupChange`. Un grupo es el mismo mientras conserva su id: moverlo, o cambiar sus opciones, no avisa. El adaptador de React no les ha puesto props: `useLayoutState` cubre el caso. | 20 de diciembre de 2026 |
+| T-40 | El destino de un comando admite `group`, las opciones del grupo que estrena: `addPanel(panel, { position: 'right', group: { header: 'none' } })` añade una cámara a un mosaico sin cabeceras en una sola llamada, con un pintado y un aviso. Vale también para `movePanel` cuando el panel estrena grupo; un grupo que se mueve conserva las suyas. | 20 de diciembre de 2026 |
+| T-16 | El destino admite `size` con un borde: la parte del destino (un grupo, el layout entero o una ventana) que se queda el hueco nuevo, entre 0 y 1. Es una proporción y no píxeles porque el modelo no sabe de píxeles; un ancho fijo se sigue pidiendo con los límites del grupo. | 20 de diciembre de 2026 |
 | T-61 | `@chinampa/core` y `@chinampa/react` pasan a la versión 0.2.0 al cerrar el paso 10: es la 0.1.0 más los plugins, las ventanas flotantes y popout, maximizar y el teclado. Nada de lo añadido rompe la API, aunque el teclado cambia cómo se recorre una tira de pestañas. El adaptador pide ya `@chinampa/core` 0.2. | 9 de diciembre de 2026 |
 | T-38 | El arrastre ya no acaba en el borde del dock. Pasa a las ventanas popout y vuelve, y lo que se suelta fuera de todas las ventanas del navegador lo recoge quien lo pida con `addDropResolver(resolver, { outside: true })`: así lo saca el plugin `popout` a una ventana nueva. Soltar en otro dock queda en T-78. | 9 de diciembre de 2026 |
 | T-58 | Una popout es una ventana del modelo con `popout: true`: ni otra lista ni otro tipo. Sus medidas son de pantalla, las que se piden a `window.open`, y el modelo no las interpreta. Sin el plugin, flota como las demás. | 9 de diciembre de 2026 |

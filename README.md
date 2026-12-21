@@ -142,6 +142,7 @@ por ejemplo porque el panel no existe, lanza `LayoutError` y no cambia nada.
 | `maximizeGroup(groupId)` | [Maximiza un grupo](#maximizar-un-grupo): le da el foco y todo el dock. |
 | `restoreGroup()` | Devuelve a su sitio el grupo maximizado. Si no hay ninguno, no hace nada. |
 | `updateWindow(windowId, changes)` | Mueve una [ventana flotante](#ventanas-flotantes) o le cambia el tamaño, o la saca a una [ventana popout](#ventanas-popout) y la devuelve. |
+| `removeWindow(windowId)` | Quita una ventana, flotante o popout, con todos sus grupos. |
 | `fromJSON(layout)` | Sustituye el layout entero por uno guardado o escrito a mano. |
 
 El destino de `addPanel`, `movePanel` y `moveGroup` es
@@ -155,20 +156,36 @@ El destino de `addPanel`, `movePanel` y `moveGroup` es
 - Sin `groupId`, `center` se refiere al grupo con el foco y un borde se
   refiere al layout entero.
 - `index` es la posición entre los paneles del grupo, solo con `center`.
+- `group` son las opciones del grupo que se estrena, cuando el panel va a un
+  hueco nuevo, a una ventana o a un dock vacío: su
+  [cabecera](#cabeceras) y sus [límites](#tamaño-de-los-grupos). Un grupo que
+  se mueve conserva las suyas.
+- `size`, solo con un borde, es la parte del destino que se queda el hueco
+  nuevo, mayor que 0 y menor que 1. Sin ella es la mitad de un grupo.
 - `addPanel` admite además `activate: false`, para añadir el panel sin
   ponerlo a la vista ni mover el foco.
+
+```js
+// Una cámara más en un mosaico sin cabeceras, con un tercio del hueco de la otra.
+dock.addPanel(
+  { component: 'camera', params: { cameraId: 9 } },
+  { groupId, position: 'right', size: 1 / 3, group: { header: 'none' } },
+);
+```
 
 | Consulta | Qué devuelve |
 | --- | --- |
 | `findPanel(panelId)` | `{ panel, group, index }`, o `undefined` si no existe. |
 | `findGroup(groupId)` | El grupo, o `undefined`. |
 | `findWindow(windowId)` | La ventana, flotante o popout, o `undefined`. |
+| `windowOf(groupId)` | La ventana en la que está un grupo, o `undefined` si está en el layout principal. |
 | `panels` | Todos los paneles, en el orden de sus grupos. |
 | `groups` | Los grupos, de izquierda a derecha y de arriba abajo, y después los de las ventanas. |
 | `windows` | Las ventanas, flotantes y popout, de la que queda más abajo a la que queda más arriba. |
 | `activePanel` | El panel a la vista en el grupo con el foco. Solo falta si el dock está vacío. |
 | `activeGroup` | El grupo con el foco. |
 | `maximizedGroup` | El grupo maximizado, o `undefined`. |
+| `minimumSize` | `{ width, height }`: el [tamaño por debajo del cual](#tamaño-de-los-grupos) el layout principal ya no cabe. |
 | `contentId(panelId)` | El `id` del elemento que envuelve el contenido de un panel, exista ya o no. Sirve para señalarlo desde fuera del dock, por ejemplo con `aria-controls`. |
 | `toJSON()` | El layout listo para guardar. Es lo que usa `JSON.stringify(dock)`. |
 
@@ -180,7 +197,12 @@ layout en ese momento. Para cambiarlos se usan los métodos.
 | `onDidAddPanel` | Un panel entra en el dock: se añade, se suelta desde fuera o llega con un layout cargado. | `{ panel }` |
 | `onDidRemovePanel` | Un panel sale del dock. Moverlo de grupo no lo saca. | `{ panel }` |
 | `onDidActivePanelChange` | El panel activo es otro: cambia la pestaña a la vista o el grupo con el foco. | `{ panel, previous }` |
-| `onDidLayoutChange` | Cambia cualquier cosa del layout. Es el momento de guardarlo. | `{ state, previous, command }` |
+| `onDidAddGroup` | Aparece un grupo, en el layout principal o en una ventana. | `{ group }` |
+| `onDidRemoveGroup` | Desaparece un grupo: se queda sin paneles o se funde con otro. Moverlo no lo quita. | `{ group }` |
+| `onDidActiveGroupChange` | El foco pasa a otro grupo. | `{ group, previous }` |
+| `onDidStartDrag` | Una pulsación pasa a ser un [arrastre](#arrastrar-y-soltar). | `{ source }` |
+| `onDidEndDrag` | El arrastre termina, soltado o cancelado. | `{ source, command }` |
+| `onDidLayoutChange` | Cambia cualquier cosa del layout. Es el momento de guardarlo. | `{ state, previous, command, gesture }` |
 
 ```js
 const subscription = dock.onDidActivePanelChange(({ panel, previous }) => {
@@ -191,8 +213,9 @@ const subscription = dock.onDidActivePanelChange(({ panel, previous }) => {
 subscription.dispose(); // deja de escuchar
 ```
 
-- Los eventos llegan con el cambio ya pintado, y en ese orden: los paneles
-  que salen, los que entran, el panel activo y el cambio de layout.
+- Los eventos llegan con el cambio ya pintado, y en este orden: los paneles
+  que salen, los grupos que desaparecen, los que aparecen, los paneles que
+  entran, el grupo con el foco, el panel activo y el cambio de layout.
 - Al cargar otro layout solo salen y entran los paneles que no están en los
   dos: los que siguen, por su id, conservan su contenido.
 - Desmontar el dock con `dispose()` no emite nada.
@@ -296,8 +319,20 @@ dock.updateGroup(groupId, { minimumWidth: undefined, maximumWidth: undefined });
   tamaño del dock: el espacio se lo reparten los demás.
 - Los límites mandan sobre el tamaño del dock. Si no da para los mínimos de
   todos, los grupos se salen por la derecha o por abajo: conviene que su
-  contenedor tenga un tamaño mínimo. Y si todos los grupos de una fila tienen
-  máximo y sobra sitio, el resto queda vacío.
+  contenedor tenga un tamaño mínimo, que el dock calcula en `minimumSize`. Y
+  si todos los grupos de una fila tienen máximo y sobra sitio, el resto queda
+  vacío.
+
+```js
+// El contenedor no baja de lo que piden los grupos.
+const fit = () => {
+  const { width, height } = dock.minimumSize;
+  container.style.minWidth = `${width}px`;
+  container.style.minHeight = `${height}px`;
+};
+fit();
+dock.onDidLayoutChange(fit);
+```
 
 ### Arrastrar y soltar
 
@@ -402,6 +437,24 @@ const dock = createDock(container, {
   así que puede hacer sus cuentas sin miedo. Si lanza, el error va a `onError`
   y ese destino queda vetado.
 - Solo afecta al arrastre: los métodos del dock no la consultan.
+
+El dock avisa de cuándo empieza y cuándo termina un arrastre, por ejemplo
+para resaltar una papelera mientras dura:
+
+```js
+dock.onDidStartDrag(({ source }) => trash.classList.toggle('armed', 'panelId' in source));
+dock.onDidEndDrag(({ source, command }) => {
+  trash.classList.remove('armed');
+  // Sin `command`, se ha cancelado o se ha soltado donde no se puede.
+  if (!command && 'panelId' in source && trash.matches(':hover')) dock.removePanel(source.panelId);
+});
+```
+
+- `onDidStartDrag` se emite cuando la pulsación pasa a ser un arrastre, no al
+  pulsar.
+- `onDidEndDrag` se emite siempre que el arrastre termina. Si se ha soltado en
+  un destino, `command` es el comando que se ha aplicado, y llega después de
+  los eventos de ese cambio.
 
 ### Ventanas flotantes
 
@@ -639,6 +692,8 @@ dock.restoreGroup(); // lo devuelve a su sitio
   layout.
 - También deja de estarlo cuando se mueve: a otro lado, a una ventana o
   intercambiado con otro grupo. Lo que se recoloca se ve donde ha quedado.
+- El único grupo de un dock sin ventanas ya lo ocupa entero: `maximizeGroup`
+  le da el foco, pero no lo maximiza.
 - Mientras tanto se le pueden añadir paneles, cambiar de pestaña y
   reordenarlas, y sigue maximizado.
 - Vale igual para un grupo de una ventana flotante: la ventana se pinta con
@@ -711,7 +766,7 @@ Lo que trae el core:
 | Una pestaña | `←` `→` | El foco pasa a la pestaña de al lado, y da la vuelta al llegar al final. No cambia el panel a la vista. |
 | Una pestaña | `Inicio` `Fin` | El foco pasa a la primera pestaña o a la última. |
 | Una pestaña | `Intro` o `Espacio` | Pone su panel a la vista. |
-| Una pestaña | `Supr` | Cierra su panel. El foco pasa a la pestaña que ocupa su sitio. |
+| Una pestaña | `Supr` | Cierra su panel. El foco pasa a la pestaña que ocupa su sitio o, si era el último panel del dock, a su elemento raíz. |
 | Un sash | Las flechas de su eje | Lo mueve 16 px. |
 | Un sash | `Inicio` `Fin` | Lo lleva a un tope o al otro. |
 
@@ -975,6 +1030,7 @@ model.fromJSON(JSON.parse(localStorage.getItem('layout')));
 | `restoreGroup` | Devuelve a su sitio el grupo maximizado. |
 | `setSizes` | Fija el reparto del espacio entre los hijos de una rama. |
 | `updateWindow` | Mueve una ventana, le cambia el tamaño o la hace popout. |
+| `removeWindow` | Quita una ventana con todos sus grupos. |
 | `load` | Sustituye el layout entero. |
 
 El destino de `addPanel`, `movePanel` y `moveGroup` va en
@@ -982,6 +1038,8 @@ El destino de `addPanel`, `movePanel` y `moveGroup` va en
 [métodos del dock](#api-del-dock). Para las
 [ventanas flotantes](#ventanas-flotantes) admite además `position: 'window'`
 con `bounds` y, para las [popout](#ventanas-popout), `popout`; y `windowId`.
+Con `group` y `size` se eligen las opciones del grupo que se estrena y la
+parte del destino que se queda.
 
 El estado es `{ root, windows, activeGroupId, maximizedGroupId }`: el árbol
 principal y, encima, las ventanas, cada una con su propio árbol en `root`,
@@ -1007,6 +1065,36 @@ El estado se consulta con funciones puras, las mismas que usa el dock:
 con el estado como primer
 argumento. `applyCommand(state, command)` calcula el estado que resultaría de
 un comando sin tocar ningún modelo.
+
+Un gesto del usuario puede ser muchos comandos seguidos: arrastrar un sash
+despacha un `setSizes` con cada movimiento del puntero, y mover una ventana,
+un `updateWindow`. Todos los de un mismo gesto llegan a `onDidChange` con el
+mismo número en `gesture`, para que quien guarda un historial los cuente como
+un solo paso:
+
+```js
+import { serializeLayout } from '@chinampa/core';
+
+const undoStack = [];
+dock.onDidLayoutChange(({ previous, gesture, command }) => {
+  if (command.type === 'load') return; // deshacer no se apunta
+  const last = undoStack.at(-1);
+  // Del mismo gesto ya está apuntado cómo estaba todo al empezar.
+  if (gesture !== undefined && last?.gesture === gesture) return;
+  undoStack.push({ layout: serializeLayout(previous), gesture });
+});
+
+const undo = () => {
+  const step = undoStack.pop();
+  if (step) dock.fromJSON(step.layout);
+};
+```
+
+- Llevan gesto el arrastre de un sash y, con sus plugins, mover una ventana
+  flotante o cambiarle el tamaño y lo que el usuario hace con una ventana
+  popout. Los demás cambios no llevan: cada uno es un paso.
+- Un gesto propio se marca igual: `const gesture = model.createGesture()` y
+  `model.dispatch(command, gesture)` con cada comando.
 
 El JSON de un layout lleva `version: 1`, la versión del formato. Las opciones
 que se añadan al formato serán opcionales, así que un layout guardado hoy se

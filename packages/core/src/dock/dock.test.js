@@ -690,6 +690,66 @@ describe('createDock', () => {
     });
   });
 
+  describe('eventos del arrastre', () => {
+    /** @param {Dock} dock */
+    const record = (dock) => {
+      /** @type {unknown[]} */
+      const log = [];
+      dock.onDidStartDrag(({ source }) => log.push(['start', source]));
+      dock.onDidEndDrag(({ source, command }) => log.push(['end', source, command?.type, sketch(dock.model.state)]));
+      return log;
+    };
+
+    it('avisa de que empieza cuando la pulsación pasa a ser un arrastre, y de que termina al soltar', () => {
+      const { dock } = setup();
+      const log = record(dock);
+
+      pointer(tab(dock, 'lista'), 'pointerdown', { clientX: 0, clientY: 0 });
+      expect(log).toEqual([]);
+      pointer(document.body, 'pointermove', { clientX: 550, clientY: 300, buttons: 1 });
+      expect(log).toEqual([['start', { panelId: 'lista' }]]);
+      pointer(document.body, 'pointerup', { clientX: 550, clientY: 300 });
+
+      // El evento llega con el comando ya aplicado.
+      expect(log[1]).toEqual(['end', { panelId: 'lista' }, 'movePanel', 'H[(mapa*) >(camara lista*)]']);
+      expect(log).toHaveLength(2);
+    });
+
+    it('si se cancela, termina sin comando', () => {
+      const { dock } = setup();
+      const log = record(dock);
+
+      dragTo(tab(dock, 'lista'), [550, 300], { drop: false });
+      dock.dragAndDrop = false;
+
+      expect(log[1]).toEqual(['end', { panelId: 'lista' }, undefined, 'H[>(mapa lista*) (camara*)]']);
+    });
+
+    it('una pulsación que no llega a arrastre no avisa de nada', () => {
+      const { dock } = setup();
+      const log = record(dock);
+
+      pointer(tab(dock, 'lista'), 'pointerdown', { clientX: 0, clientY: 0 });
+      pointer(document.body, 'pointerup', { clientX: 0, clientY: 0 });
+
+      expect(log).toEqual([]);
+    });
+
+    it('quien oye que empieza puede cancelarlo', () => {
+      const { dock } = setup();
+      const log = record(dock);
+      dock.onDidStartDrag(() => {
+        dock.dragAndDrop = false;
+      });
+
+      dragTo(tab(dock, 'lista'), [550, 300]);
+
+      expect(log.map((entry) => /** @type {unknown[]} */ (entry)[0])).toEqual(['start', 'end']);
+      expect(sketch(dock.model.state)).toBe('H[>(mapa lista*) (camara*)]');
+      expect(dock.element.querySelector('.dock-drop-overlay')).toBeNull();
+    });
+  });
+
   describe('mover sin recargar', () => {
     it('al pasar un panel a otro grupo, su contenido sigue siendo el mismo nodo en el mismo sitio del DOM', () => {
       const { dock, content, texto } = setup();
@@ -920,6 +980,95 @@ describe('createDock', () => {
       dock.model.dispatch({ type: 'removeGroup', groupId: 'izq' });
 
       expect(log).toEqual(['-mapa', '-lista', 'mapa→camara', 'removeGroup']);
+    });
+
+    describe('de los grupos', () => {
+      /**
+       * Como `record`, con los grupos: `+[id]` y `-[id]` para los que
+       * aparecen y desaparecen y `[antes→después]` para el que tiene el foco.
+       *
+       * @param {Dock} dock
+       */
+      const recordGroups = (dock) => {
+        /** @type {string[]} */
+        const log = [];
+        dock.onDidAddPanel(({ panel }) => log.push(`+${panel.id}`));
+        dock.onDidRemovePanel(({ panel }) => log.push(`-${panel.id}`));
+        dock.onDidAddGroup(({ group }) => log.push(`+[${group.id}]`));
+        dock.onDidRemoveGroup(({ group }) => log.push(`-[${group.id}]`));
+        dock.onDidActiveGroupChange(({ group, previous }) => log.push(`[${previous?.id ?? '∅'}→${group?.id ?? '∅'}]`));
+        dock.onDidLayoutChange(({ command }) => log.push(command.type));
+        return log;
+      };
+
+      it('avisa del grupo que aparece antes que de su panel, con el cambio ya pintado', () => {
+        const { dock } = setup();
+        const log = recordGroups(dock);
+        /** @type {boolean[]} */
+        const painted = [];
+        dock.onDidAddGroup(({ group }) => painted.push(cell(dock, group.id).isConnected));
+
+        const added = dock.addPanel({ id: 'nuevo', component: 'texto' }, { position: 'right' });
+
+        const { group } = /** @type {NonNullable<ReturnType<Dock['findPanel']>>} */ (dock.findPanel(added.id));
+        expect(log).toEqual([`+[${group.id}]`, '+nuevo', `[izq→${group.id}]`, 'addPanel']);
+        expect(painted).toEqual([true]);
+      });
+
+      it('avisa del grupo que desaparece después que de sus paneles, y del que recibe el foco', () => {
+        const { dock } = setup();
+        const log = recordGroups(dock);
+
+        dock.removeGroup('izq');
+
+        expect(log).toEqual(['-mapa', '-lista', '-[izq]', '[izq→der]', 'removeGroup']);
+      });
+
+      it('un grupo que se funde con otro desaparece, sin que salga ningún panel', () => {
+        const { dock } = setup();
+        const log = recordGroups(dock);
+
+        dock.moveGroup('der', { groupId: 'izq' });
+
+        expect(log).toEqual(['-[der]', 'moveGroup']);
+      });
+
+      it('un grupo que solo cambia, o que pasa a una ventana, ni aparece ni desaparece', () => {
+        const { dock } = setup();
+        const log = recordGroups(dock);
+
+        dock.updateGroup('izq', { header: 'none' });
+        dock.setActivePanel('lista');
+        dock.moveGroup('der', { position: 'window' });
+
+        expect(log).toEqual(['updateGroup', 'setActivePanel', '[izq→der]', 'moveGroup']);
+      });
+
+      it('con el foco, el evento trae el grupo anterior tal como estaba', () => {
+        const { dock } = setup();
+        /** @type {unknown[]} */
+        const seen = [];
+        dock.onDidActiveGroupChange(({ group, previous }) => seen.push([group?.id, previous?.panels.length]));
+
+        dock.setActiveGroup('der');
+        dock.removeGroup('der');
+        dock.removeGroup('izq');
+
+        expect(seen).toEqual([
+          ['der', 2],
+          ['izq', 1],
+          [undefined, 2],
+        ]);
+      });
+
+      it('cargar un layout avisa de los grupos que cambian de id', () => {
+        const { dock } = setup();
+        const log = recordGroups(dock);
+
+        dock.fromJSON({ version: 1, root: { type: 'group', id: 'izq', panels: [{ id: 'mapa', component: 'texto' }] } });
+
+        expect(log).toEqual(['-lista', '-camara', '-[der]', 'load']);
+      });
     });
 
     it('mover un panel de grupo no lo saca ni lo mete', () => {
@@ -1176,6 +1325,30 @@ describe('createDock', () => {
   });
 
   describe('tamaño', () => {
+    it('`minimumSize` es el tamaño por debajo del cual los grupos no caben', () => {
+      const { dock } = setup({ minimumGroupWidth: 120, minimumGroupHeight: 90 });
+      expect(dock.minimumSize).toEqual({ width: 240, height: 90 });
+
+      dock.updateGroup('izq', { minimumWidth: 300, minimumHeight: 200 });
+      expect(dock.minimumSize).toEqual({ width: 420, height: 200 });
+
+      dock.addPanel({ id: 'abajo', component: 'texto' }, { groupId: 'der', position: 'bottom' });
+      expect(dock.minimumSize).toEqual({ width: 420, height: 200 });
+
+      dock.updateGroup('izq', { minimumHeight: 100 });
+      expect(dock.minimumSize).toEqual({ width: 420, height: 180 });
+    });
+
+    it('`minimumSize` no cuenta las ventanas, y vale cero con el dock vacío', () => {
+      const { dock } = setup();
+
+      dock.moveGroup('der', { position: 'window' });
+      expect(dock.minimumSize).toEqual({ width: 100, height: 80 });
+
+      dock.removeGroup('izq');
+      expect(dock.minimumSize).toEqual({ width: 0, height: 0 });
+    });
+
     it('`layout` redondea hacia abajo para no salirse del contenedor', () => {
       const { dock } = setup({ size: null });
 
@@ -1561,6 +1734,23 @@ describe('createDock', () => {
 
       dock.layout(60, 40);
       expect(box(frame(dock, 'w1'))).toEqual([0, 0, 100, 80]);
+    });
+
+    it('`removeWindow` la quita con sus paneles, y `windowOf` dice en cuál está un grupo', () => {
+      const { dock } = setup({ layout: withWindow() });
+      /** @type {string[]} */
+      const removed = [];
+      dock.onDidRemovePanel(({ panel }) => removed.push(panel.id));
+      expect(dock.windowOf('flota')).toBe(dock.findWindow('w1'));
+      expect(dock.windowOf('izq')).toBeUndefined();
+
+      dock.removeWindow('w1');
+
+      expect(dock.windows).toEqual([]);
+      expect(removed).toEqual(['plano']);
+      expect(dock.element.querySelector('.dock-window')).toBeNull();
+      expect(dock.windowOf('flota')).toBeUndefined();
+      expect(() => dock.removeWindow('w1')).toThrow(LayoutError);
     });
 
     it('`updateWindow` la mueve y le cambia el tamaño, y su contenido la sigue', () => {
@@ -2304,6 +2494,20 @@ describe('createDock y el teclado', () => {
       expect(document.activeElement).toBe(tab(dock, 'mapa'));
     });
 
+    it('Supr en la última pestaña del dock deja el foco en su raíz, no en `body`', () => {
+      const { dock } = setup();
+      dock.removeGroup('izq');
+      expect(dock.element.hasAttribute('tabindex')).toBe(false);
+      tab(dock, 'camara').focus();
+
+      keydown(tab(dock, 'camara'), 'Delete');
+
+      expect(dock.panels).toEqual([]);
+      expect(document.activeElement).toBe(dock.element);
+      // Recibe el foco, pero el tabulador no para en ella.
+      expect(dock.element.tabIndex).toBe(-1);
+    });
+
     it('ese foco no entra en un dock que esté dentro de un panel', () => {
       /** @type {Dock | undefined} */
       let inner;
@@ -2342,18 +2546,6 @@ describe('createDock y el teclado', () => {
       expect(dock.activeGroup?.id).toBe('izq');
       expect(tab(inner, 'interior').classList.contains('dock-tab-active')).toBe(true);
       expect(document.activeElement).toBe(panel(dock, 'anidado'));
-    });
-
-    it('Supr en la última pestaña del dock no deja el foco en ninguna parte suya', () => {
-      const { dock } = setup({
-        layout: { version: 1, root: { type: 'group', id: 'solo', panels: [{ id: 'mapa', component: 'texto' }] } },
-      });
-      tab(dock, 'mapa').focus();
-
-      keydown(tab(dock, 'mapa'), 'Delete');
-
-      expect(dock.panels).toEqual([]);
-      expect(document.activeElement).toBe(document.body);
     });
   });
 });

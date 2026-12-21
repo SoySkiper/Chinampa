@@ -524,6 +524,23 @@ describe('layoutOf', () => {
   });
 });
 
+describe('maximumSize', () => {
+  it('sale de los máximos de los grupos, y es infinito donde alguno no lo tiene', () => {
+    const { grid } = setup({
+      limits: {
+        a: { maximumWidth: 300, maximumHeight: 500 },
+        b: { maximumWidth: 150, maximumHeight: 200 },
+        c: { maximumWidth: 250 },
+      },
+    });
+
+    // `H[a V[b c]]`: de ancho, `a` más el menor de `b` y `c`; de alto, `c` no tiene máximo.
+    expect(grid.maximumSize).toEqual({ width: 450, height: 500 });
+    expect(setup().grid.maximumSize).toEqual({ width: Infinity, height: Infinity });
+    expect(setup({ layout: null }).grid.maximumSize).toEqual({ width: Infinity, height: Infinity });
+  });
+});
+
 describe('minimumSize', () => {
   it('sale de los mínimos de los grupos y de cómo los reparte el árbol', () => {
     const { grid } = setup({
@@ -627,6 +644,26 @@ describe('sashes', () => {
     expect(box(cell(grid, 'a'))).toEqual([0, 0, 300, 600]);
     expect(box(cell(grid, 'b'))).toEqual([300, 0, 500, 400]);
     expect(sashOf(grid, 'horizontal').style.left).toBe('300px');
+  });
+
+  it('todos los cambios de un arrastre llevan el mismo gesto, y los del siguiente, otro', () => {
+    const { grid, model } = setup();
+    /** @type {(number | undefined)[]} */
+    const gestures = [];
+    model.onDidChange((change) => gestures.push(change.gesture));
+    const sash = sashOf(grid, 'horizontal');
+
+    pointer(sash, 'pointerdown', { clientX: 240 });
+    pointer(sash, 'pointermove', { clientX: 260 });
+    pointer(sash, 'pointermove', { clientX: 300 });
+    pointer(sash, 'pointerup', { clientX: 300 });
+    drag(sashOf(grid, 'horizontal'), 300, 320);
+
+    expect(gestures).toHaveLength(3);
+    expect(gestures[0]).toEqual(expect.any(Number));
+    expect(gestures[1]).toBe(gestures[0]);
+    expect(gestures[2]).toEqual(expect.any(Number));
+    expect(gestures[2]).not.toBe(gestures[0]);
   });
 
   it('el sash de una rama anidada reparte solo esa rama', () => {

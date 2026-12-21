@@ -41,6 +41,9 @@ import { findWindow, getWindowOf } from '../model/layout.js';
  *   tamaño.
  * @property {Size} minimumSize Tamaño por debajo del cual sus grupos ya no
  *   caben.
+ * @property {Size} maximumSize Tamaño del que la ventana no pasa, por el
+ *   máximo de sus grupos. Es `Infinity` en el eje en el que alguno no lo
+ *   tiene.
  */
 
 /**
@@ -136,11 +139,15 @@ const NO_RECT = Object.freeze({ x: 0, y: 0, width: 0, height: 0 });
  * @param {number} width
  * @param {number} height
  * @param {Size} [minimum] Tamaño del que la ventana no baja, quepa o no.
+ * @param {Size} [maximum] Tamaño del que no pasa. Si es menor que el mínimo,
+ *   manda el mínimo.
  * @returns {Rect} En píxeles enteros.
  */
-export function fitWindow(bounds, width, height, minimum = { width: 0, height: 0 }) {
-  const fittedWidth = Math.round(Math.max(minimum.width, Math.min(bounds.width, width)));
-  const fittedHeight = Math.round(Math.max(minimum.height, Math.min(bounds.height, height)));
+export function fitWindow(bounds, width, height, minimum = { width: 0, height: 0 }, maximum) {
+  const fittedWidth = Math.round(Math.max(minimum.width, Math.min(bounds.width, width, maximum?.width ?? Infinity)));
+  const fittedHeight = Math.round(
+    Math.max(minimum.height, Math.min(bounds.height, height, maximum?.height ?? Infinity)),
+  );
   return {
     x: Math.round(Math.max(0, Math.min(bounds.x, width - fittedWidth))),
     y: Math.round(Math.max(0, Math.min(bounds.y, height - fittedHeight))),
@@ -207,7 +214,8 @@ export class WindowLayer {
       get state() {
         return model.state;
       },
-      dispatch: (command) => model.dispatch(command),
+      dispatch: (command, gesture) => model.dispatch(command, gesture),
+      createGesture: () => model.createGesture(),
       onDidChange: this.#onDidChange.on,
     };
     this.sync();
@@ -397,13 +405,15 @@ export class WindowLayer {
 
     // Una ventana que aún no flota, porque no existe o porque se pinta fuera:
     // lo que cae en ella la ocupa entera.
-    if (!entry || hosted) return fitWindow(owner, this.#width, this.#height, entry?.grid.minimumSize);
+    if (!entry || hosted) {
+      return fitWindow(owner, this.#width, this.#height, entry?.grid.minimumSize, entry?.grid.maximumSize);
+    }
 
     const cell = entry.grid.layoutOf(state)?.groups.get(groupId);
     if (!cell) return undefined;
 
     // Dónde estaría la ventana, no dónde está: puede que en `state` se mueva.
-    const rect = fitWindow(owner, this.#width, this.#height, entry.grid.minimumSize);
+    const rect = fitWindow(owner, this.#width, this.#height, entry.grid.minimumSize, entry.grid.maximumSize);
     return { x: rect.x + cell.x, y: rect.y + cell.y, width: cell.width, height: cell.height };
   }
 
@@ -465,6 +475,9 @@ export class WindowLayer {
         rect: NO_RECT,
         get minimumSize() {
           return grid.minimumSize;
+        },
+        get maximumSize() {
+          return grid.maximumSize;
         },
       },
       grid,
@@ -530,7 +543,7 @@ export class WindowLayer {
         ? { x: 0, y: 0, width: hosting.width, height: hosting.height }
         : maximized
           ? this.#whole()
-          : fitWindow(item, this.#width, this.#height, grid.minimumSize);
+          : fitWindow(item, this.#width, this.#height, grid.minimumSize, grid.maximumSize);
       frame.rect = rect;
       if (first || previous.x !== rect.x) style.left = `${rect.x}px`;
       if (first || previous.y !== rect.y) style.top = `${rect.y}px`;
