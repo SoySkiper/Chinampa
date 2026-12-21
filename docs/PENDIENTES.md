@@ -112,8 +112,22 @@ Actualizado el 21 de diciembre de 2026.
   está en las decisiones 16 a 23 de «Decisiones de accesibilidad y teclado»
   de [ARCHITECTURE.md](ARCHITECTURE.md). Sigue sin probarse con un lector
   de pantalla (T-75).
-- **Siguiente:** los lotes que quedan, por este orden: popout (T-79 a T-88)
-  y React (T-43 a T-46). Las
+- **Hecho, sin subir:** el cuarto lote, `feature/pendientes-popout`, que
+  sale de `feature/pendientes-a11y`. `updateWindow` mueve la ventana del
+  navegador de una popout abierta y le cambia el tamaño (T-80), el plugin
+  repasa las hojas de estilo que cambian sin avisar (T-83), la ventana
+  recién abierta no se ve hasta que cargan sus hojas `<link>` (T-84), la que
+  espera un gesto lo dice con `dock-window-blocked` y `onBlocked` (T-85),
+  `Ctrl+Alt+Intro` saca un panel a una popout (T-86) y la opción `bare`
+  oculta la cabecera de la que es un solo panel (T-88). Hay 1572 tests
+  unitarios (1527 del core y 45 del adaptador) y 171 e2e; `keyboard` pesa
+  3,66 KB gzip de 4 y `popout` 3,11 de 3,5: su presupuesto ha subido de 3.
+  Lo que se decidió está en las decisiones 17 a 21 de «Decisiones de las
+  ventanas popout» de [ARCHITECTURE.md](ARCHITECTURE.md). No entraron un
+  grupo maximizado por ventana (T-79), que cambia el modelo y espera a que
+  el usuario diga si lo quiere; el zoom (T-81), ni lo que solo se puede
+  probar a mano o con otros navegadores (T-82, T-87).
+- **Siguiente:** el lote de React (T-43 a T-46). Las
   decisiones del usuario siguen abiertas: publicar en npm (D-04) y el
   adaptador de Vue (D-08). Antes de usar las popout en producción conviene
   probarlas a mano con dos pantallas, en los navegadores que se vayan a usar
@@ -213,16 +227,12 @@ Lo que dejó abierto el paso 10.4.
 
 | Id | Pendiente |
 | --- | --- |
-| T-79 | Solo hay un grupo maximizado en todo el dock, el que tiene el foco. Maximizar uno en una popout restaura el que estuviera maximizado en el dock, y al revés, y basta con pulsar en otra ventana para que deje de estarlo. Con dos pantallas se espera poder tener una cámara maximizada en cada una: haría falta un grupo maximizado por raíz, que es otro estado en el modelo. |
-| T-80 | Las medidas van de la ventana del navegador al layout, no al revés: `updateWindow` sobre una popout abierta cambia el layout, pero no mueve la ventana. Haría falta `moveTo` y `resizeTo`, que los navegadores limitan. Tampoco hay forma de traer una popout al frente desde el dock, salvo llevándole el foco con `F6`. |
+| T-79 | Solo hay un grupo maximizado en todo el dock, el que tiene el foco. Maximizar uno en una popout restaura el que estuviera maximizado en el dock, y al revés, y basta con pulsar en otra ventana para que deje de estarlo. Con dos pantallas se espera poder tener una cámara maximizada en cada una: haría falta un grupo maximizado por raíz, que es otro estado en el modelo y rompe el invariante de que el grupo maximizado es el que tiene el foco (decisión 3 de maximizar). Es una pregunta de producto: espera a que el usuario diga si lo quiere. |
+| T-97 | No hay forma de traer una popout al frente desde el dock, salvo llevándole el foco con `F6`. No se hace sola al cambiar el grupo activo, porque cambia por muchos motivos. Haría falta algo explícito, como un método del plugin o un mensaje por el bus. |
+| T-98 | `updateWindow` pide a la ventana del navegador que se mueva y cambie de tamaño, pero no comprueba si lo ha hecho: si el navegador la deja en otro sitio, el layout dice una cosa y la pantalla otra hasta que el usuario la mueva. Y los e2e solo comprueban el tamaño de la ventana entera, porque Playwright fija el de su página. |
 | T-81 | Entre ventanas, el arrastre supone un zoom del 100 %: con otro, las coordenadas de pantalla y las de la página no cuadran y el destino sale desplazado. Tampoco cuadran del todo las medidas que se apuntan cuando el usuario mueve una popout. Es T-36 entre ventanas. |
-| T-82 | Solo está probado en Edge, que es Chromium, con Playwright. Faltan Firefox y Safari, donde `window.open('')`, el bloqueo de las ventanas emergentes y los gestos que dejan abrirlas pueden portarse distinto. Y falta probarlo a mano con dos pantallas de verdad: los e2e corren con una sola, y para arrastrar entre ventanas colocan la popout donde asoma por encima de la página. |
-| T-83 | La popout copia las hojas de estilo al abrirse y sigue los cambios de `<head>`, pero no ve las reglas que se añaden por código a una hoja ya copiada (`insertRule`, como hacen en producción algunas librerías de CSS-in-JS) ni las hojas que se adoptan después (`adoptedStyleSheets`). Hoy se arregla desde `onOpen`. Lo general sería repasar las hojas cada cierto tiempo. |
-| T-84 | Mientras cargan las hojas `<link>` de una popout recién abierta, su contenido se ve un instante sin estilos. Se podría esperar a que carguen antes de pintar en ella. |
-| T-85 | El navegador deja abrir una ventana por gesto. Un layout con varias popout las abre de una en una, con cada clic o tecla en la página, y mientras tanto flotan. Un arrastre largo puede gastar el gesto antes de soltar: la ventana aparece flotando y sale con el siguiente clic. Desde la página no tiene arreglo, pero se podría avisar con algo más claro que una ventana que flota. Los gestos de dentro de un iframe no cuentan: no salen de él. |
-| T-86 | No hay atajo de teclado para sacar un panel a una popout. `Alt+Intro` lo trae de vuelta, pero lo acopla; para dejarlo flotando hay que arrastrarlo con Mayús. Sería otro atajo del plugin `keyboard`. |
+| T-82 | Solo está probado en Edge, que es Chromium, con Playwright. Faltan Firefox y Safari, donde `window.open('')`, el bloqueo de las ventanas emergentes, los gestos que dejan abrirlas y `moveTo` y `resizeTo` pueden portarse distinto. Para probarlos con los e2e hay que instalar sus navegadores (`npx playwright install firefox webkit`) y añadirlos a `playwright.config.js`. Y falta probarlo a mano con dos pantallas de verdad: los e2e corren con una sola, y para arrastrar entre ventanas colocan la popout donde asoma por encima de la página. |
 | T-87 | En React, lo que una librería monta en `document.body`, como un menú o un diálogo, sale en la página y no en la popout: hay que darle `ownerDocument.body`. Y los eventos que React escucha en el documento y no en su contenedor, como `selectionchange`, puede que no lleguen desde una popout. No está probado con ninguna librería de componentes. |
-| T-88 | Una popout tiene la barra de título del sistema y, dentro, la cabecera de su grupo: con un solo panel, el título se ve dos veces. Valorar una opción que oculte la cabecera del grupo que es toda su ventana. |
 | T-90 | Al recargar la página, las popout se cierran y se vuelven a abrir con el primer gesto. Para que sigan abiertas entre cargas, cada una tendría que ser una página por su cuenta, con el bus entre páginas (T-10). |
 
 ### Sin paso asignado
@@ -240,6 +250,12 @@ Lo que dejó abierto el paso 10.4.
 
 | Id | Qué | Cuándo |
 | --- | --- | --- |
+| T-80 | `dock.updateWindow` con otras medidas mueve la ventana del navegador de una popout abierta y le cambia el tamaño (`moveTo`, `resizeTo`). Lo que el navegador haga con ello no se apunta de vuelta. Traerla al frente queda en T-97, y comprobar que se ha movido, en T-98. | 21 de diciembre de 2026 |
+| T-83 | El plugin `popout` repasa en su sondeo, cada medio segundo, las hojas que cambian sin avisar: los `<style>` que se rellenan con `insertRule` y las hojas adoptadas, también las que llegan o se van con la ventana abierta. | 21 de diciembre de 2026 |
+| T-84 | El sitio en el que pinta una popout recién abierta no se ve (`opacity: 0`) hasta que cargan sus hojas `<link>`, o fallan, o pasa segundo y medio. | 21 de diciembre de 2026 |
+| T-85 | La ventana que el navegador no deja abrir lleva `dock-window-blocked` en su marco mientras espera un gesto, con una línea discontinua por defecto, y la opción `onBlocked` del plugin avisa para que la aplicación se lo diga al usuario. Que un arrastre largo gaste el gesto no tiene arreglo desde la página. | 21 de diciembre de 2026 |
+| T-86 | `Ctrl+Alt+Intro`, el atajo `popout` del plugin `keyboard`, saca a una popout el panel de la pestaña con el foco y, si ya está en una, lo deja flotando sobre el layout. | 21 de diciembre de 2026 |
+| T-88 | Con `popout({ bare: true })`, la popout que es un solo grupo con un solo panel no enseña la cabecera de ese grupo. Es una clase en su raíz (`dock-popout-bare`): el layout no cambia. | 21 de diciembre de 2026 |
 | T-09 | Con el plugin `keyboard`, el tabulador recorre el dock en el orden en que se lee: de cada grupo, su cabecera y su contenido, y al final los sashes. El plugin decide adónde va el foco al salir de cada tramo, y dos guardas en los extremos de cada raíz lo dejan entrar y salir. Sin el plugin, el orden sigue siendo el del DOM. Queda T-95. | 21 de diciembre de 2026 |
 | T-69 | `Ctrl+Alt+flecha` mueve el grupo entero del panel con el foco: al otro lado de su vecino o, si no lo tiene, al borde del layout o de su ventana. Es el atajo `moveGroup`. | 21 de diciembre de 2026 |
 | T-70 | El plugin `keyboard` pone en cada raíz una región `role="status"` y dice en ella lo que hacen sus atajos: dónde queda lo que se mueve, y que un grupo se maximiza, vuelve a su sitio, sale a una ventana o se cierra con ella. Los textos se cambian con la opción `labels`. Queda T-96. | 21 de diciembre de 2026 |

@@ -43,7 +43,7 @@ segundo número.
 | `npm run typecheck` | Comprueba los tipos JSDoc de los dos paquetes con `tsc`. |
 | `npm run test` | Tests unitarios de los dos paquetes con Vitest y jsdom. |
 | `npm run build` | Genera el `dist` de cada paquete: JS, tipos `.d.ts` y, en el core, el CSS. |
-| `npm run size` | Falla si el `dist/index.js` del core supera 25 KB gzip, sus plugins `dist/floating.js`, `dist/maximize.js`, `dist/keyboard.js` y `dist/popout.js`, 2 KB, 1 KB, 4 KB y 3 KB, o el `dist/index.js` de React, 3 KB. |
+| `npm run size` | Falla si el `dist/index.js` del core supera 25 KB gzip, sus plugins `dist/floating.js`, `dist/maximize.js`, `dist/keyboard.js` y `dist/popout.js`, 2 KB, 1 KB, 4 KB y 3,5 KB, o el `dist/index.js` de React, 3 KB. |
 | `npm run check` | Ejecuta typecheck, test, build y size, en ese orden. |
 | `npm run e2e` | Tests e2e con Playwright contra el playground. |
 
@@ -570,7 +570,7 @@ comparten memoria, bus y estado con todos los demás, y lo que se arrastra
 pasa entre ella y el dock como entre dos zonas del mismo layout.
 
 En el layout es una ventana más, con `popout: true`. Abrir la ventana del
-navegador y pintarla allí lo hace el plugin `popout`, que pesa 2,4 KB gzip:
+navegador y pintarla allí lo hace el plugin `popout`, que pesa 3,1 KB gzip:
 
 ```js
 import { createDock } from '@chinampa/core';
@@ -601,6 +601,7 @@ dock.updateWindow(first.id, { popout: false, x: 40, y: 40 });
 | Arrastrar una pestaña o una cabecera de una popout hasta el dock, o al revés | Lo de siempre: va a donde se suelte, y la ventana en la que caería enseña el sitio. |
 | Cerrar la ventana del navegador | Sus paneles no se cierran: vuelven al dock, en una ventana flotante. |
 | Mover la ventana del navegador, o cambiarle el tamaño | El layout apunta dónde ha quedado. |
+| `Ctrl+Alt+Intro`, con el plugin [`keyboard`](#teclado-y-accesibilidad) | Saca a una popout el panel de la pestaña con el foco o, si ya está en una, lo deja flotando sobre el dock. |
 
 - Las medidas de una popout son de pantalla: `x` e `y` son la esquina de la
   ventana del navegador, y `width` y `height`, el tamaño de su interior.
@@ -610,12 +611,19 @@ dock.updateWindow(first.id, { popout: false, x: 40, y: 40 });
 - El plugin apunta en el layout dónde deja el usuario cada ventana cuando la
   mueve o le cambia el tamaño, así que al guardarlo y cargarlo se abren donde
   estaban. `onDidLayoutChange` avisa de esos cambios como de cualquier otro.
+- Y al revés: `dock.updateWindow(id, { x, y, width, height })` sobre una
+  popout abierta mueve la ventana del navegador y le cambia el tamaño
+  (`moveTo` y `resizeTo`). Si el navegador no la deja donde se pide, porque
+  no cabe en la pantalla, el layout conserva lo que se pidió, como al
+  abrirla.
 - El navegador solo deja abrir una ventana durante un gesto del usuario, un
   clic o una tecla, y una por gesto. La que no se puede abrir espera flotando
   en el dock y sale con el siguiente gesto en la página: es lo que pasa con
   las de un layout que se carga al arrancar. Si ni con un gesto se abre,
   porque el navegador bloquea las ventanas emergentes de la página, deja de
-  ser popout y se queda flotando.
+  ser popout y se queda flotando. Mientras espera, su marco lleva la clase
+  `dock-window-blocked`, que la rodea con una línea discontinua, y
+  `onBlocked` avisa: es el momento de decirle al usuario que haga clic.
 - Cerrar la ventana del navegador devuelve lo que tenía a una ventana
   flotante, centrada en el dock. Para cerrar sus paneles están los métodos
   de siempre: `removePanel` y `removeGroup`.
@@ -641,6 +649,8 @@ dock.updateWindow(first.id, { popout: false, x: 40, y: 40 });
 | `width`, `height` | Tamaño de la ventana que se abre al soltar fuera algo que aún no está pintado, como un panel nuevo. | `600`, `400` |
 | `title` | Función que recibe la ventana del layout y devuelve el título de la del navegador. | El título del panel a la vista en su primer grupo |
 | `onOpen` | Se llama con cada ventana del navegador recién abierta, ya con sus estilos y sus paneles, y con la ventana del layout. | Nada |
+| `onBlocked` | Se llama con la ventana del layout que el navegador no ha dejado abrir y que espera flotando en el dock. | Nada |
+| `bare` | Con `true`, la popout que es un solo grupo con un solo panel no enseña la cabecera de ese grupo: su título ya está en la barra de la ventana. | `false` |
 
 ```js
 popout({
@@ -648,8 +658,17 @@ popout({
   onOpen: (popup) => {
     popup.document.body.classList.add('segunda-pantalla');
   },
+  onBlocked: () => toast('Haz clic en la página para abrir la ventana'),
+  bare: true,
 });
 ```
+
+- Con `bare`, la cabecera vuelve en cuanto la ventana tiene más de un
+  panel. Mientras no la tiene, no hay de dónde arrastrar el panel de vuelta
+  al dock ni botón que lo cierre: vuelve al cerrar la ventana del navegador,
+  con `Alt+Intro` desde su contenido si está el plugin `keyboard`, o con
+  el API. La clase que la oculta es `dock-popout-bare`, en la raíz de la
+  ventana.
 
 El contenido de un panel no se crea de nuevo al salir a una popout ni al
 volver: su elemento pasa al documento de esa ventana con todo su estado, y el
@@ -678,8 +697,13 @@ así mientras está abierta:
   `<body>`, en el contenedor del dock o en la `className` del dock. Las que
   se definen en otro ancestro no llegan: ese elemento no existe allí. Lo
   mismo pasa con los selectores que dependen de él.
-- No ve las reglas que se añaden por código a una hoja ya copiada
-  (`insertRule`) ni las hojas que se adoptan con la ventana ya abierta.
+- Las reglas que se añaden por código a un `<style>` vacío (`insertRule`,
+  como hacen en producción algunas librerías de CSS-in-JS) y las hojas que
+  se adoptan con la ventana ya abierta no avisan de que cambian: el plugin
+  las repasa cada medio segundo, así que pueden tardar eso en llegar.
+- Mientras cargan las hojas `<link>` con las que se abre, lo que pinta no se
+  ve (`opacity: 0`): así no sale un instante sin estilos. Si alguna no
+  carga, se enseña igual al cabo de segundo y medio.
 - Lo que falte se le añade en `onOpen`.
 
 Lo que conviene saber:
@@ -691,8 +715,10 @@ Lo que conviene saber:
 - El arrastre entre ventanas se guía por la posición del puntero en la
   pantalla. Con el zoom del navegador distinto del 100 %, el sitio puede
   quedar desplazado.
-- Mover una popout abierta con `updateWindow` cambia el layout, pero no mueve
-  la ventana del navegador.
+- No hay forma de traer una popout al frente desde el dock, salvo llevarle
+  el foco con `F6`.
+- El navegador decide hasta dónde deja mover una ventana y cuánto puede
+  encoger: `updateWindow` pide, no manda.
 
 ### Maximizar un grupo
 
@@ -831,7 +857,7 @@ Lo que trae el core:
 - El teclado de una cabecera propia es de quien la escribe: sus botones son
   paradas del tabulador como en cualquier página.
 
-Los atajos los pone el plugin `keyboard`, que pesa 3,6 KB gzip:
+Los atajos los pone el plugin `keyboard`, que pesa 3,7 KB gzip:
 
 ```js
 import { createDock } from '@chinampa/core';
@@ -858,6 +884,7 @@ const dock = createDock(container, {
 | `Alt+flecha` | Mueve 16 px la ventana en la que está el panel. | `moveWindow` |
 | `Alt+Mayús+flecha` | Le cambia el tamaño a esa ventana. | `resizeWindow` |
 | `Alt+Supr` | Cierra esa ventana, con todo lo que tiene. | `closeWindow` |
+| `Ctrl+Alt+Intro` | Saca el panel a una [ventana popout](#ventanas-popout), si está el plugin que las abre, o, si ya está en una, lo deja flotando sobre el layout. | `popout` |
 
 - `F6`, `Tab` y sus contrarios valen con el foco en cualquier parte del
   dock. Los demás, con el foco en una pestaña, en otra parte de la cabecera
@@ -885,7 +912,8 @@ const dock = createDock(container, {
 - Lo que ha pasado se le dice a un lector de pantalla, en una región
   `role="status"` que el plugin pone en el dock (`dock-live`): dónde ha
   quedado el panel, que su grupo se ha maximizado o ha vuelto a su sitio,
-  que ha salido a una ventana o que la ventana se ha cerrado. Los textos se
+  que ha salido a una ventana, flotante o popout, o que la ventana se ha
+  cerrado. Los textos se
   cambian con `labels`, por ejemplo para traducirlos:
 
   ```js
@@ -895,6 +923,7 @@ const dock = createDock(container, {
       maximized: '{panel}: maximized',
       restored: '{panel}: restored',
       floating: '{panel}: in a window',
+      popout: '{panel}: in another window',
       docked: '{panel}: docked',
       closed: 'Window closed',
     },
@@ -1539,6 +1568,8 @@ Clases CSS, por si las variables no bastan:
 | `dock-dragging` | En `dock-root`, mientras se arrastra un panel o un grupo. |
 | `dock-live` | Región que el plugin `keyboard` pone en cada raíz para decirle a un lector de pantalla lo que ha pasado. No se ve. |
 | `dock-focus-guard` | Los dos elementos que el plugin `keyboard` pone al principio y al final de cada raíz: por ellos entra y sale el foco del tabulador. No se ven. |
+| `dock-window-blocked` | En el marco de una ventana popout que el navegador no ha dejado abrir y espera flotando a un gesto. La pone el plugin `popout`. |
+| `dock-popout-bare` | En la raíz de una ventana popout que, con la opción `bare` del plugin, no enseña la cabecera de su único grupo. |
 | `dock-window` | Marco de una ventana flotante. Lleva el id en `data-window-id`, y `dock-window-active` si tiene el grupo con el foco. Dentro, su propio `dock-grid`. Con `dock-window-maximized` si tiene el grupo maximizado y ocupa todo el dock, y con `dock-window-hidden` si la tapa el de otro árbol. |
 | `dock-window-bar` | Barra que mueve una ventana, del plugin `floating`: la lleva la que no es un solo grupo con cabecera. |
 | `dock-window-resize` | Asa que cambia el tamaño de una ventana, del plugin `floating`. Con `dock-window-resize-n`, `-s`, `-e`, `-w`, `-ne`, `-nw`, `-se` o `-sw`, según el lado o la esquina. |

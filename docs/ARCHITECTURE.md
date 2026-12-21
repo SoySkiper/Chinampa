@@ -469,7 +469,7 @@ en `packages/core/src/plugins/`.
     y es una entrada aparte del paquete (`@chinampa/core/floating`). Quien no
     lo importa no lo carga. El build mide cada entrada con su presupuesto: el
     core, 25 KB gzip; `floating`, 2; `maximize`, 1; `keyboard`, 4;
-    `popout`, 3. Para que el core siga entero en
+    `popout`, 3,5. Para que el core siga entero en
     `dist/index.js`, sin un trozo compartido, el build usa
     `preserveEntrySignatures: 'allow-extension'`.
 11. **Los gestos de `floating` despachan comandos del modelo.** Mover una
@@ -711,7 +711,8 @@ navegador la dirige el JS de la página.
    un solo `maximizedGroupId`, el del grupo con el foco. Si está en una
    popout, llena su ventana del navegador y el dock no oculta nada; si está
    en el dock, las popout siguen a la vista. Un grupo maximizado por raíz
-   pediría otro estado en el modelo, y se dejó (T-79).
+   pediría otro estado en el modelo y romper el invariante de que el grupo
+   maximizado es el que tiene el foco: se dejó (T-79).
 7. **El arrastre se guía por la pantalla.** El puntero queda capturado en el
    documento en el que empezó, que recibe sus eventos también fuera de su
    ventana. Dónde cae en otra ventana sale de su posición en la pantalla y
@@ -746,8 +747,9 @@ navegador la dirige el JS de la página.
     avise de que se ha movido, y apunta lo que cambia. Lo primero que dice
     una ventana recién abierta no se apunta: es lo que el navegador hizo con
     lo que se le pidió, y si no coincide por un borde o por el zoom, apuntarlo
-    la iría desplazando en cada carga. Mover una popout abierta con
-    `updateWindow` no mueve la del navegador (T-80).
+    la iría desplazando en cada carga. Al principio, mover una popout
+    abierta con `updateWindow` no movía la del navegador; ahora sí
+    (decisión 17).
 13. **Al salir de la página se cierran sin tocar el layout.** Lo que pintan
     es de la página, y sin ella quedarían en blanco. El layout guardado las
     conserva y, al volver, esperan al primer gesto.
@@ -761,11 +763,38 @@ navegador la dirige el JS de la página.
     opción `outside` de `addDropResolver`. `decorateRoots` lo usan también
     `maximize` y `keyboard`: los eventos de otro documento no llegan a la
     raíz del dock, así que cada gesto se escucha en cada raíz. El
-    presupuesto de `popout` es 3 KB gzip.
+    presupuesto de `popout` era 3 KB gzip, y pasó a 3,5 con las decisiones
+    17 a 21.
 16. **El adaptador de React no cambia de forma.** Un portal sigue montado
     cuando su sitio pasa a otro documento, con su estado y su contexto. El
     componente de un panel recibe `ownerDocument` para lo que dependa del
     documento.
+17. **Las medidas van también del layout a la ventana.** El plugin recuerda
+    las últimas medidas que la ventana conoce: las que se le pidieron o las
+    que ella dijo en un sondeo. Si las del layout son otras, es que las ha
+    cambiado `updateWindow`, y el plugin llama a `moveTo` y a `resizeTo`.
+    Lo que el navegador haga con eso no se apunta, igual que al abrirla: si
+    no la deja salir de la pantalla, el layout conserva lo que se pidió y no
+    entra en un tira y afloja. Traerla al frente no se hace sola: el grupo
+    activo cambia por muchos motivos, como cerrar un panel, y una ventana
+    que salta delante sin pedirlo molesta más de lo que ayuda.
+18. **Lo que las hojas de estilo cambian sin avisar se repasa en el
+    sondeo.** `insertRule` y `adoptedStyleSheets` no disparan ningún
+    evento. El plugin ya mira cada medio segundo dónde está cada ventana, y
+    en la misma pasada compara el texto de las hojas que se rellenan por
+    código con el de su copia. Solo esas: las que tienen su texto en el DOM
+    las sigue el `MutationObserver`.
+19. **Una ventana recién abierta espera a sus hojas `<link>` sin verse.**
+    El sitio en el que se pinta lleva `opacity: 0` hasta que cargan, o
+    fallan, o pasa segundo y medio. `opacity` y no `visibility`, para que
+    el foco pueda entrar en ella desde el primer momento.
+20. **La que espera un gesto lo dice.** Su marco lleva
+    `dock-window-blocked` y `onBlocked` avisa. El texto del aviso es de la
+    aplicación: el plugin no pinta mensajes.
+21. **Ocultar la cabecera de la que es un solo panel es una clase en su
+    raíz** (`bare`). No cambia la cabecera del grupo en el modelo: si la
+    ventana vuelve al dock, la tiene, y el layout guardado no depende de
+    dónde se pintó.
 
 ## Decisiones de los pendientes de la API
 
