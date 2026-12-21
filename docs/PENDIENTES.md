@@ -127,7 +127,27 @@ Actualizado el 21 de diciembre de 2026.
   grupo maximizado por ventana (T-79), que cambia el modelo y espera a que
   el usuario diga si lo quiere; el zoom (T-81), ni lo que solo se puede
   probar a mano o con otros navegadores (T-82, T-87).
-- **Siguiente:** el lote de React (T-43 a T-46). Las
+- **Hecho, sin subir:** el quinto lote, `feature/pendientes-react`, que
+  sale de `feature/pendientes-popout`. `components` y `headers` se
+  resuelven por nombre cada vez que hacen falta, así que en `<Dock>` se
+  pueden cambiar, y los mínimos de los grupos también (T-43); un
+  componente pide el tamaño de su panel con `usePanelSize` (T-44); la prop
+  `layout` lleva el layout en un almacén o en la URL (T-45), y la
+  hidratación está probada (T-46). Hay 1595 tests unitarios (1536 del core
+  y 59 del adaptador) y 172 e2e; el core pesa 23,59 KB gzip de 25 y el
+  adaptador 2,55 de 3. Lo que se decidió está en las decisiones 13 a 16 de
+  «Decisiones del adaptador de React» de
+  [ARCHITECTURE.md](ARCHITECTURE.md). Quedan `header` y `labels`, que
+  siguen leyéndose al montar (T-99), la cabecera que llega tarde (T-100)
+  y probarlo en un framework de verdad (T-101).
+- **Siguiente:** los lotes de pendientes están hechos; falta subirlos y
+  abrir sus PR, en orden: `feature/pendientes-cabecera`,
+  `feature/pendientes-a11y`, `feature/pendientes-popout` y
+  `feature/pendientes-react`, cada una sale de la anterior. Lo que queda
+  abierto espera a una persona: probar con un lector de pantalla (T-75),
+  con dos pantallas y otros navegadores (T-82, T-87) y con las cámaras de
+  verdad (T-04), y decidir si se quiere un grupo maximizado por ventana
+  (T-79). Las
   decisiones del usuario siguen abiertas: publicar en npm (D-04) y el
   adaptador de Vue (D-08). Antes de usar las popout en producción conviene
   probarlas a mano con dos pantallas, en los navegadores que se vayan a usar
@@ -167,10 +187,9 @@ son preguntas de producto: esperan a que el usuario diga qué quiere.
 
 | Id | Pendiente |
 | --- | --- |
-| T-43 | Varias props de `<Dock>` solo se leen al montar: los nombres de `components` y de `headers`, `header`, los tamaños mínimos y `labels`. El core las recibe al crearse y no tiene con qué cambiarlas después. Un componente que se registra más tarde no pinta los paneles que ya enseñaban su hueco vacío. Hoy se resuelve montando el dock de nuevo con otra `key`, que pierde el estado de los paneles. Si molesta, el core tendría que resolver cada nombre con una función y tener setters para lo demás. |
-| T-44 | El componente de un panel no recibe su tamaño (decisión 9 del adaptador). Quien lo necesite en JavaScript y no en CSS, por ejemplo para un canvas, tiene que medirlo con su propio `ResizeObserver`. Valorar un hook `usePanelSize` que solo vuelva a pintar a quien lo pida. |
-| T-45 | No hay modo controlado: el layout no se puede pasar como una prop que manda. Para tenerlo en un almacén externo o en la URL se usa `onLayoutChange` para guardar y `dock.fromJSON` para cargar. Valorar si hace falta algo más. |
-| T-46 | El render en servidor está probado con `renderToString`: `<Dock>` pinta su contenedor vacío. No están probadas la hidratación ni un framework real, como Next.js. |
+| T-99 | Las props `header` y `labels` de `<Dock>` solo se leen al montar, igual que las opciones del core: cambiarlas pide repintar todas las cabeceras, y el core no tiene con qué. Para darles otro valor hay que montar el dock de nuevo, con otra `key`. |
+| T-100 | Una cabecera propia cuyo nombre se registra tarde, en `headers`, no repinta sola los grupos que la pedían: cada uno la coge en su siguiente cambio. Con los componentes de los paneles no pasa. Haría falta que el dock supiera repasar sus cabeceras a petición. |
+| T-101 | El adaptador no se ha probado dentro de un framework real con render en servidor, como Next.js: lo probado es `renderToString` y `hydrateRoot` en los tests. |
 
 ### Lo que el paso 10 dejó fuera
 
@@ -250,6 +269,10 @@ Lo que dejó abierto el paso 10.4.
 
 | Id | Qué | Cuándo |
 | --- | --- | --- |
+| T-43 | `components` y `headers` de `createDock` aceptan una función que resuelve cada nombre cuando hace falta, y `<Dock>` la usa: un componente que llega tarde pinta los paneles que lo esperaban. Los mínimos de los grupos se cambian con `dock.minimumGroupWidth` y `dock.minimumGroupHeight`, y con sus props. Lo que sigue leyéndose al montar queda en T-99, y la cabecera que llega tarde, en T-100. | 21 de diciembre de 2026 |
+| T-44 | `usePanelSize()` da a un componente el tamaño de su panel, y solo lo vuelve a pintar a él. Lo da el core al colocar el panel, sin `ResizeObserver`. | 21 de diciembre de 2026 |
+| T-45 | La prop `layout` de `<Dock>`: el dock carga cada objeto nuevo que le llega, salvo que ya sea lo que enseña. Entre dos cambios manda el dock: no es un modo controlado en el que cada gesto espera a la prop, y se explica por qué en la decisión 14 del adaptador. | 21 de diciembre de 2026 |
+| T-46 | La hidratación está probada con `renderToString` y `hydrateRoot`: no hay diferencias que avisar y el dock se crea en el cliente. Un framework real queda en T-101. | 21 de diciembre de 2026 |
 | T-80 | `dock.updateWindow` con otras medidas mueve la ventana del navegador de una popout abierta y le cambia el tamaño (`moveTo`, `resizeTo`). Lo que el navegador haga con ello no se apunta de vuelta. Traerla al frente queda en T-97, y comprobar que se ha movido, en T-98. | 21 de diciembre de 2026 |
 | T-83 | El plugin `popout` repasa en su sondeo, cada medio segundo, las hojas que cambian sin avisar: los `<style>` que se rellenan con `insertRule` y las hojas adoptadas, también las que llegan o se van con la ventana abierta. | 21 de diciembre de 2026 |
 | T-84 | El sitio en el que pinta una popout recién abierta no se ve (`opacity: 0`) hasta que cargan sus hojas `<link>`, o fallan, o pasa segundo y medio. | 21 de diciembre de 2026 |

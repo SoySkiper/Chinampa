@@ -1026,13 +1026,13 @@ dock.use(dockRight);
 | Opción | Qué hace | Por defecto |
 | --- | --- | --- |
 | `layout` | Layout inicial. | Vacío |
-| `components` | Componentes de los paneles, por nombre. | `{}` |
+| `components` | Componentes de los paneles, por nombre: un objeto, o una función `(nombre) => componente` que se consulta cada vez que hace falta uno. | `{}` |
 | `header` | Cabecera de los grupos que no piden otra. | `'tabs'` |
-| `headers` | Cabeceras propias, por nombre. | `{}` |
+| `headers` | Cabeceras propias, por nombre: un objeto o una función, igual que `components`. | `{}` |
 | `locked` | Impide arrastrar los sashes. También es `dock.locked`. | `false` |
 | `dragAndDrop` | Permite arrastrar paneles y grupos. También es `dock.dragAndDrop`. | `true` |
 | `canDrop` | Decide dónde se puede soltar lo que se arrastra. | En cualquier sitio |
-| `minimumGroupWidth`, `minimumGroupHeight` | Tamaño mínimo de los grupos que no traen el suyo, en píxeles. | `100`, `80` |
+| `minimumGroupWidth`, `minimumGroupHeight` | Tamaño mínimo de los grupos que no traen el suyo, en píxeles. También son `dock.minimumGroupWidth` y `dock.minimumGroupHeight`: al cambiarlos, el layout y las ventanas se ajustan al momento. | `100`, `80` |
 | `labels` | Textos del dock: `close`, lo que dice el botón de cerrar una pestaña; `resize`, el nombre de los sashes para un lector de pantalla; `tabs`, el de la lista con todas las pestañas de un grupo, y `window`, el de cada ventana que flota. Los que falten se quedan como están. | `{ close: 'Cerrar', resize: 'Cambiar tamaño', tabs: 'Pestañas', window: 'Ventana' }` |
 | `plugins` | [Plugins](#plugins) que se instalan al crear el dock, en orden. | Ninguno |
 | `className` | Clases CSS adicionales para el elemento raíz. | Ninguna |
@@ -1372,13 +1372,14 @@ export function App() {
 | --- | --- | --- |
 | `className`, `style` | Clases y estilos del contenedor. `style` también sirve para las variables `--dock-*`. | Sí |
 | `defaultLayout` | Layout inicial: guardado o escrito a mano. | No |
-| `components` | Componentes de los paneles, por el nombre que cada panel lleva en `component`. | El componente de cada nombre, sí; los nombres, no |
-| `headers` | Cabeceras propias, por nombre: un componente, o `{ component, swap }`. | Igual que `components`; `swap`, sí |
+| `layout` | Layout que el dock tiene que enseñar: al montar hace de `defaultLayout`, y después el dock carga cada objeto nuevo que le llega. Ver [El layout como prop](#el-layout-como-prop). | Sí |
+| `components` | Componentes de los paneles, por el nombre que cada panel lleva en `component`. | Sí, también los nombres: un panel que esperaba el suyo se pinta en cuanto llega |
+| `headers` | Cabeceras propias, por nombre: un componente, o `{ component, swap }`. | Sí. Un nombre nuevo llega a cada grupo que lo pedía en su siguiente cambio |
 | `header` | Cabecera de los grupos que no piden otra: `tabs`, `none` o una de `headers`. | No |
 | `locked` | Impide arrastrar los sashes. | Sí |
 | `dragAndDrop` | Permite arrastrar paneles y grupos. Por defecto, `true`. | Sí |
 | `canDrop` | Decide [dónde se puede soltar](#arrastrar-y-soltar) lo que se arrastra. | Sí |
-| `minimumGroupWidth`, `minimumGroupHeight` | Tamaño mínimo de los grupos que no traen el suyo. | No |
+| `minimumGroupWidth`, `minimumGroupHeight` | Tamaño mínimo de los grupos que no traen el suyo. | Sí |
 | `labels` | Textos del dock. | No |
 | `plugins` | [Plugins](#plugins) del dock, como `floating()` de `@chinampa/core/floating`, `maximize()` de `@chinampa/core/maximize`, `keyboard()` de `@chinampa/core/keyboard` o `popout()` de `@chinampa/core/popout`. | No |
 | `onLayoutChange` | Ha cambiado algo del layout. Recibe `{ state, previous, command }`. | Sí |
@@ -1389,6 +1390,49 @@ export function App() {
 Lo que no se puede cambiar se lee al montar. Para darle otro valor hay que
 montar el dock de nuevo, con otra `key`: es otro dock, que empieza con su
 `defaultLayout` y monta sus paneles de cero.
+
+### El layout como prop
+
+Para llevar el layout en un almacén, en la URL o en el estado de quien
+monta el dock, `onLayoutChange` lo guarda y `layout` lo devuelve:
+
+```jsx
+function App() {
+  const [layout, setLayout] = useState(guardado);
+  const dock = useRef(null);
+
+  return (
+    <>
+      <button onClick={() => setLayout(porDefecto)}>Restablecer</button>
+      <Dock
+        ref={dock}
+        components={COMPONENTS}
+        layout={layout}
+        onLayoutChange={() => setLayout(dock.current.toJSON())}
+      />
+    </>
+  );
+}
+```
+
+- El dock carga el layout cuando la prop pasa a ser **otro objeto** y lo que
+  trae no es lo que ya enseña. Devolverle lo que acaba de decir no hace
+  nada: ni carga, ni avisa otra vez.
+- Cargar un layout conserva los paneles que siguen en él: sus componentes
+  no se desmontan.
+- Entre un cambio de la prop y el siguiente manda el dock. Lo que hace el
+  usuario se ve al momento, sin esperar a que la prop lo confirme, y
+  `onLayoutChange` no puede vetarlo: para eso está `canDrop`.
+- Un layout que no vale no se carga: el dock sigue como estaba y el error
+  llega a `onError`.
+- Si pasas las dos, al montar gana `layout`.
+
+### Render en servidor
+
+En el servidor, `<Dock>` pinta su contenedor vacío, con su `className` y su
+`style`. El dock se crea en el navegador, al hidratar: React no encuentra
+diferencias que avisar, y los paneles aparecen en el primer fotograma del
+cliente. Lo que un panel pinta no sale en el HTML del servidor.
 
 ### Componentes de panel y de cabecera
 
@@ -1451,6 +1495,7 @@ const HEADERS = { camera: { component: CabeceraCamara, swap: true } };
 | `useActivePanel(dock?)` | El panel activo. |
 | `useBusEvent(topic, listener, dock?)` | Escucha los avisos de un tema del bus mientras el componente está montado. |
 | `useBusHandler(topic, handler, dock?)` | Atiende las peticiones de un tema del bus mientras el componente está montado. |
+| `usePanelSize()` | `{ width, height }`: el tamaño en píxeles del panel en el que está el componente. Solo dentro de un panel. |
 
 Dentro de un panel o de una cabecera, los hooks usan su dock. Fuera, como en
 una barra de herramientas, hay que pasarles el que entrega la `ref`; mientras
@@ -1501,6 +1546,20 @@ function Formulario() {
   return <output>{point ? `${point.lat}, ${point.lng}` : 'Elige un punto en el mapa'}</output>;
 }
 ```
+
+Un panel llena su hueco con CSS, y casi nunca necesita saber cuánto mide.
+Para lo que sí, como dar medidas a un canvas, está `usePanelSize`, que solo
+vuelve a pintar al componente que lo usa:
+
+```jsx
+function Grafica() {
+  const { width, height } = usePanelSize();
+  return <canvas width={width} height={height} />;
+}
+```
+
+Es `{ width: 0, height: 0 }` hasta que el panel se ve por primera vez, y
+detrás de otra pestaña conserva el último tamaño que tuvo.
 
 ## Personalización visual
 

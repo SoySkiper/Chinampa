@@ -371,9 +371,10 @@ El adaptador está en `packages/react/src`: `dock.js` es el componente,
 
 1. **El adaptador no reimplementa nada.** `<Dock>` crea el dock con
    `createDock` y lo entrega tal cual por la `ref`: no hay una API paralela ni
-   una copia del layout en el estado de React. El layout no es una prop
-   controlada. Manda el modelo del core; `defaultLayout` solo lo inicia, y
-   React se entera de los cambios con los eventos y los hooks.
+   una copia del layout en el estado de React. Manda el modelo del core;
+   `defaultLayout` solo lo inicia, y React se entera de los cambios con los
+   eventos y los hooks. La prop `layout` no lo contradice: ver la
+   decisión 14.
 2. **Los renderers del adaptador no pintan: apuntan su sitio.** El core pinta
    en mitad de un comando, fuera de React, y necesita el elemento en ese
    momento. Cada renderer que le da el adaptador crea un elemento vacío
@@ -392,9 +393,10 @@ El adaptador está en `packages/react/src`: `dock.js` es el componente,
    `canDrop`, `onError` y los callbacks de los eventos se leen de una
    referencia que se pone al día en cada pintado; el core recibe funciones
    que no cambian. `locked` y `dragAndDrop` se aplican con los setters del
-   dock. Lo que el core solo lee al crearse (el layout inicial, los nombres
-   de los componentes y de las cabeceras, `header`, los mínimos y `labels`)
-   se lee al montar: no se añaden setters al core solo para el adaptador.
+   dock, igual que los mínimos de los grupos. Los componentes y las
+   cabeceras se resuelven por nombre cada vez que hacen falta (decisión
+   13). Lo que el core solo lee al crearse (el layout inicial, `header`,
+   `labels` y los plugins) se lee al montar.
 6. **El dock se crea en un efecto de layout**, y `<Dock>` vuelve a pintar
    desde ahí: el dock y el contenido de sus paneles aparecen en el mismo
    fotograma. La `ref` se rellena en ese efecto, antes de que corran los de
@@ -408,7 +410,8 @@ El adaptador está en `packages/react/src`: `dock.js` es el componente,
    vuelve a pintar si lo que se selecciona cambia.
 9. **Un panel no recibe su tamaño como prop.** Cambia con cada movimiento de
    un sash y volvería a pintar el componente otras tantas veces. El
-   componente llena su hueco con CSS.
+   componente llena su hueco con CSS, y el que necesita las medidas las
+   pide con `usePanelSize` (decisión 15).
 10. **Sin JSX ni CSS propios.** El código usa `createElement`: unos pocos
     elementos no justifican otro paso en el build. La única regla de CSS que
     necesita, `.dock-host`, está en el tema del core y servirá a otros
@@ -416,8 +419,46 @@ El adaptador está en `packages/react/src`: `dock.js` es el componente,
 11. **`document` global, una vez.** La regla de no usarlo es del core. El
     adaptador lo consulta al cargarse, solo para saber si está en un
     servidor, donde `useLayoutEffect` no tiene sentido.
-12. **React y el core son `peerDependencies`.** El paquete pesa 2,2 KB gzip,
-    con un presupuesto de 3. Funciona con React 18 y 19.
+12. **React y el core son `peerDependencies`.** El paquete pesa 2,55 KB
+    gzip, con un presupuesto de 3. Funciona con React 18 y 19.
+13. **Los nombres se resuelven tarde, y en el core.** `components` y
+    `headers` de `createDock` son un `Registry`: un objeto, o una función
+    `(nombre) => fábrica` que el core consulta cada vez que necesita una
+    (`lookup`, en `group-view.js`), dentro de `safely`. El adaptador le da
+    funciones: la de los paneles vale para cualquier nombre, porque solo
+    apunta un sitio y es `<Dock>` quien busca el componente al pintar; la
+    de las cabeceras lee los `headers` del último pintado. Así un
+    componente que llega tarde pinta los paneles que esperaban, sin montar
+    el dock de nuevo. Una cabecera que llega tarde no repinta sola: el
+    grupo la coge en su siguiente cambio, que es cuando el core vuelve a
+    mirar qué cabecera le toca. Los mínimos de los grupos tienen setters
+    en el dock (`dock.minimumGroupWidth`, `dock.minimumGroupHeight`), que
+    sirven también sin React: repasan la rejilla y las ventanas
+    (`WindowLayer.refresh`). `header` y `labels` siguen leyéndose al
+    crear el dock: cambiarlos obligaría a repintar todas las cabeceras.
+14. **`layout` es una prop que se carga, no una copia que manda.** El dock
+    carga el layout cuando la prop pasa a ser otro objeto, con
+    `fromJSON`, que conserva los paneles que siguen. Antes compara su
+    JSON con el de `dock.toJSON()`: lo normal es que la prop traiga de
+    vuelta lo que el dock acaba de decir en `onLayoutChange`, y cargarlo
+    sería otro cambio y otro aviso, sin fin. Entre dos cambios de la prop
+    manda el modelo. Un modo controlado de verdad, en el que cada gesto
+    espera a que la prop lo confirme, pediría parar los comandos del core
+    a mitad de un arrastre y volver a pintar el layout entero en cada
+    movimiento de un sash: no se hace. Quien quiera vetar algo tiene
+    `canDrop`.
+15. **El tamaño de un panel va en su propio almacén.** Cada sitio de panel
+    lleva un `SizeStore`, que el renderer pone al día en `layout()`, y
+    `PanelSlot` lo da por contexto. `usePanelSize` lo lee con
+    `useSyncExternalStore`: solo se vuelve a pintar el componente que lo
+    usa, y la lista de sitios, que es lo que pinta `<Dock>`, no cambia al
+    mover un sash. No hay un `ResizeObserver`: el core ya sabe el tamaño
+    y lo da en el mismo fotograma en que coloca el panel.
+16. **La hidratación no tiene nada que casar.** En el servidor `<Dock>`
+    pinta su contenedor vacío, y en el cliente el primer pintado es
+    igual: el dock se crea en el efecto de layout y los paneles llegan
+    por portales, que React no hidrata. Está probado con `renderToString`
+    y `hydrateRoot`, sin avisos de diferencias.
 
 ## Decisiones de las ventanas y los plugins
 
