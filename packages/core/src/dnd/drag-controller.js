@@ -113,6 +113,11 @@ import { edgeAt, slotAt, zoneAt } from './drop-zones.js';
  * @property {(candidate: DropCandidate) => boolean} [canDrop] Con `false`,
  *   ese destino no admite soltar. Se consulta cuando cambia el destino, no
  *   con cada movimiento del puntero.
+ * @property {(source: DragSource) => void} [onStart] La pulsación ha pasado a
+ *   ser un arrastre.
+ * @property {(source: DragSource, command: LayoutCommand | undefined) => void} [onEnd]
+ *   El arrastre ha terminado: con el comando que se ha despachado, ya
+ *   aplicado, o sin él si se ha cancelado o se ha soltado donde no se puede.
  */
 
 /**
@@ -519,7 +524,9 @@ export class DragController {
     this.#ghost.className = 'dock-drag-ghost';
     this.#ghost.textContent = this.#titleOf(session.source);
     element.append(this.#overlay, this.#ghost);
-    return true;
+    this.#host.onStart?.(session.source);
+    // Quien lo oye puede haberlo cancelado.
+    return this.#session === session;
   }
 
   /**
@@ -861,8 +868,13 @@ export class DragController {
     return ask && this.#host.canDrop && !this.#host.canDrop({ source, command }) ? null : next;
   }
 
-  /** Recoge el arrastre: suelta el puntero y quita del DOM lo que se enseñaba. */
-  #end() {
+  /**
+   * Recoge el arrastre: suelta el puntero y quita del DOM lo que se enseñaba.
+   *
+   * @param {LayoutCommand} [command] Comando que se despacha al soltar. Sin
+   *   él, el arrastre se cancela.
+   */
+  #end(command) {
     const session = this.#session;
     if (!session) return;
     this.#session = null;
@@ -884,6 +896,13 @@ export class DragController {
     this.#overlay = null;
     this.#ghost?.remove();
     this.#ghost = null;
+
+    // Con todo recogido: el comando vuelve a pintar el dock.
+    try {
+      if (command) this.#host.model.dispatch(command);
+    } finally {
+      this.#host.onEnd?.(session.source, command);
+    }
   }
 
   /**
@@ -934,9 +953,7 @@ export class DragController {
       command = session.drop?.command;
     }
 
-    // Primero se recoge todo: el comando vuelve a pintar el dock.
-    this.#end();
-    if (command) this.#host.model.dispatch(command);
+    this.#end(command);
   };
 
   /** @param {PointerEvent} event */

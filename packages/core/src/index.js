@@ -28,12 +28,16 @@ export { Splitview } from './splitview/splitview.js';
 /** @typedef {import('./bus/message-bus.js').RequestContext} RequestContext */
 /** @typedef {import('./bus/message-bus.js').RequestMap} RequestMap */
 /** @typedef {import('./bus/message-bus.js').RequestOptions} RequestOptions */
+/** @typedef {import('./dock/dock.js').ActiveGroupEvent} ActiveGroupEvent */
 /** @typedef {import('./dock/dock.js').ActivePanelEvent} ActivePanelEvent */
 /** @typedef {import('./dock/dock.js').AddPanelOptions} AddPanelOptions */
 /** @typedef {import('./dock/dock.js').Dock} Dock */
 /** @typedef {import('./dock/dock.js').DockLabels} DockLabels */
 /** @typedef {import('./dock/dock.js').DockOptions} DockOptions */
 /** @typedef {import('./dock/dock.js').DockPlugin} DockPlugin */
+/** @typedef {import('./dock/dock.js').DragEndEvent} DragEndEvent */
+/** @typedef {import('./dock/dock.js').DragStartEvent} DragStartEvent */
+/** @typedef {import('./dock/dock.js').GroupEvent} GroupEvent */
 /** @typedef {import('./dock/dock.js').HostedWindow} HostedWindow */
 /** @typedef {import('./dock/dock.js').PanelEvent} PanelEvent */
 /** @typedef {import('./dock/dock.js').PluginContext} PluginContext */

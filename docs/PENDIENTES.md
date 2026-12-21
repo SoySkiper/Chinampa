@@ -126,7 +126,6 @@ partes.
 | T-27 | Con muchas pestañas, encogen hasta 48 px y las que no caben quedan recortadas: no hay desplazamiento ni menú con las que no se ven. |
 | T-33 | Un grupo con pestañas se arrastra por el hueco libre de su tira. Si las pestañas la llenan, no hay de dónde cogerlo. Se resuelve junto con T-27, o con un asa de grupo. |
 | T-78 | No se puede arrastrar de un dock a otro: cada dock solo conoce sus raíces, y lo que se suelta sobre otro dock de la misma página se cancela. Haría falta que dos docks compartieran el arrastre, o que un destino de fuera recibiera el panel como datos. |
-| T-31 | El arrastre no avisa de que empieza, termina o se cancela. Vetar un destino se puede con `canDrop`; cambiarlo por otro, desde un plugin con `addDropResolver`, y recoger lo que se suelta fuera de todo, con su opción `outside`. Faltan los eventos, si una aplicación los pide: por ejemplo, para resaltar una papelera mientras se arrastra. |
 | T-04 | Probar cada reproductor de cámara (`<video>`, WebRTC, HLS, iframe) en los dos casos que quedan: oculto con `display: none` al cambiar de pestaña (el renderer recibe `setVisible`) y al pasar a una ventana popout, que cambia el nodo de documento. Ahí un iframe se recarga seguro, y lo demás depende del reproductor: el renderer recibe `setDocument` para volver a arrancar lo que haga falta. Dentro del dock ya no cambia de padre. |
 | T-10 | Transporte `BroadcastChannel` para que el bus cruce páginas cargadas por separado. Las ventanas popout no lo han necesitado: sus paneles se ejecutan en la página y comparten el bus. |
 
@@ -207,6 +206,7 @@ Lo que dejó abierto el paso 10.4.
 
 | Id | Qué | Cuándo |
 | --- | --- | --- |
+| T-31 | El dock avisa del arrastre con `onDidStartDrag` (`{ source }`) y `onDidEndDrag` (`{ source, command }`, sin `command` si se cancela o se suelta donde no se puede). Con ellos una aplicación resalta su papelera mientras dura y recoge lo que se suelta en ella. | 20 de diciembre de 2026 |
 | T-20 | Los comandos de un mismo gesto se despachan con el mismo número (`model.createGesture()` y `model.dispatch(command, gesture)`), que llega a `onDidChange` en `gesture`: quien deshace los cuenta como un paso. El grid lo hace al arrastrar un sash. No hay principio ni final que marcar, así que un gesto que se queda a medias no deja nada abierto. | 20 de diciembre de 2026 |
 | T-52 | Mover una ventana flotante, o tirar de una de sus asas, despacha todos sus `updateWindow` con el mismo gesto. Ver T-20. | 20 de diciembre de 2026 |
 | T-89 | Lo que el plugin `popout` apunta mientras el usuario mueve una ventana, sondeo tras sondeo, va con el mismo gesto hasta que la ventana se queda quieta. Ver T-20. El sondeo cada medio segundo sigue: no hay evento que avise de que una ventana se ha movido. | 20 de diciembre de 2026 |

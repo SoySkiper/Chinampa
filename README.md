@@ -200,7 +200,9 @@ layout en ese momento. Para cambiarlos se usan los métodos.
 | `onDidAddGroup` | Aparece un grupo, en el layout principal o en una ventana. | `{ group }` |
 | `onDidRemoveGroup` | Desaparece un grupo: se queda sin paneles o se funde con otro. Moverlo no lo quita. | `{ group }` |
 | `onDidActiveGroupChange` | El foco pasa a otro grupo. | `{ group, previous }` |
-| `onDidLayoutChange` | Cambia cualquier cosa del layout. Es el momento de guardarlo. | `{ state, previous, command }` |
+| `onDidStartDrag` | Una pulsación pasa a ser un [arrastre](#arrastrar-y-soltar). | `{ source }` |
+| `onDidEndDrag` | El arrastre termina, soltado o cancelado. | `{ source, command }` |
+| `onDidLayoutChange` | Cambia cualquier cosa del layout. Es el momento de guardarlo. | `{ state, previous, command, gesture }` |
 
 ```js
 const subscription = dock.onDidActivePanelChange(({ panel, previous }) => {
@@ -435,6 +437,24 @@ const dock = createDock(container, {
   así que puede hacer sus cuentas sin miedo. Si lanza, el error va a `onError`
   y ese destino queda vetado.
 - Solo afecta al arrastre: los métodos del dock no la consultan.
+
+El dock avisa de cuándo empieza y cuándo termina un arrastre, por ejemplo
+para resaltar una papelera mientras dura:
+
+```js
+dock.onDidStartDrag(({ source }) => trash.classList.toggle('armed', 'panelId' in source));
+dock.onDidEndDrag(({ source, command }) => {
+  trash.classList.remove('armed');
+  // Sin `command`, se ha cancelado o se ha soltado donde no se puede.
+  if (!command && 'panelId' in source && trash.matches(':hover')) dock.removePanel(source.panelId);
+});
+```
+
+- `onDidStartDrag` se emite cuando la pulsación pasa a ser un arrastre, no al
+  pulsar.
+- `onDidEndDrag` se emite siempre que el arrastre termina. Si se ha soltado en
+  un destino, `command` es el comando que se ha aplicado, y llega después de
+  los eventos de ese cambio.
 
 ### Ventanas flotantes
 

@@ -182,6 +182,20 @@ import { WindowLayer } from './window-layer.js';
  */
 
 /**
+ * @typedef {Object} DragStartEvent
+ * @property {DragSource} source Lo que se arrastra: un panel, un grupo o un
+ *   panel nuevo.
+ */
+
+/**
+ * @typedef {Object} DragEndEvent
+ * @property {DragSource} source Lo que se arrastraba.
+ * @property {LayoutCommand | undefined} command Comando con el que se ha
+ *   soltado, ya aplicado. Falta si el arrastre se ha cancelado o se ha
+ *   soltado donde no se puede.
+ */
+
+/**
  * @typedef {Object} ActiveGroupEvent
  * @property {GroupNode | undefined} group Grupo que recibe el foco. Falta si
  *   el dock se ha quedado vacío.
@@ -311,6 +325,12 @@ import { WindowLayer } from './window-layer.js';
  *   después del aviso de los paneles que salen con él.
  * @property {Subscribe<ActiveGroupEvent>} onDidActiveGroupChange El foco ha
  *   pasado a otro grupo.
+ * @property {Subscribe<DragStartEvent>} onDidStartDrag Una pulsación ha
+ *   pasado a ser un arrastre: es el momento de resaltar dónde se puede
+ *   soltar fuera del dock, como una papelera.
+ * @property {Subscribe<DragEndEvent>} onDidEndDrag El arrastre ha terminado,
+ *   se haya soltado o se haya cancelado. Si cambia el layout, se emite
+ *   después de los eventos de ese cambio.
  * @property {Subscribe<LayoutChange>} onDidLayoutChange Ha cambiado algo del
  *   layout: es el momento de guardarlo. Se emite después de los otros eventos
  *   del mismo cambio.
@@ -411,6 +431,10 @@ export function createDock(container, options = {}) {
   const onDidRemoveGroup = disposables.add(new Emitter({ onListenerError: onError }));
   /** @type {Emitter<ActiveGroupEvent>} */
   const onDidActiveGroupChange = disposables.add(new Emitter({ onListenerError: onError }));
+  /** @type {Emitter<DragStartEvent>} */
+  const onDidStartDrag = disposables.add(new Emitter({ onListenerError: onError }));
+  /** @type {Emitter<DragEndEvent>} */
+  const onDidEndDrag = disposables.add(new Emitter({ onListenerError: onError }));
   /** @type {Emitter<LayoutChange>} */
   const onDidLayoutChange = disposables.add(new Emitter({ onListenerError: onError }));
 
@@ -443,6 +467,8 @@ export function createDock(container, options = {}) {
       getGroupView: (groupId) => views.get(groupId),
       // Si falla, no se puede soltar: es lo que menos sorprende.
       canDrop: canDrop && ((candidate) => safely(() => canDrop(candidate), onError) === true),
+      onStart: (source) => onDidStartDrag.emit({ source }),
+      onEnd: (source, command) => onDidEndDrag.emit({ source, command }),
     }),
   );
   drag.enabled = options.dragAndDrop ?? true;
@@ -535,6 +561,8 @@ export function createDock(container, options = {}) {
     onDidAddGroup: onDidAddGroup.on,
     onDidRemoveGroup: onDidRemoveGroup.on,
     onDidActiveGroupChange: onDidActiveGroupChange.on,
+    onDidStartDrag: onDidStartDrag.on,
+    onDidEndDrag: onDidEndDrag.on,
     onDidLayoutChange: onDidLayoutChange.on,
     use: (plugin) => {
       const installed = safely(() => plugin(context), onError);

@@ -690,6 +690,66 @@ describe('createDock', () => {
     });
   });
 
+  describe('eventos del arrastre', () => {
+    /** @param {Dock} dock */
+    const record = (dock) => {
+      /** @type {unknown[]} */
+      const log = [];
+      dock.onDidStartDrag(({ source }) => log.push(['start', source]));
+      dock.onDidEndDrag(({ source, command }) => log.push(['end', source, command?.type, sketch(dock.model.state)]));
+      return log;
+    };
+
+    it('avisa de que empieza cuando la pulsación pasa a ser un arrastre, y de que termina al soltar', () => {
+      const { dock } = setup();
+      const log = record(dock);
+
+      pointer(tab(dock, 'lista'), 'pointerdown', { clientX: 0, clientY: 0 });
+      expect(log).toEqual([]);
+      pointer(document.body, 'pointermove', { clientX: 550, clientY: 300, buttons: 1 });
+      expect(log).toEqual([['start', { panelId: 'lista' }]]);
+      pointer(document.body, 'pointerup', { clientX: 550, clientY: 300 });
+
+      // El evento llega con el comando ya aplicado.
+      expect(log[1]).toEqual(['end', { panelId: 'lista' }, 'movePanel', 'H[(mapa*) >(camara lista*)]']);
+      expect(log).toHaveLength(2);
+    });
+
+    it('si se cancela, termina sin comando', () => {
+      const { dock } = setup();
+      const log = record(dock);
+
+      dragTo(tab(dock, 'lista'), [550, 300], { drop: false });
+      dock.dragAndDrop = false;
+
+      expect(log[1]).toEqual(['end', { panelId: 'lista' }, undefined, 'H[>(mapa lista*) (camara*)]']);
+    });
+
+    it('una pulsación que no llega a arrastre no avisa de nada', () => {
+      const { dock } = setup();
+      const log = record(dock);
+
+      pointer(tab(dock, 'lista'), 'pointerdown', { clientX: 0, clientY: 0 });
+      pointer(document.body, 'pointerup', { clientX: 0, clientY: 0 });
+
+      expect(log).toEqual([]);
+    });
+
+    it('quien oye que empieza puede cancelarlo', () => {
+      const { dock } = setup();
+      const log = record(dock);
+      dock.onDidStartDrag(() => {
+        dock.dragAndDrop = false;
+      });
+
+      dragTo(tab(dock, 'lista'), [550, 300]);
+
+      expect(log.map((entry) => /** @type {unknown[]} */ (entry)[0])).toEqual(['start', 'end']);
+      expect(sketch(dock.model.state)).toBe('H[>(mapa lista*) (camara*)]');
+      expect(dock.element.querySelector('.dock-drop-overlay')).toBeNull();
+    });
+  });
+
   describe('mover sin recargar', () => {
     it('al pasar un panel a otro grupo, su contenido sigue siendo el mismo nodo en el mismo sitio del DOM', () => {
       const { dock, content, texto } = setup();
