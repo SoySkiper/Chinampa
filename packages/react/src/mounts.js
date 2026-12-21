@@ -14,6 +14,14 @@
  * @property {boolean} visible
  * @property {Document} ownerDocument Documento en el que está `element`:
  *   cambia si el panel sale a una ventana popout o vuelve de ella.
+ * @property {SizeStore} size Tamaño del panel. Es el mismo objeto mientras el
+ *   sitio exista: cambiarlo no cambia la lista de sitios.
+ */
+
+/**
+ * @typedef {Object} PanelSize
+ * @property {number} width En píxeles. Es 0 mientras el panel no se ha visto.
+ * @property {number} height
  */
 
 /**
@@ -38,6 +46,47 @@
 
 /** @type {readonly Mount[]} */
 const NO_MOUNTS = Object.freeze([]);
+
+/** @type {PanelSize} */
+export const NO_SIZE = Object.freeze({ width: 0, height: 0 });
+
+/**
+ * Tamaño de un panel, para el componente que lo pida con `usePanelSize`.
+ *
+ * Va aparte de la lista de sitios: un panel cambia de tamaño con cada
+ * movimiento de un sash, y así solo se vuelve a pintar quien lo lee.
+ */
+export class SizeStore {
+  /** @type {PanelSize} */
+  #size = NO_SIZE;
+  /** @type {Set<() => void>} */
+  #listeners = new Set();
+
+  /**
+   * @param {() => void} listener
+   * @returns {() => void} Retira el listener.
+   */
+  subscribe = (listener) => {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  };
+
+  /** @returns {PanelSize} El mismo objeto mientras el tamaño no cambie. */
+  get = () => this.#size;
+
+  /**
+   * @param {number} width
+   * @param {number} height
+   */
+  set(width, height) {
+    if (width === this.#size.width && height === this.#size.height) return;
+
+    this.#size = Object.freeze({ width, height });
+    for (const listener of [...this.#listeners]) listener();
+  }
+}
 
 /**
  * Lo que el dock tiene montado y React tiene que pintar.

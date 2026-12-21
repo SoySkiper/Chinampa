@@ -4,7 +4,7 @@ import { keyboard } from '@chinampa/core/keyboard';
 import { maximize } from '@chinampa/core/maximize';
 import { popout } from '@chinampa/core/popout';
 import '@chinampa/core/styles.css';
-import { Dock, useActivePanel, useBusEvent, useDock, useLayoutState } from '@chinampa/react';
+import { Dock, useActivePanel, useBusEvent, useDock, useLayoutState, usePanelSize } from '@chinampa/react';
 import { StrictMode, createContext, useContext, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -97,11 +97,15 @@ function Contador({ panel, visible, ownerDocument }) {
 /** Puntos que "elige" el mapa, uno detrás de otro. */
 const PUNTOS = ['Av. Insurgentes Sur 1602', 'Calz. de Tlalpan 3465', 'Eje Central 13'];
 
-/** El mapa avisa por el bus del punto elegido: no sabe quién lo escucha. */
+/**
+ * El mapa avisa por el bus del punto elegido: no sabe quién lo escucha. Y
+ * lee su tamaño, como haría para dárselo a un canvas.
+ */
 function Mapa() {
   const dock = useDock();
   const [picks, setPicks] = useState(0);
   const tema = useContext(Tema);
+  const { width, height } = usePanelSize();
 
   const pick = () => {
     dock.bus.emit('mapa:punto', { direccion: PUNTOS[picks % PUNTOS.length] });
@@ -114,6 +118,9 @@ function Mapa() {
         Elegir un punto en el mapa
       </button>
       <span className="demo-note">Puntos elegidos: {picks}</span>
+      <span className="demo-note" data-testid="size">
+        {width} × {height}
+      </span>
     </div>
   );
 }

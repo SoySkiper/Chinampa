@@ -13,8 +13,8 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { DockContext } from './context.js';
-import { MountStore } from './mounts.js';
+import { DockContext, PanelSizeContext } from './context.js';
+import { MountStore, SizeStore } from './mounts.js';
 
 /** @typedef {import('@chinampa/core').ActivePanelEvent} ActivePanelEvent */
 /** @typedef {import('@chinampa/core').DockLabels} DockLabels */
@@ -86,13 +86,22 @@ import { MountStore } from './mounts.js';
  *   También sirve para las variables `--dock-*`.
  * @property {LayoutInput} [defaultLayout] Layout con el que empieza el dock.
  *   Solo se lee al montar: después manda el dock, y se cambia con sus métodos.
+ * @property {LayoutInput} [layout] Layout que el dock tiene que enseñar. Al
+ *   montar hace de `defaultLayout`, y cada vez que la prop pasa a ser otro
+ *   objeto el dock lo carga, salvo que ya sea el que tiene. Es para llevar
+ *   el layout en un almacén o en la URL: `onLayoutChange` guarda
+ *   `dock.toJSON()` y la prop lo devuelve. Entre un cambio de la prop y el
+ *   siguiente sigue mandando el dock: lo que hace el usuario no espera a
+ *   que la prop lo confirme.
  * @property {Readonly<Record<string, PanelComponent>>} [components]
  *   Componentes de los paneles, por el nombre que cada panel lleva en
- *   `component`. Los nombres se leen al montar; el componente de cada nombre
- *   se puede cambiar después.
+ *   `component`. Se pueden cambiar, quitar y añadir después: un panel cuyo
+ *   componente llega más tarde enseña su hueco hasta entonces.
  * @property {Readonly<Record<string, HeaderComponent | HeaderOptions>>} [headers]
  *   Cabeceras propias, por nombre. Un grupo la elige con su opción `header`.
- *   Como en `components`, los nombres se leen al montar.
+ *   Un nombre que se añade después vale para los grupos que la pidan desde
+ *   entonces: el que ya enseña sus pestañas porque no la encontró se queda
+ *   con ellas hasta su siguiente cambio.
  * @property {string} [header] Cabecera de los grupos que no piden otra:
  *   `tabs` (por defecto), `none` o el nombre de una de `headers`. Solo se lee
  *   al montar.
@@ -103,9 +112,9 @@ import { MountStore } from './mounts.js';
  *   puede soltar lo que se arrastra. Si no devuelve `true`, ese destino no
  *   admite soltar.
  * @property {number} [minimumGroupWidth] Ancho mínimo de un grupo, en
- *   píxeles. Solo se lee al montar.
- * @property {number} [minimumGroupHeight] Alto mínimo de un grupo. Solo se
- *   lee al montar.
+ *   píxeles. Por defecto, 100.
+ * @property {number} [minimumGroupHeight] Alto mínimo de un grupo. Por
+ *   defecto, 80.
  * @property {Partial<DockLabels>} [labels] Textos de la interfaz del dock.
  *   Solo se leen al montar.
  * @property {readonly DockPlugin[]} [plugins] Plugins del dock, como
@@ -232,7 +241,12 @@ const PanelSlot = memo(function PanelSlot(/** @type {PanelSlotProps} */ { mount,
   const missing = createElement('div', { className: 'dock-panel-missing' }, mount.name);
   const { panel, visible, ownerDocument } = mount;
   const content = component ? createElement(component, { panel, dock, visible, ownerDocument }) : missing;
-  return renderInto(content, missing, onError, mount.element);
+  return renderInto(
+    createElement(PanelSizeContext.Provider, { value: mount.size }, content),
+    missing,
+    onError,
+    mount.element,
+  );
 });
 
 /**
@@ -268,13 +282,16 @@ export const Dock = forwardRef(
    * @param {import('react').ForwardedRef<DockHandle>} ref
    */
   function Dock(props, ref) {
-    const { className, style, components, headers, locked, dragAndDrop } = props;
+    const { className, style, components, headers, locked, dragAndDrop, layout } = props;
+    const { minimumGroupWidth = 100, minimumGroupHeight = 80 } = props;
 
     const [store] = useState(() => new MountStore());
     const mounts = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
     const [dock, setDock] = useState(/** @type {DockHandle | null} */ (null));
     // El dock recién creado, antes de que React vuelva a pintar con él.
     const instance = useRef(/** @type {DockHandle | null} */ (null));
+    // El último valor de la prop `layout` que el dock ya ha cargado.
+    const loaded = useRef(/** @type {LayoutInput | undefined} */ (undefined));
     const container = useRef(/** @type {HTMLDivElement | null} */ (null));
 
     // Lo que el dock llama más tarde (callbacks, `canDrop`) usa siempre las
@@ -296,29 +313,35 @@ export const Dock = forwardRef(
       const initial = latest.current;
 
       // Cada renderer del core solo crea un sitio y lo apunta en el almacén:
-      // el componente lo pinta React, con las props de ese momento.
-      /** @type {Record<string, PanelFactory>} */
-      const panelFactories = {};
-      for (const name of Object.keys(initial.components ?? {})) {
-        panelFactories[name] = ({ panel, dock: owner }) => {
+      // el componente lo pinta React, con las props de ese momento. Por eso
+      // hay renderer para cualquier nombre: si su componente no está, el
+      // sitio enseña el hueco, y lo pinta en cuanto llegue.
+      /** @type {(name: string) => PanelFactory} */
+      const panelFactory =
+        (name) =>
+        ({ panel, dock: owner }) => {
           const host = createHost(owner);
           const { ownerDocument } = host;
-          const key = store.add({ kind: 'panel', name, element: host, panel, visible: false, ownerDocument });
+          const size = new SizeStore();
+          const key = store.add({ kind: 'panel', name, element: host, panel, visible: false, ownerDocument, size });
           return {
             element: host,
             update: (next) => store.update(key, { panel: next }),
+            layout: (width, height) => size.set(width, height),
             setVisible: (visible) => store.update(key, { visible }),
             // El portal sigue al elemento: React no desmonta el componente.
             setDocument: (next) => store.update(key, { ownerDocument: next }),
             dispose: () => store.remove(key),
           };
         };
-      }
 
-      /** @type {Record<string, HeaderFactory>} */
-      const headerFactories = {};
-      for (const name of Object.keys(initial.headers ?? {})) {
-        headerFactories[name] = ({ group, dock: owner }) => {
+      // Una cabecera que no está, en cambio, deja al grupo con sus pestañas:
+      // el core tiene que saber si el nombre existe.
+      /** @type {(name: string) => HeaderFactory | undefined} */
+      const headerFactory = (name) => {
+        if (!own(latest.current.headers, name)) return undefined;
+
+        return ({ group, dock: owner }) => {
           const host = createHost(owner);
           const key = store.add({ kind: 'header', name, element: host, group });
           return {
@@ -330,12 +353,13 @@ export const Dock = forwardRef(
             dispose: () => store.remove(key),
           };
         };
-      }
+      };
 
+      loaded.current = initial.layout;
       const created = createDock(element, {
-        layout: initial.defaultLayout,
-        components: panelFactories,
-        headers: headerFactories,
+        layout: initial.layout ?? initial.defaultLayout,
+        components: panelFactory,
+        headers: headerFactory,
         header: initial.header,
         locked: initial.locked,
         dragAndDrop: initial.dragAndDrop,
@@ -376,6 +400,27 @@ export const Dock = forwardRef(
     useIsomorphicLayoutEffect(() => {
       if (dock) dock.dragAndDrop = dragAndDrop ?? true;
     }, [dock, dragAndDrop]);
+
+    useIsomorphicLayoutEffect(() => {
+      if (dock && dock.minimumGroupWidth !== minimumGroupWidth) dock.minimumGroupWidth = minimumGroupWidth;
+      if (dock && dock.minimumGroupHeight !== minimumGroupHeight) dock.minimumGroupHeight = minimumGroupHeight;
+    }, [dock, minimumGroupWidth, minimumGroupHeight]);
+
+    useIsomorphicLayoutEffect(() => {
+      if (!dock || layout === undefined || layout === loaded.current) return;
+
+      loaded.current = layout;
+      // Lo normal es que la prop traiga de vuelta lo que el dock acaba de
+      // decir en `onLayoutChange`: cargarlo otra vez sería otro cambio, y
+      // otro aviso, sin fin.
+      if (JSON.stringify(layout) === JSON.stringify(dock.toJSON())) return;
+      try {
+        dock.fromJSON(layout);
+      } catch (error) {
+        // Un layout que no vale no se lleva por delante la aplicación.
+        report(error);
+      }
+    }, [dock, layout, report]);
 
     return createElement(
       'div',

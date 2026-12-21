@@ -1,11 +1,13 @@
 import { EMPTY_LAYOUT, getActivePanel } from '@chinampa/core';
 import { useCallback, useContext, useEffect, useRef, useSyncExternalStore } from 'react';
-import { DockContext } from './context.js';
+import { DockContext, PanelSizeContext } from './context.js';
+import { NO_SIZE } from './mounts.js';
 
 /** @typedef {import('@chinampa/core').LayoutState} LayoutState */
 /** @typedef {import('@chinampa/core').PanelState} PanelState */
 /** @typedef {import('@chinampa/core').RequestContext} RequestContext */
 /** @typedef {import('./context.js').DockHandle} DockHandle */
+/** @typedef {import('./mounts.js').PanelSize} PanelSize */
 
 const NO_SUBSCRIPTION = () => {};
 
@@ -89,6 +91,24 @@ export function useLayoutState(select, dock) {
 export function useActivePanel(dock) {
   return useLayoutState(getActivePanel, dock);
 }
+
+/**
+ * Tamaño, en píxeles, del panel en el que está el componente, y lo vuelve a
+ * pintar cuando cambia: es para lo que no se puede resolver con CSS, como
+ * dar medidas a un canvas. Solo funciona dentro de un panel de `<Dock>`.
+ *
+ * Es `{ width: 0, height: 0 }` hasta que el panel se ve por primera vez, y
+ * mientras está detrás de otra pestaña conserva el último que tuvo.
+ *
+ * @returns {PanelSize} El mismo objeto mientras el tamaño no cambie.
+ */
+export function usePanelSize() {
+  const size = useContext(PanelSizeContext);
+  if (!size) throw new Error('`usePanelSize` solo funciona dentro de un panel de <Dock>');
+  return useSyncExternalStore(size.subscribe, size.get, getNoSize);
+}
+
+const getNoSize = () => NO_SIZE;
 
 /**
  * Función estable que llama siempre a la última que se le ha dado: quien se

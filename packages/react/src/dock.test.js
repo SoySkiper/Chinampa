@@ -10,10 +10,12 @@ import {
   useRef,
   useState,
 } from 'react';
+import { hydrateRoot } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { sketch } from '../../core/src/model/testing.js';
 import { Dock } from './dock.js';
-import { useDock } from './hooks.js';
+import { useDock, usePanelSize } from './hooks.js';
 import { Catch, Texto, cleanup, dragTo, mountDock, panelElement, pointer, render, tab, twoGroups } from './testing.js';
 
 /** @typedef {import('@chinampa/core').PluginContext} PluginContext */
@@ -659,5 +661,219 @@ describe('<Dock>', () => {
       expect(onError).toHaveBeenCalledWith(refused);
       expect(sketch(dock.model.state)).toBe('H[>(mapa lista*) (camara*)]');
     });
+  });
+});
+
+describe('<Dock>: lo que cambia después de montar', () => {
+  it('un componente que se registra más tarde pinta los paneles que enseñaban su hueco, sin montar el dock de nuevo', () => {
+    const { dock, update } = mountDock({ components: {} });
+    expect(panelElement('mapa')?.querySelector('.dock-panel-missing')?.textContent).toBe('texto');
+
+    update({ components: { texto: Texto } });
+
+    expect(panelElement('mapa')?.textContent).toBe('Mapa');
+    expect(panelElement('mapa')?.querySelector('.dock-panel-missing')).toBeNull();
+    expect(document.querySelector('.dock-root')).toBe(dock.element);
+  });
+
+  it('y el que se quita vuelve a enseñar su hueco', () => {
+    const { update } = mountDock();
+
+    update({ components: {} });
+
+    expect(panelElement('mapa')?.querySelector('.dock-panel-missing')?.textContent).toBe('texto');
+  });
+
+  it('una cabecera que se registra más tarde vale para los grupos que la pidan desde entonces', () => {
+    const { dock, update } = mountDock();
+
+    update({ headers: { titulos: Titulos } });
+    act(() => dock.updateGroup('der', { header: 'titulos' }));
+
+    expect(document.querySelector('.titulos')?.textContent).toBe('[Cámara 1]');
+  });
+
+  it('`minimumGroupWidth` y `minimumGroupHeight` se pueden cambiar', () => {
+    const { dock, update } = mountDock();
+    expect(dock.minimumSize).toEqual({ width: 200, height: 80 });
+
+    update({ minimumGroupWidth: 240, minimumGroupHeight: 120 });
+
+    expect(dock.minimumSize).toEqual({ width: 480, height: 120 });
+
+    // Al quitar la prop vuelven los de siempre.
+    update({ minimumGroupWidth: undefined, minimumGroupHeight: undefined });
+    expect(dock.minimumSize).toEqual({ width: 200, height: 80 });
+  });
+});
+
+describe('<Dock>: `usePanelSize`', () => {
+  /** Cuántas veces se ha pintado cada panel. @type {Record<string, number>} */
+  let paints = {};
+  function Medido(/** @type {PanelProps} */ { panel }) {
+    const { width, height } = usePanelSize();
+    paints[panel.id] = (paints[panel.id] ?? 0) + 1;
+    return h('p', { className: 'medido' }, `${width} × ${height}`);
+  }
+  function Fijo(/** @type {PanelProps} */ { panel }) {
+    paints[panel.id] = (paints[panel.id] ?? 0) + 1;
+    return h('p', null, panel.title);
+  }
+  const layout = () => {
+    const base = twoGroups();
+    return { ...base, root: JSON.parse(JSON.stringify(base.root).replace('"id":"mapa","component":"texto"', '"id":"mapa","component":"medido"')) };
+  };
+
+  it('da el tamaño del panel, y lo sigue', () => {
+    paints = {};
+    const { dock } = mountDock({ defaultLayout: layout(), components: { medido: Medido, texto: Fijo } });
+
+    expect(panelElement('mapa')?.textContent).toBe('300 × 600');
+
+    act(() => dock.layout(1000, 500));
+
+    expect(panelElement('mapa')?.textContent).toBe('375 × 500');
+  });
+
+  it('al cambiar de tamaño solo se vuelve a pintar quien lo lee', () => {
+    paints = {};
+    const { dock } = mountDock({ defaultLayout: layout(), components: { medido: Medido, texto: Fijo } });
+    const before = { ...paints };
+
+    act(() => dock.layout(1000, 500));
+
+    expect(paints.mapa).toBeGreaterThan(before.mapa);
+    expect(paints.camara).toBe(before.camara);
+  });
+
+  it('fuera de un panel avisa de que no puede', () => {
+    function Suelto() {
+      usePanelSize();
+      return null;
+    }
+    const onError = vi.fn();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    render(h(Catch, { onError }, h(Suelto)));
+
+    expect(onError).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: expect.stringContaining('usePanelSize') }),
+    );
+  });
+});
+
+describe('<Dock>: la prop `layout`', () => {
+  /** `(solo*)`. @returns {import('@chinampa/core').LayoutInput} */
+  const single = () => ({
+    version: 1,
+    root: { type: 'group', id: 'g', panels: [{ id: 'solo', component: 'texto', title: 'Solo' }] },
+  });
+
+  it('al montar es el layout con el que empieza el dock', () => {
+    const onLayoutChange = vi.fn();
+    const { dock } = mountDock({ defaultLayout: undefined, layout: single(), onLayoutChange });
+
+    expect(sketch(dock.model.state)).toBe('>(solo*)');
+    expect(onLayoutChange).not.toHaveBeenCalled();
+  });
+
+  it('cuando pasa a ser otro, el dock lo carga', () => {
+    const { dock, update } = mountDock({ defaultLayout: undefined, layout: single() });
+
+    update({ layout: twoGroups() });
+
+    expect(sketch(dock.model.state)).toBe('H[>(mapa* lista) (camara*)]');
+    expect(panelElement('mapa')?.textContent).toBe('Mapa');
+  });
+
+  it('el mismo objeto en otro pintado no carga nada', () => {
+    const onLayoutChange = vi.fn();
+    const layout = single();
+    const { dock, update } = mountDock({ defaultLayout: undefined, layout, onLayoutChange });
+    act(() => dock.addPanel({ id: 'otro', component: 'texto' }));
+    onLayoutChange.mockClear();
+
+    update({ layout, className: 'otra' });
+
+    expect(onLayoutChange).not.toHaveBeenCalled();
+    expect(dock.findPanel('otro')).toBeDefined();
+  });
+
+  it('lo que el dock dice en `onLayoutChange` puede volver por la prop sin que nada dé vueltas', () => {
+    const onLayoutChange = vi.fn();
+    /** @type {DockHandle | null} */
+    let handle = null;
+    function App() {
+      const ref = useRef(/** @type {DockHandle | null} */ (null));
+      const [layout, setLayout] = useState(/** @type {import('@chinampa/core').LayoutInput} */ (twoGroups()));
+      useEffect(() => {
+        handle = ref.current;
+      });
+      return h(Dock, {
+        ref,
+        layout,
+        components: { texto: Texto },
+        onLayoutChange: (change) => {
+          onLayoutChange(change);
+          if (ref.current) setLayout(ref.current.toJSON());
+        },
+      });
+    }
+    render(h(App));
+    const dock = /** @type {DockHandle} */ (/** @type {unknown} */ (handle));
+    act(() => dock.layout(800, 600));
+
+    act(() => dock.removePanel('lista'));
+
+    expect(onLayoutChange).toHaveBeenCalledTimes(1);
+    expect(sketch(dock.model.state)).toBe('H[>(mapa*) (camara*)]');
+
+    act(() => dock.setActivePanel('camara'));
+    expect(onLayoutChange).toHaveBeenCalledTimes(2);
+  });
+
+  it('un layout que no vale va a `onError`, y el dock se queda como estaba', () => {
+    const onError = vi.fn();
+    const { dock, update } = mountDock({ defaultLayout: undefined, layout: single(), onError });
+
+    update({ layout: /** @type {any} */ ({ version: 1, root: { type: 'nada' } }) });
+
+    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(LayoutError));
+    expect(sketch(dock.model.state)).toBe('>(solo*)');
+  });
+
+  it('sin ella manda `defaultLayout`, que solo se lee al montar', () => {
+    const { dock, update } = mountDock();
+
+    update({ defaultLayout: single() });
+
+    expect(sketch(dock.model.state)).toBe('H[>(mapa* lista) (camara*)]');
+  });
+});
+
+describe('<Dock>: hidratación', () => {
+  it('lo que pintó el servidor se hidrata sin avisos, y el dock se monta en su contenedor', () => {
+    const element = () => h(Dock, { className: 'area', defaultLayout: twoGroups(), components: { texto: Texto } });
+    const container = document.body.appendChild(document.createElement('div'));
+    container.innerHTML = renderToString(element());
+    const server = container.firstElementChild;
+    expect(container.innerHTML).toBe('<div class="area"></div>');
+    const onRecoverableError = vi.fn();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    /** @type {import('react-dom/client').Root | undefined} */
+    let root;
+    act(() => {
+      root = hydrateRoot(container, element(), { onRecoverableError });
+    });
+
+    expect(onRecoverableError).not.toHaveBeenCalled();
+    expect(errors).not.toHaveBeenCalled();
+    // El mismo nodo que llegó del servidor, ahora con el dock dentro.
+    expect(container.firstElementChild).toBe(server);
+    expect(server?.querySelector('.dock-root')).not.toBeNull();
+    expect(server?.querySelectorAll('.dock-tab')).toHaveLength(3);
+
+    act(() => root?.unmount());
   });
 });

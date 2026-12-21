@@ -15,3 +15,11 @@ import { createContext } from 'react';
  * @type {import('react').Context<DockHandle | null>}
  */
 export const DockContext = createContext(/** @type {DockHandle | null} */ (null));
+
+/**
+ * Tamaño del panel en el que está el componente. Solo tiene valor dentro de
+ * un panel de `<Dock>`.
+ *
+ * @type {import('react').Context<import('./mounts.js').SizeStore | null>}
+ */
+export const PanelSizeContext = createContext(/** @type {import('./mounts.js').SizeStore | null} */ (null));

@@ -263,6 +263,21 @@ test.describe('maximizar', () => {
   });
 });
 
+test('`usePanelSize` da al componente el tamaño de su panel, y lo sigue', async ({ page }) => {
+  const size = panel(page, 'p-mapa').getByTestId('size');
+  const before = await boxOf(panel(page, 'p-mapa'));
+  await expect(size).toHaveText(`${before.width} × ${before.height}`);
+  // El componente conserva su estado mientras cambia de tamaño.
+  await panel(page, 'p-mapa').getByTestId('pick').click();
+
+  await dragSash(page, page.locator('.dock-sash-horizontal').first(), 60, 0);
+
+  const after = await boxOf(panel(page, 'p-mapa'));
+  expect(after.width).toBe(before.width - 60);
+  await expect(size).toHaveText(`${after.width} × ${after.height}`);
+  await expect(panel(page, 'p-mapa')).toContainText('Puntos elegidos: 1');
+});
+
 test('la prop `locked` bloquea los sashes', async ({ page }) => {
   const sash = page.locator('.dock-sash-horizontal').first();
   const free = await cellBox(page, 'notas');
