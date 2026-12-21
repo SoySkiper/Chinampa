@@ -255,11 +255,26 @@ export class Grid {
    * @returns {{ width: number, height: number }}
    */
   get minimumSize() {
+    return this.#sizeOf('min');
+  }
+
+  /**
+   * Tamaño por encima del cual a los grupos les sobra sitio: sale de sus
+   * máximos. Es `Infinity` en el eje en el que alguno no lo tiene.
+   *
+   * @returns {{ width: number, height: number }}
+   */
+  get maximumSize() {
+    return this.#sizeOf('max');
+  }
+
+  /** @param {'min' | 'max'} limit */
+  #sizeOf(limit) {
     const root = this.#getRoot(this.#model.state);
-    if (!root) return { width: 0, height: 0 };
+    if (!root) return limit === 'min' ? { width: 0, height: 0 } : { width: Infinity, height: Infinity };
 
     const measure = createMeasure(this.#limitsOf);
-    return { width: measure(root, 'horizontal').min, height: measure(root, 'vertical').min };
+    return { width: measure(root, 'horizontal')[limit], height: measure(root, 'vertical')[limit] };
   }
 
   /**

@@ -524,6 +524,23 @@ describe('layoutOf', () => {
   });
 });
 
+describe('maximumSize', () => {
+  it('sale de los máximos de los grupos, y es infinito donde alguno no lo tiene', () => {
+    const { grid } = setup({
+      limits: {
+        a: { maximumWidth: 300, maximumHeight: 500 },
+        b: { maximumWidth: 150, maximumHeight: 200 },
+        c: { maximumWidth: 250 },
+      },
+    });
+
+    // `H[a V[b c]]`: de ancho, `a` más el menor de `b` y `c`; de alto, `c` no tiene máximo.
+    expect(grid.maximumSize).toEqual({ width: 450, height: 500 });
+    expect(setup().grid.maximumSize).toEqual({ width: Infinity, height: Infinity });
+    expect(setup({ layout: null }).grid.maximumSize).toEqual({ width: Infinity, height: Infinity });
+  });
+});
+
 describe('minimumSize', () => {
   it('sale de los mínimos de los grupos y de cómo los reparte el árbol', () => {
     const { grid } = setup({

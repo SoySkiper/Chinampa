@@ -386,9 +386,10 @@ export function keyboard(options = {}) {
       } else {
         if (dock.locked) return false;
         const minimum = frame.minimumSize;
+        const maximum = frame.maximumSize;
         dock.updateWindow(frame.id, {
-          width: clamp(width + dx, minimum.width, size.width - x),
-          height: clamp(height + dy, minimum.height, size.height - y),
+          width: clamp(width + dx, minimum.width, Math.min(size.width - x, maximum.width)),
+          height: clamp(height + dy, minimum.height, Math.min(size.height - y, maximum.height)),
         });
       }
       return true;

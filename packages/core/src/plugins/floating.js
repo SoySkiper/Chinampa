@@ -100,8 +100,8 @@ function track(event, target, onMove) {
  * - Arrastrar con Mayús la cabecera de una ventana arrastra su grupo, para
  *   acoplarlo otra vez: en el layout principal o en otra ventana.
  *
- * Las ventanas se mueven dentro del dock y no bajan del tamaño mínimo de sus
- * grupos. Con `dock.locked` no se les cambia el tamaño, y con
+ * Las ventanas se mueven dentro del dock, no bajan del tamaño mínimo de sus
+ * grupos ni pasan del máximo. Con `dock.locked` no se les cambia el tamaño, y con
  * `dock.dragAndDrop` en `false` no se mueven. La que tiene el grupo
  * maximizado ocupa todo el dock: ni se mueve ni cambia de tamaño hasta que
  * vuelve a su sitio.
@@ -200,19 +200,20 @@ export function floating({ width = 400, height = 300 } = {}) {
           track(event, handle, (dx, dy) => {
             const size = context.size;
             const minimum = frame.minimumSize;
+            const maximum = frame.maximumSize;
             if (!dock.findWindow(id)) return;
 
             let { x, y, width: w, height: h } = start;
             const right = x + w;
             const bottom = y + h;
-            if (pullX > 0) w = clamp(w + dx, minimum.width, size.width - x);
+            if (pullX > 0) w = clamp(w + dx, minimum.width, Math.min(size.width - x, maximum.width));
             if (pullX < 0) {
-              x = clamp(x + dx, 0, right - minimum.width);
+              x = clamp(x + dx, Math.max(0, right - maximum.width), right - minimum.width);
               w = right - x;
             }
-            if (pullY > 0) h = clamp(h + dy, minimum.height, size.height - y);
+            if (pullY > 0) h = clamp(h + dy, minimum.height, Math.min(size.height - y, maximum.height));
             if (pullY < 0) {
-              y = clamp(y + dy, 0, bottom - minimum.height);
+              y = clamp(y + dy, Math.max(0, bottom - maximum.height), bottom - minimum.height);
               h = bottom - y;
             }
             dock.updateWindow(id, { x, y, width: w, height: h });

@@ -140,7 +140,6 @@ Lo que dejó abierto el paso 10.1.
 | T-47 | En una pantalla táctil no hay Mayús: las ventanas flotantes solo se abren por código, con un botón. Falta un gesto, como una pulsación larga. Soltar fuera de la ventana del navegador ya tiene dueño: con el plugin `popout`, saca a una ventana popout. |
 | T-48 | Una ventana cuyos grupos no tienen cabecera no se puede mover con el ratón: no hay de dónde cogerla. Falta un asa del marco o una barra de título opcional de la ventana. Un mosaico de cámaras que flote lo va a pedir. |
 | T-49 | La cabecera propia de un grupo se crea de nuevo cuando el grupo entra en una ventana o sale de ella: cada ventana tiene su `Grid`, y la vista del grupo es de su grid. El contenido de los paneles no se toca. En React, el componente de la cabecera se monta de nuevo y pierde su estado. Arreglarlo es dejar que la vista de un grupo cambie de grid sin destruirse. Pasa lo mismo cuando una ventana sale a una popout o vuelve: sus cabeceras se crean en el otro documento. |
-| T-50 | Una ventana respeta el tamaño mínimo de sus grupos, pero no el máximo: se puede hacer más grande que el `maximumWidth` de su único grupo. |
 | T-52 | Cada movimiento al arrastrar una ventana o una de sus asas despacha un `updateWindow`. Para deshacer, todo el gesto tiene que contar como un solo paso. Es el mismo caso que T-20. |
 | T-53 | Las ventanas no tienen esquinas redondeadas. El contenido de los paneles no está dentro del marco, sino en la capa plana, y un `border-radius` en el marco no lo recorta. Haría falta recortar también el envoltorio de cada panel de la ventana. |
 | T-54 | La vista previa de una ventana nueva, al arrastrar con Mayús, no conoce el mínimo de un grupo que todavía no existe. Si el tamaño que se le dio a `floating` es menor que ese mínimo, la ventana sale algo más grande de lo que se enseñó. Es T-35 en las ventanas. |
@@ -212,6 +211,7 @@ Lo que dejó abierto el paso 10.4.
 
 | Id | Qué | Cuándo |
 | --- | --- | --- |
+| T-50 | Una ventana flotante no pasa del máximo de sus grupos: se pinta con él aunque sus medidas pidan más, y las asas de `floating` y los atajos de `keyboard` paran ahí. El marco lo expone en `maximumSize`, junto a `minimumSize`. | 20 de diciembre de 2026 |
 | T-59 | El comando `removeWindow` y `dock.removeWindow(windowId)` quitan una ventana con todo lo que tiene, y `dock.windowOf(groupId)` dice en cuál está un grupo. | 20 de diciembre de 2026 |
 | T-67 | El único grupo de un layout sin ventanas no se maximiza: `maximizeGroup` le da el foco y nada más, porque ya ocupa todo el dock. Lo decide el modelo. El único grupo de una ventana popout sí se puede seguir maximizando sin que se note: el modelo no sabe si esa ventana se pinta fuera o flota, y flotando sí se nota. | 20 de diciembre de 2026 |
 | T-22 | `dock.minimumSize` da el tamaño por debajo del cual el layout principal ya no cabe, para el `min-width` y el `min-height` del contenedor. Las ventanas flotantes no cuentan: se ajustan al dock. Una popout no tiene arreglo: el navegador no deja fijar el tamaño mínimo de una ventana. | 20 de diciembre de 2026 |

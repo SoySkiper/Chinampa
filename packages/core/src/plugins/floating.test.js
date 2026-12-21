@@ -395,6 +395,31 @@ describe('floating', () => {
       expect(dock.findWindow('w1')).toMatchObject({ x, y, width, height });
     });
 
+    it.each([
+      ['e', 1000, 0, [100, 50, 450, 300]],
+      ['w', -1000, 0, [50, 50, 450, 300]],
+      ['s', 0, 1000, [100, 50, 400, 320]],
+      ['n', 0, -1000, [100, 30, 400, 320]],
+    ])('con el asa `%s` no pasa del máximo de sus grupos', (name, dx, dy, expected) => {
+      const { dock } = setup();
+      dock.updateGroup('flota', { maximumWidth: 450, maximumHeight: 320 });
+
+      pull(grip(dock, name), dx, dy);
+
+      expect(box(frame(dock))).toEqual(expected);
+      const [x, y, width, height] = expected;
+      expect(dock.findWindow('w1')).toMatchObject({ x, y, width, height });
+    });
+
+    it('una ventana más grande que el máximo de sus grupos se pinta con ese máximo', () => {
+      const { dock } = setup();
+
+      dock.updateGroup('flota', { maximumWidth: 250 });
+
+      expect(box(frame(dock))).toEqual([100, 50, 250, 300]);
+      expect(dock.findWindow('w1')).toMatchObject({ width: 400 });
+    });
+
     it('al soltar el asa deja de seguir al puntero', () => {
       const { dock } = setup();
       pull(grip(dock, 'se'), 50, 40);

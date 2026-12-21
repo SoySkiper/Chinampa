@@ -137,6 +137,21 @@ describe('fitWindow', () => {
     });
   });
 
+  it('no la pasa de su máximo, y si es menor que el mínimo manda el mínimo', () => {
+    const bounds = { x: 100, y: 50, width: 400, height: 300 };
+
+    expect(fitWindow(bounds, 800, 600, undefined, { width: 250, height: Infinity })).toEqual({
+      x: 100,
+      y: 50,
+      width: 250,
+      height: 300,
+    });
+    expect(fitWindow(bounds, 800, 600, { width: 300, height: 80 }, { width: 250, height: 100 })).toMatchObject({
+      width: 300,
+      height: 100,
+    });
+  });
+
   it('da píxeles enteros', () => {
     expect(fitWindow({ x: 10.4, y: 20.6, width: 300.6, height: 199.5 }, 800, 600)).toEqual({
       x: 10,
@@ -335,6 +350,7 @@ describe('WindowLayer', () => {
       expect(frames[0].element).toBe(frame('w1'));
       expect(frames[0].rect).toEqual({ x: 10, y: 20, width: 300, height: 200 });
       expect(frames[1].minimumSize).toEqual({ width: 200, height: 80 });
+      expect(frames[1].maximumSize).toEqual({ width: Infinity, height: Infinity });
 
       model.dispatch({ type: 'movePanel', panelId: 'pa', target: { position: 'window' } });
 
