@@ -43,7 +43,7 @@ segundo número.
 | `npm run typecheck` | Comprueba los tipos JSDoc de los dos paquetes con `tsc`. |
 | `npm run test` | Tests unitarios de los dos paquetes con Vitest y jsdom. |
 | `npm run build` | Genera el `dist` de cada paquete: JS, tipos `.d.ts` y, en el core, el CSS. |
-| `npm run size` | Falla si el `dist/index.js` del core supera 25 KB gzip, sus plugins `dist/floating.js`, `dist/maximize.js`, `dist/keyboard.js` y `dist/popout.js`, 2 KB, 1 KB, 2,5 KB y 3 KB, o el `dist/index.js` de React, 3 KB. |
+| `npm run size` | Falla si el `dist/index.js` del core supera 25 KB gzip, sus plugins `dist/floating.js`, `dist/maximize.js`, `dist/keyboard.js` y `dist/popout.js`, 2 KB, 1 KB, 4 KB y 3 KB, o el `dist/index.js` de React, 3 KB. |
 | `npm run check` | Ejecuta typecheck, test, build y size, en ese orden. |
 | `npm run e2e` | Tests e2e con Playwright contra el playground. |
 
@@ -795,6 +795,7 @@ Lo que trae el core:
 | Una pestaña | `Supr` | Cierra su panel. El foco pasa a la pestaña que ocupa su sitio o, si era el último panel del dock, a su elemento raíz. |
 | Un sash | Las flechas de su eje | Lo mueve 16 px. |
 | Un sash | `Inicio` `Fin` | Lo lleva a un tope o al otro. |
+| Un sash | `AvPág` `RePág` | El foco pasa al sash siguiente o al anterior, en el orden en que se leen. |
 
 - Cada tira de pestañas es una sola parada del tabulador: la pestaña del
   panel a la vista. A las demás se llega con las flechas. El botón de cerrar
@@ -805,23 +806,32 @@ Lo que trae el core:
   atajos del plugin y de la aplicación.
 - Si con la última pestaña se va el grupo, el foco pasa al grupo que queda
   activo: a su pestaña o, si no tiene, a su contenido.
-- Cada sash que se puede mover es una parada del tabulador. Dice su posición
-  en `aria-valuenow`, de 0 a 100 entre sus topes, y su nombre es
-  `labels.resize`. Con `locked`, o entre grupos de tamaño fijo, sale
-  del orden del tabulador.
+- Los sashes de un layout son, entre todos, una sola parada del tabulador:
+  en un mosaico de 4 × 4 hay quince. El tabulador para en el último que tuvo
+  el foco, o en el primero, y de uno a otro se pasa con `AvPág` y `RePág`.
+  Los de cada ventana son otra parada. Cada uno dice su posición en
+  `aria-valuenow`, de 0 a 100 entre sus topes, y su nombre es
+  `labels.resize`. Con `locked`, o entre grupos de tamaño fijo, no
+  admite el foco. No llevan `aria-controls`: un sash separa dos partes del
+  layout, que pueden ser varios grupos y no tienen un elemento propio.
 - El foco se ve: un contorno de color `--dock-accent` en la pestaña o en el
   contenido, y en el sash, su línea, como al pasar el ratón.
 - Para un lector de pantalla, la tira es un `tablist`, cada pestaña un
   `tab` y el contenido de cada panel un `tabpanel` con el título del
   panel como nombre. La pestaña a la vista señala su contenido con
-  `aria-controls`.
+  `aria-controls`. En un grupo sin pestañas, porque no tiene cabecera o
+  porque la suya [intercambia en lugar de apilar](#arrastrar-y-soltar), no
+  hay pestaña que controle el contenido: es un `group` con el mismo nombre.
+- Una ventana que flota es un `group` con el nombre de `labels.window`
+  (`Ventana`). Lo lleva su marco, que tiene las cabeceras de sus grupos: el
+  contenido de los paneles está en otra capa.
 - `dock.contentId(panelId)` da el `id` del elemento que envuelve el
   contenido de un panel. No cambia mientras el panel exista, lo muevas a
   donde lo muevas, y vale aunque el contenido aún no se haya creado.
 - El teclado de una cabecera propia es de quien la escribe: sus botones son
   paradas del tabulador como en cualquier página.
 
-Los atajos los pone el plugin `keyboard`, que pesa 2,2 KB gzip:
+Los atajos los pone el plugin `keyboard`, que pesa 3,6 KB gzip:
 
 ```js
 import { createDock } from '@chinampa/core';
@@ -837,26 +847,61 @@ const dock = createDock(container, {
 | --- | --- | --- |
 | `F6` | Lleva el foco al grupo siguiente: a su pestaña a la vista o, si no tiene pestañas, a su contenido. | `focusNext` |
 | `Mayús+F6` | Al grupo anterior. | `focusPrevious` |
-| `Tab` | Desde una pestaña, lleva el foco al contenido de su grupo. | `content` |
-| `Mayús+Tab` | Desde el contenido, de vuelta a su pestaña. | `header` |
+| `Tab` | Lleva el foco a la parada siguiente del dock, en el orden en que se lee: de la cabecera de un grupo a su contenido, y de ahí al grupo siguiente. | `content` |
+| `Mayús+Tab` | A la parada anterior. | `header` |
 | `Mayús+flecha` | Mueve el panel hacia ese lado: dentro de su tira de pestañas, al grupo vecino o, si no hay vecino, a un hueco nuevo. | `move` |
 | `Ctrl+Mayús+flecha` | Saca el panel a un hueco nuevo a ese lado de su grupo. | `split` |
+| `Ctrl+Alt+flecha` | Mueve el grupo entero hacia ese lado: al otro lado de su vecino o, si no lo tiene, al borde del layout o de su ventana. | `moveGroup` |
 | `Mayús+Intro` | [Maximiza](#maximizar-un-grupo) el grupo del panel, o lo devuelve a su sitio. | `maximize` |
 | `Escape` | Devuelve a su sitio el grupo maximizado. | `restore` |
 | `Alt+Intro` | Saca el panel a una [ventana flotante](#ventanas-flotantes) o, si ya está en una, lo devuelve al layout. | `float` |
 | `Alt+flecha` | Mueve 16 px la ventana en la que está el panel. | `moveWindow` |
 | `Alt+Mayús+flecha` | Le cambia el tamaño a esa ventana. | `resizeWindow` |
+| `Alt+Supr` | Cierra esa ventana, con todo lo que tiene. | `closeWindow` |
 
-- `F6` y `Mayús+F6` valen con el foco en cualquier parte del dock. Los
-  demás, con el foco en una pestaña, en otra parte de la cabecera de un grupo
-  o en el envoltorio del contenido de un panel, que es adonde lo llevan
-  `F6` y `Tab`. Con el foco dentro del contenido no hacen nada: ahí las
-  teclas son del contenido, y un campo de texto usa `Mayús+flecha` para
-  seleccionar.
+- `F6`, `Tab` y sus contrarios valen con el foco en cualquier parte del
+  dock. Los demás, con el foco en una pestaña, en otra parte de la cabecera
+  de un grupo o en el envoltorio del contenido de un panel, que es adonde lo
+  llevan `F6` y `Tab`. Con el foco dentro del contenido no hacen nada: ahí
+  las teclas son del contenido, y un campo de texto usa `Mayús+flecha`
+  para seleccionar.
+- Con el plugin, el tabulador recorre el dock en el orden en que se lee y no
+  en el del DOM, que es el de creación de los grupos y deja el contenido de
+  todos los paneles para el final. De cada grupo, primero su cabecera (la
+  pestaña a la vista y sus botones) y después su contenido; cuando se acaban
+  los grupos, los sashes, y de ahí sale del dock. Dentro del contenido de un
+  panel el tabulador es del navegador, hasta su última parada. El foco que
+  llega al dock desde fuera entra por el primer grupo o, hacia atrás, por lo
+  último. Para eso el plugin pone en cada extremo del dock un elemento que
+  no se ve (`dock-focus-guard`). Con `content` y `header` en `null`, el
+  orden vuelve a ser el del DOM.
+- Mover un grupo entero es lo que el puntero hace arrastrando su cabecera.
+  Para llevar un solo panel al borde del layout, primero se saca a su hueco
+  con `Ctrl+Mayús+flecha`.
 - Actúan sobre el panel de la pestaña que tiene el foco o, desde otra parte
   de la cabecera o desde el contenido, sobre el que está a la vista.
 - Después de cada atajo el foco sigue al panel: el siguiente actúa sobre el
-  mismo, y un lector de pantalla dice dónde está.
+  mismo.
+- Lo que ha pasado se le dice a un lector de pantalla, en una región
+  `role="status"` que el plugin pone en el dock (`dock-live`): dónde ha
+  quedado el panel, que su grupo se ha maximizado o ha vuelto a su sitio,
+  que ha salido a una ventana o que la ventana se ha cerrado. Los textos se
+  cambian con `labels`, por ejemplo para traducirlos:
+
+  ```js
+  keyboard({
+    labels: {
+      moved: '{panel}: tab {tab} of {tabs}, group {group} of {groups}',
+      maximized: '{panel}: maximized',
+      restored: '{panel}: restored',
+      floating: '{panel}: in a window',
+      docked: '{panel}: docked',
+      closed: 'Window closed',
+    },
+  });
+  ```
+
+  Con un texto vacío, eso no se anuncia.
 - `Mayús+flecha` elige el vecino por lo que se ve: el grupo más cercano por
   ese lado y, entre varios, con el que más linda. Con un grupo que
   [intercambia en lugar de apilar](#arrastrar-y-soltar), el panel cambia de
@@ -869,13 +914,38 @@ const dock = createDock(container, {
   `keyboard({ keys: { focusNext: 'Ctrl+F6', float: null } })`. Una
   combinación son los modificadores (`Ctrl`, `Alt`, `Shift`,
   `Meta`) y, al final, la tecla con el nombre de `KeyboardEvent.key`. En
-  los cuatro que llevan flecha se dan solo los modificadores:
-  `{ move: 'Ctrl+Alt' }`.
+  los cinco que llevan flecha se dan solo los modificadores:
+  `{ move: 'Ctrl+Alt', moveGroup: null }`.
 - Conviene revisarlos: alguno puede chocar con los del navegador o del
-  sistema. `Alt+←` es «atrás» en muchos navegadores, y el plugin solo se
-  queda una tecla cuando hace algo con ella.
+  sistema. `Ctrl+Alt+flecha` cambia de escritorio en algunos Linux, y
+  `Alt+←` es «atrás» en muchos navegadores. Con el foco en una pestaña, en
+  una cabecera o en el envoltorio de un contenido, el plugin se queda sus
+  atajos aunque esa vez no tengan nada que hacer: `Alt+←` sobre un panel
+  que no está en una ventana no hace nada, en lugar de salir de la página.
+  `Tab`, `F6` y `Escape` solo se los queda cuando hacen algo.
 - Las teclas no salen de un iframe: con el foco dentro de uno, los atajos no
-  llegan al dock.
+  llegan al dock. Su contenido puede reenviarlas por el bus, con el tema
+  `KEY_TOPIC`, y valen como si el foco estuviera en el envoltorio de su
+  panel. `Tab` y `Mayús+Tab` reenviados salen del contenido sin más: es el
+  iframe el que sabe si estaba en su última parada.
+
+  ```js
+  import { KEY_TOPIC } from '@chinampa/core/keyboard';
+
+  // Dentro del iframe:
+  addEventListener('keydown', ({ key, ctrlKey, altKey, shiftKey, metaKey }) => {
+    if (key === 'F6' || ctrlKey || altKey || shiftKey) {
+      parent.postMessage({ type: 'key', key, ctrlKey, altKey, shiftKey, metaKey }, location.origin);
+    }
+  });
+
+  // En el renderer del panel:
+  window.addEventListener('message', (event) => {
+    if (event.source === iframe.contentWindow && event.data?.type === 'key') {
+      dock.bus.emit(KEY_TOPIC, { ...event.data, panelId: panel.id });
+    }
+  });
+  ```
 - Valen también dentro de una [ventana popout](#ventanas-popout): `F6` pasa
   por sus grupos, y `Alt+Intro` devuelve el panel al dock. Una popout no se
   mueve ni cambia de tamaño con los atajos: eso es del sistema.
@@ -934,7 +1004,7 @@ dock.use(dockRight);
 | `dragAndDrop` | Permite arrastrar paneles y grupos. También es `dock.dragAndDrop`. | `true` |
 | `canDrop` | Decide dónde se puede soltar lo que se arrastra. | En cualquier sitio |
 | `minimumGroupWidth`, `minimumGroupHeight` | Tamaño mínimo de los grupos que no traen el suyo, en píxeles. | `100`, `80` |
-| `labels` | Textos del dock: `close`, lo que dice el botón de cerrar una pestaña; `resize`, el nombre de los sashes para un lector de pantalla, y `tabs`, el de la lista con todas las pestañas de un grupo. Los que falten se quedan como están. | `{ close: 'Cerrar', resize: 'Cambiar tamaño', tabs: 'Pestañas' }` |
+| `labels` | Textos del dock: `close`, lo que dice el botón de cerrar una pestaña; `resize`, el nombre de los sashes para un lector de pantalla; `tabs`, el de la lista con todas las pestañas de un grupo, y `window`, el de cada ventana que flota. Los que falten se quedan como están. | `{ close: 'Cerrar', resize: 'Cambiar tamaño', tabs: 'Pestañas', window: 'Ventana' }` |
 | `plugins` | [Plugins](#plugins) que se instalan al crear el dock, en orden. | Ninguno |
 | `className` | Clases CSS adicionales para el elemento raíz. | Ninguna |
 | `onError` | Recibe los errores de componentes, cabeceras propias, `canDrop`, plugins y listeners de los eventos. | Se relanzan como errores no capturados |
@@ -1464,9 +1534,11 @@ Clases CSS, por si las variables no bastan:
 | `dock-tabs-more` | Lista con todas las pestañas de un grupo, en su zona de acciones: un `select` del que solo se ve la flecha. Solo se ve cuando no caben. |
 | `dock-tab` | Pestaña. Lleva el id del panel en `data-panel-id`. Con `dock-tab-active` si su panel está a la vista. Dentro, `dock-tab-title` y `dock-tab-close`. |
 | `dock-panels` | Capa con el contenido de todos los paneles. |
-| `dock-panel` | Envoltorio del contenido de un panel. Lleva el id en `data-panel-id`. Con `dock-panel-hidden` mientras no se ve. Es el `tabpanel` de su pestaña y admite el foco. |
+| `dock-panel` | Envoltorio del contenido de un panel. Lleva el id en `data-panel-id`. Con `dock-panel-hidden` mientras no se ve. Es el `tabpanel` de su pestaña, o un `group` si su grupo no tiene pestañas, y admite el foco. |
 | `dock-panel-missing` | Contenido de un panel cuyo componente no está registrado. |
 | `dock-dragging` | En `dock-root`, mientras se arrastra un panel o un grupo. |
+| `dock-live` | Región que el plugin `keyboard` pone en cada raíz para decirle a un lector de pantalla lo que ha pasado. No se ve. |
+| `dock-focus-guard` | Los dos elementos que el plugin `keyboard` pone al principio y al final de cada raíz: por ellos entra y sale el foco del tabulador. No se ven. |
 | `dock-window` | Marco de una ventana flotante. Lleva el id en `data-window-id`, y `dock-window-active` si tiene el grupo con el foco. Dentro, su propio `dock-grid`. Con `dock-window-maximized` si tiene el grupo maximizado y ocupa todo el dock, y con `dock-window-hidden` si la tapa el de otro árbol. |
 | `dock-window-bar` | Barra que mueve una ventana, del plugin `floating`: la lleva la que no es un solo grupo con cabecera. |
 | `dock-window-resize` | Asa que cambia el tamaño de una ventana, del plugin `floating`. Con `dock-window-resize-n`, `-s`, `-e`, `-w`, `-ne`, `-nw`, `-se` o `-sw`, según el lado o la esquina. |

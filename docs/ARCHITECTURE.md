@@ -468,7 +468,7 @@ en `packages/core/src/plugins/`.
 10. **Un plugin solo importa el core por su entrada pública** (`../index.js`)
     y es una entrada aparte del paquete (`@chinampa/core/floating`). Quien no
     lo importa no lo carga. El build mide cada entrada con su presupuesto: el
-    core, 25 KB gzip; `floating`, 2; `maximize`, 1; `keyboard`, 2,5;
+    core, 25 KB gzip; `floating`, 2; `maximize`, 1; `keyboard`, 4;
     `popout`, 3. Para que el core siga entero en
     `dist/index.js`, sin un trozo compartido, el build usa
     `preserveEntrySignatures: 'allow-extension'`.
@@ -597,22 +597,83 @@ propio.
     envoltorio del contenido. Con el foco dentro del contenido, no: esas
     teclas son suyas, y un campo de texto usa `Mayús+flecha` para
     seleccionar. Solo `F6`, que no escribe nada, vale en cualquier parte
-    del dock. Y el plugin solo se queda una tecla (`preventDefault`) cuando
-    hace algo con ella.
+    del dock. Al principio el plugin solo se quedaba una tecla
+    (`preventDefault`) cuando hacía algo con ella; eso cambió con la
+    decisión 19.
 12. **El foco sigue al panel.** Después de cada atajo queda en la pestaña del
     panel o, si su grupo no tiene, en su contenido: el siguiente atajo actúa
-    sobre el mismo, y un lector de pantalla dice dónde está. No hay región
-    `aria-live` (T-70).
+    sobre el mismo. Lo que ha pasado lo dice una región aparte (decisión 18).
 13. **`Tab` lleva de la pestaña a su contenido, con el plugin.** Sin él, el
     orden del tabulador es el del DOM: todas las cabeceras y después todos
-    los contenidos (T-09). El DOM no se reordena porque eso recarga los
-    iframes.
+    los contenidos. El DOM no se reordena porque eso recarga los iframes. El
+    recorrido entero llegó después (decisión 17).
 14. **Dos puntos de extensión nuevos**, `resolveDrop` y `rectOf`: los que ha
     pedido `keyboard`. Maximizar, flotar y mover las ventanas los hace con
-    el API del dock, sin depender de los otros plugins. Su presupuesto es
-    2,5 KB gzip.
+    el API del dock, sin depender de los otros plugins. Su presupuesto era
+    2,5 KB gzip, y pasó a 4 con lo que cerró los pendientes: el recorrido
+    del tabulador, los anuncios, mover grupos y las teclas reenviadas son
+    1,3 KB más. Es un plugin: quien no lo importa no lo carga.
 15. **Un dock dentro de un panel atiende sus teclas.** La tira y el plugin
     comprueban que el elemento es de su dock antes de actuar.
+16. **Los sashes de un grid son una sola parada del tabulador.** El
+    tabulador para en uno, el último que tuvo el foco, y `AvPág` y `RePág`
+    pasan al siguiente y al anterior en el orden en que se leen. Las flechas
+    no sirven para eso, porque ya mueven el sash, y el patrón de WAI-ARIA no
+    dice nada de varios separadores: se eligieron dos teclas que el sash no
+    usaba. Sacarlos del todo del orden del tabulador se descartó: dejaría
+    los tamaños sin teclado. Lo decide el grid y no el plugin, porque sin
+    plugin el problema es el mismo. No llevan `aria-controls`: un sash
+    separa dos hijos de una rama, que pueden ser ramas enteras y no tienen
+    un elemento en el DOM.
+17. **El plugin decide adónde va el tabulador al salir de cada tramo.** El
+    recorrido de una raíz es, por cada grupo en el orden en que se leen, su
+    cabecera y su contenido, y al final los sashes. Dentro de un contenido
+    manda el navegador: el plugin solo actúa en su última parada, que busca
+    con un selector. Si se equivoca, porque el contenido tiene algo que ese
+    selector no ve, el foco sigue el orden del DOM: nunca queda atrapado.
+    Para salir del dock no hay API: el plugin lleva el foco a un guarda que
+    tiene en ese extremo de la raíz y no cancela la tecla, así que el
+    navegador sigue desde ahí. Los mismos guardas reciben el foco que entra
+    desde fuera y lo pasan al primer tramo o al último. Reordenar el DOM se
+    había descartado ya, y poner guardas alrededor de cada contenido no
+    resolvía la salida.
+18. **Los anuncios van en una región `role="status"` por raíz**, que pone
+    el plugin. Solo anuncia lo que hacen sus atajos: lo que se hace con el
+    puntero ya se ve, y el botón de maximizar dice su estado con
+    `aria-pressed`. Los textos son plantillas con marcas (`{panel}`,
+    `{tab}`), y no funciones: se traducen sin escribir código. Están en las
+    opciones del plugin y no en `labels` del dock, porque sin plugin no se
+    usan.
+19. **Sobre un panel, sus atajos son del plugin aunque no hagan nada.** Con
+    el foco en una pestaña, una cabecera o el envoltorio de un contenido, el
+    plugin cancela la tecla de cualquiera de sus atajos de mover, maximizar
+    y ventanas. Antes, `Alt+←` movía la ventana de un panel y, en uno que no
+    estaba en una ventana, era «atrás» en el navegador: la misma tecla hacía
+    dos cosas según dónde estuviera el foco. `Tab`, `F6` y `Escape` se
+    siguen dejando pasar cuando no hacen nada, porque sin ellas no se sale
+    del dock ni se cierra lo que haya abierto fuera de él.
+20. **Las teclas de un iframe llegan por el bus.** El dock no puede
+    escucharlas, y el contenido sí puede reenviarlas: el tema `KEY_TOPIC`
+    lleva la tecla y el id del panel, y el plugin la trata como si el foco
+    estuviera en el envoltorio de ese panel. Es la decisión 1 de R2 otra
+    vez: lo que cruza una frontera va por el bus, como datos. Un `Tab`
+    reenviado sale del contenido sin comprobar nada, porque solo el iframe
+    sabe si estaba en su última parada.
+21. **El contenido de un grupo sin pestañas es un `group`, no un
+    `tabpanel`.** Lo decide lo mismo que decide si el grupo intercambia en
+    lugar de apilar: que no tenga cabecera o que la suya lo pida con
+    `swap`. Una cabecera propia con pestañas sigue teniendo su `tabpanel`.
+22. **Una ventana que flota es un `group` con nombre.** El rol va en el
+    marco, que tiene las cabeceras de sus grupos; el contenido de los
+    paneles sigue en la capa plana, fuera de él. `aria-owns` lo metería
+    dentro para un lector de pantalla, pero habría que mantenerlo con cada
+    cambio de pestaña y los lectores lo siguen de forma desigual: se dejó.
+    Una ventana que se pinta fuera no lo lleva: ya es una ventana del
+    sistema, con su título.
+23. **Mover un grupo entero es otro atajo, y cerrar una ventana, otro.**
+    `Ctrl+Alt+flecha` resuelve el mismo arrastre que la cabecera de un
+    grupo: al otro lado del vecino o, sin vecino, al borde de su árbol.
+    `Alt+Supr` cierra la ventana del panel, como `Supr` cierra una pestaña.
 
 ## Decisiones de las ventanas popout
 

@@ -98,8 +98,22 @@ Actualizado el 21 de diciembre de 2026.
   que se decidió está en «Decisiones de las cabeceras y la barra de las
   ventanas» de [ARCHITECTURE.md](ARCHITECTURE.md). `floating` está casi en
   su presupuesto: lo siguiente que se le añada pide subirlo o sacar algo.
-- **Siguiente:** los lotes que quedan, por este orden: accesibilidad
-  (T-69 a T-76, T-09), popout (T-79 a T-88) y React (T-43 a T-46). Las
+- **Hecho, sin subir:** el tercer lote, `feature/pendientes-a11y`, que sale
+  de `feature/pendientes-cabecera`. Los sashes de un layout son una sola
+  parada del tabulador (T-71), el contenido de un grupo sin pestañas es un
+  `group` (T-72) y una ventana que flota tiene rol y nombre (T-76). El
+  plugin `keyboard` recorre el dock con el tabulador en el orden en que se
+  lee (T-09), dice a un lector de pantalla lo que hacen sus atajos (T-70),
+  mueve grupos enteros (T-69), cierra ventanas (T-76), se queda sus atajos
+  sobre un panel aunque no hagan nada (T-74) y atiende las teclas que un
+  iframe le reenvía por el bus (T-73). Hay 1554 tests unitarios (1509 del
+  core y 45 del adaptador) y 168 e2e; el core pesa 23,50 KB gzip de 25 y
+  `keyboard` 3,61 de 4: su presupuesto ha subido de 2,5. Lo que se decidió
+  está en las decisiones 16 a 23 de «Decisiones de accesibilidad y teclado»
+  de [ARCHITECTURE.md](ARCHITECTURE.md). Sigue sin probarse con un lector
+  de pantalla (T-75).
+- **Siguiente:** los lotes que quedan, por este orden: popout (T-79 a T-88)
+  y React (T-43 a T-46). Las
   decisiones del usuario siguen abiertas: publicar en npm (D-04) y el
   adaptador de Vue (D-08). Antes de usar las popout en producción conviene
   probarlas a mano con dos pantallas, en los navegadores que se vayan a usar
@@ -151,7 +165,6 @@ partes.
 
 | Id | Pendiente |
 | --- | --- |
-| T-09 | El orden de tabulación no sigue al orden visual: en el grid es el orden en que se crearon los grupos, y en el splitview no cambia con `moveView`. No se pueden reordenar los nodos porque eso recarga los iframes. En el dock, además, el contenido de los paneles va en una capa aparte: el tabulador recorre primero todas las cabeceras y los sashes, después todos los contenidos y, al final, las ventanas flotantes. El plugin `keyboard` lo arregla a medias: `F6` va de grupo en grupo en el orden en que se leen, y `Tab` lleva de una pestaña a su contenido. Pero desde ese contenido el tabulador sigue por el de los demás paneles, sin pasar por sus pestañas. Arreglarlo del todo es que el dock decida el siguiente elemento al salir de cada contenido. |
 | T-91 | Al arrastrar una pestaña sobre una tira que no cabe, la tira no se desplaza sola al acercarse a sus bordes: para soltar entre pestañas que no se ven hay que soltar y reordenar después, o desplazarla antes con la rueda. Con el dedo, la tira no se desplaza arrastrándola, porque ese gesto mueve la pestaña: se usa la lista. |
 | T-78 | No se puede arrastrar de un dock a otro: cada dock solo conoce sus raíces, y lo que se suelta sobre otro dock de la misma página se cancela. Haría falta que dos docks compartieran el arrastre, o que un destino de fuera recibiera el panel como datos. |
 | T-04 | Probar cada reproductor de cámara (`<video>`, WebRTC, HLS, iframe) en los dos casos que quedan: oculto con `display: none` al cambiar de pestaña (el renderer recibe `setVisible`) y al pasar a una ventana popout, que cambia el nodo de documento. Ahí un iframe se recarga seguro, y lo demás depende del reproductor: el renderer recibe `setDocument` para volver a arrancar lo que haga falta. Dentro del dock ya no cambia de padre. |
@@ -190,14 +203,9 @@ Lo que dejó abierto el paso 10.3.
 
 | Id | Pendiente |
 | --- | --- |
-| T-69 | El teclado mueve paneles, no grupos enteros, y no lleva un panel a un borde del layout entero: los destinos son su tira, el grupo vecino y un hueco junto a su grupo. Un grupo con un solo panel y sin vecino a ese lado no se mueve. Faltan atajos para lo que el puntero hace arrastrando la cabecera. |
-| T-70 | Mover con el teclado no se anuncia: no hay región `aria-live`. El foco sigue al panel y el lector repite su pestaña, pero no dice dónde ha quedado ni que un grupo se ha maximizado. Pide textos nuevos en `labels`, que haya que traducir. |
-| T-71 | Cada sash que se mueve es una parada del tabulador: en un mosaico de 4 × 4 son muchas. Valorar una sola parada para todos, con las flechas para pasar de uno a otro, o una opción que los saque. Además, su paso es fijo, 16 px, y no llevan `aria-controls`, porque los huecos de los grupos no tienen `id`. |
-| T-72 | El envoltorio del contenido es siempre un `tabpanel`, también en un grupo sin pestañas (cabecera propia o ninguna), donde no hay `tab` que lo controle. Valorar otro rol, como `group`, según la cabecera. |
-| T-73 | Los atajos no llegan desde dentro de un iframe: la tecla se queda en su documento, como en T-34. Desde una cámara no se sale con `F6`. Lo resolvería que el contenido reenvíe la tecla, por ejemplo por el bus. |
-| T-74 | Los atajos por defecto pueden chocar con los del navegador o del sistema, y el plugin solo se queda la tecla cuando hace algo con ella: `Alt+←` sobre un panel que no está en una ventana es «atrás» en el navegador. Valorar quedarse siempre los atajos con el foco en una pestaña, o cambiar los que vienen por defecto. |
-| T-75 | Está probado con Playwright, que manda las teclas a la página. No está probado con un lector de pantalla (NVDA, JAWS, VoiceOver) ni con las teclas del navegador de verdad: falta saber si `F6` llega a la página en todos, y cómo se oye. |
-| T-76 | Una ventana flotante no tiene rol ni nombre: un lector de pantalla no sabe que un grupo está en una ventana. Tampoco hay atajo para cerrarla entera, aunque ya hay con qué: `dock.removeWindow`. |
+| T-75 | Está probado con Playwright, que manda las teclas a la página. No está probado con un lector de pantalla (NVDA, JAWS, VoiceOver) ni con las teclas del navegador de verdad: falta saber si `F6` llega a la página en todos, cómo se oyen los anuncios del plugin y si `Ctrl+Alt+flecha` choca con el sistema en las máquinas que se vayan a usar. Es una prueba a mano. |
+| T-95 | El recorrido del tabulador del plugin `keyboard` no ve dentro de un iframe: al salir de uno con `Tab`, el foco sigue el orden del DOM, salvo que el contenido reenvíe la tecla por el bus (`KEY_TOPIC`). Tampoco ve las paradas que estén en un shadow root ni las que tengan un `tabindex` mayor que cero: ahí el foco también sigue el DOM. Y un dock metido en un panel de otro sale por su guarda al DOM del de fuera. |
+| T-96 | El plugin `keyboard` solo anuncia lo que hacen sus atajos, y de las ventanas, que se abren y se cierran: mover una o cambiarle el tamaño con `Alt+flecha` no se anuncia, ni lo que se hace con el puntero. El marco de una ventana no contiene, para un lector de pantalla, el contenido de sus paneles, que está en otra capa: valorar `aria-owns` si al probar con uno (T-75) se echa de menos. |
 
 ### Ventanas popout
 
@@ -222,7 +230,7 @@ Lo que dejó abierto el paso 10.4.
 | Id | Pendiente |
 | --- | --- |
 | T-12 | El arrastre de paneles se prueba con ratón y con el dedo (dos e2e con eventos táctiles). Los sashes, solo con ratón. Falta el lápiz en los dos, aunque el código usa pointer events. |
-| T-34 | Escape no cancela un arrastre si el foco está dentro de un iframe: la tecla no llega al documento del dock. Soltar fuera del dock sí lo cancela. |
+| T-34 | Escape no cancela un arrastre si el foco está dentro de un iframe: la tecla no llega al documento del dock. Soltar fuera del dock sí lo cancela. Las teclas que el contenido reenvía por el bus (`KEY_TOPIC`) llegan al plugin `keyboard`, no al arrastre. |
 | T-35 | El hueco que se enseña al arrastrar no cuenta el tamaño mínimo de un grupo que todavía no existe: no hay vista de la que leerlo, y los mínimos del dock los pone la vista. Si los mínimos aprietan, el hueco real puede diferir unos píxeles del que se enseñó. |
 | T-36 | El arrastre supone que un píxel de CSS del dock es un píxel de la ventana. Dentro de un ancestro con `transform: scale()`, el destino se calcularía desplazado. |
 | T-28 | Solo hay tema claro. Un tema oscuro es otro juego de valores para las variables `--dock-*`; falta decidir si el paquete lo incluye o solo lo documenta. |
@@ -232,6 +240,14 @@ Lo que dejó abierto el paso 10.4.
 
 | Id | Qué | Cuándo |
 | --- | --- | --- |
+| T-09 | Con el plugin `keyboard`, el tabulador recorre el dock en el orden en que se lee: de cada grupo, su cabecera y su contenido, y al final los sashes. El plugin decide adónde va el foco al salir de cada tramo, y dos guardas en los extremos de cada raíz lo dejan entrar y salir. Sin el plugin, el orden sigue siendo el del DOM. Queda T-95. | 21 de diciembre de 2026 |
+| T-69 | `Ctrl+Alt+flecha` mueve el grupo entero del panel con el foco: al otro lado de su vecino o, si no lo tiene, al borde del layout o de su ventana. Es el atajo `moveGroup`. | 21 de diciembre de 2026 |
+| T-70 | El plugin `keyboard` pone en cada raíz una región `role="status"` y dice en ella lo que hacen sus atajos: dónde queda lo que se mueve, y que un grupo se maximiza, vuelve a su sitio, sale a una ventana o se cierra con ella. Los textos se cambian con la opción `labels`. Queda T-96. | 21 de diciembre de 2026 |
+| T-71 | Los sashes de un grid son una sola parada del tabulador: `AvPág` y `RePág` pasan el foco de uno a otro. El paso sigue en 16 px, con Inicio y Fin para los topes, y no llevan `aria-controls`: un sash separa dos partes del layout que no tienen un elemento propio. | 21 de diciembre de 2026 |
+| T-72 | El contenido de un grupo sin pestañas (sin cabecera, o con una que intercambia en lugar de apilar) es un `group` y no un `tabpanel`. | 21 de diciembre de 2026 |
+| T-73 | El contenido de un panel puede reenviar por el bus, con el tema `KEY_TOPIC` de `@chinampa/core/keyboard`, las teclas que el dock no oye: valen como si el foco estuviera en el envoltorio de su panel. La cámara de la demo lo hace desde su iframe. | 21 de diciembre de 2026 |
+| T-74 | Con el foco en una pestaña, una cabecera o el envoltorio de un contenido, el plugin se queda sus atajos de mover, maximizar y ventanas aunque no tengan nada que hacer. `Tab`, `F6` y `Escape` pasan al navegador cuando no hacen nada. Los atajos por defecto no han cambiado. | 21 de diciembre de 2026 |
+| T-76 | El marco de una ventana que flota es un `group` con el nombre de `labels.window`, y `Alt+Supr` la cierra entera (`closeWindow`). Queda T-96. | 21 de diciembre de 2026 |
 | T-27 | Las pestañas que no caben ya no se recortan: no bajan de 80 px (`--dock-tab-min-width`), la tira se desplaza con la rueda o con el foco, la del panel a la vista queda siempre visible y la cabecera enseña una lista con todas (`labels.tabs`). Queda T-91. | 21 de diciembre de 2026 |
 | T-33 | Con la tira llena, junto a la lista de pestañas queda un hueco libre (`--dock-header-grip`) del que se coge el grupo. | 21 de diciembre de 2026 |
 | T-62 | Toda cabecera tiene una zona de acciones. Un plugin les añade botones con `decorateHeaders`, y una cabecera propia la recibe en `actions`. `maximize({ button: true })` pone el botón de maximizar. Flotar y cerrar el grupo no tienen botón propio: T-92. | 21 de diciembre de 2026 |
