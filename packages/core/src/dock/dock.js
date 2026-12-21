@@ -67,6 +67,8 @@ import { WindowLayer } from './window-layer.js';
  * @property {string} tabs Nombre de la lista con todas las pestañas de un
  *   grupo, que aparece cuando no caben en su cabecera. Por defecto,
  *   `Pestañas`.
+ * @property {string} window Nombre, para un lector de pantalla, de cada
+ *   ventana que flota sobre el layout. Por defecto, `Ventana`.
  */
 
 /**
@@ -553,7 +555,13 @@ export function createDock(container, options = {}) {
     },
     toJSON: () => model.toJSON(),
     fromJSON: (layout) => model.fromJSON(layout),
-    labels: Object.freeze({ close: 'Cerrar', resize: 'Cambiar tamaño', tabs: 'Pestañas', ...options.labels }),
+    labels: Object.freeze({
+      close: 'Cerrar',
+      resize: 'Cambiar tamaño',
+      tabs: 'Pestañas',
+      window: 'Ventana',
+      ...options.labels,
+    }),
     get locked() {
       return locked;
     },
@@ -759,6 +767,8 @@ export function createDock(container, options = {}) {
       createRenderer,
       getInsets: (groupId) => views.get(groupId)?.insets ?? NO_INSETS,
       getId: dock.contentId,
+      // Sin pestaña que lo controle, el contenido no es el panel de ninguna.
+      getRole: (groupId) => (views.get(groupId)?.swaps ? 'group' : 'tabpanel'),
       onError,
     }),
   );
@@ -770,6 +780,7 @@ export function createDock(container, options = {}) {
       createGroupView,
       locked,
       sashLabel,
+      label: dock.labels.window,
       onError,
       // Una ventana que le hace sitio a su barra mueve el contenido de sus paneles.
       onDidInset: () => {

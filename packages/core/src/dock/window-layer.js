@@ -101,6 +101,8 @@ import { findWindow, getWindowOf } from '../model/layout.js';
  *   arrastrar.
  * @property {string} [sashLabel] Nombre de los sashes para un lector de
  *   pantalla.
+ * @property {string} [label] Nombre, para un lector de pantalla, del marco
+ *   de cada ventana que flota sobre el dock.
  * @property {(error: unknown) => void} onError Recibe los errores de los
  *   decoradores.
  * @property {() => void} [onDidInset] Un marco ha cambiado su `inset` y ya
@@ -465,6 +467,11 @@ export class WindowLayer {
     const element = container.ownerDocument.createElement('div');
     element.className = 'dock-window';
     element.dataset.windowId = id;
+    // La que se pinta fuera ya es una ventana para el sistema, con su título.
+    if (!hosting && this.#options.label) {
+      element.setAttribute('role', 'group');
+      element.setAttribute('aria-label', this.#options.label);
+    }
     // En su propia raíz, el marco va delante de la capa de paneles, como el
     // layout principal en el dock: es el orden en que los recorre el tabulador.
     container.insertBefore(element, hosting ? container.firstChild : null);

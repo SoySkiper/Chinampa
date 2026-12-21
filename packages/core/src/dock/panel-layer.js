@@ -71,6 +71,8 @@ import { findPanel, getGroups } from '../model/layout.js';
  *   dentro del hueco de ese grupo.
  * @property {(panelId: string) => string} getId Id que lleva en el DOM el
  *   envoltorio de ese panel: es al que apunta su pestaña.
+ * @property {(groupId: string) => string} [getRole] Rol del envoltorio del
+ *   panel que ese grupo tiene a la vista. Por defecto, `tabpanel`.
  * @property {(error: unknown) => void} onError Recibe los errores de los
  *   renderers.
  */
@@ -84,6 +86,7 @@ import { findPanel, getGroups } from '../model/layout.js';
  * @property {Rect | null} area Último sitio en el que se colocó.
  * @property {number | undefined} z Nivel al que está apilado, si no es el
  *   del layout principal.
+ * @property {string} role Rol que lleva el envoltorio.
  */
 
 /**
@@ -111,8 +114,10 @@ const FRAMES = /^(I?FRAME|OBJECT|EMBED)$/;
  * el contenido de un panel.
  *
  * Para un lector de pantalla, cada envoltorio es el panel de su pestaña
- * (`role="tabpanel"`), con el título del panel como nombre. Se le puede dar
- * el foco, pero no es una parada del tabulador.
+ * (`role="tabpanel"`), con el título del panel como nombre. En un grupo sin
+ * pestañas no hay pestaña que lo controle, y quien crea la capa le da otro
+ * rol con `getRole`. Se le puede dar el foco, pero no es una parada del
+ * tabulador.
  */
 export class PanelLayer {
   /**
@@ -194,7 +199,7 @@ export class PanelLayer {
 
   /** @param {PanelPaint} render */
   #renderOnce({ state, layout }) {
-    const { getInsets, onError } = this.#options;
+    const { getInsets, getRole, onError } = this.#options;
     const groups = getGroups(state);
 
     // Primero se lee del DOM (los márgenes) y después se escribe, para no
@@ -238,7 +243,13 @@ export class PanelLayer {
         }
 
         if (area && panel.id === group.activePanelId) {
-          this.#show(entry ?? this.#create(panel, area.layer ?? this.element), area);
+          const shown = entry ?? this.#create(panel, area.layer ?? this.element);
+          const role = getRole?.(group.id) ?? 'tabpanel';
+          if (shown.role !== role) {
+            shown.role = role;
+            shown.element.setAttribute('role', role);
+          }
+          this.#show(shown, area);
         } else if (entry) {
           this.#hide(entry);
         }
@@ -297,7 +308,7 @@ export class PanelLayer {
 
     layer.appendChild(element);
     /** @type {Entry} */
-    const entry = { panel, renderer, element, visible: false, area: null, z: undefined };
+    const entry = { panel, renderer, element, visible: false, area: null, z: undefined, role: 'tabpanel' };
     this.#entries.set(panel.id, entry);
     // El renderer crea su contenido en el documento del dock: si nace en
     // otro, se entera como si acabara de llegar a él.

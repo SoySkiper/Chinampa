@@ -2626,9 +2626,9 @@ describe('createDock y el teclado: sashes', () => {
     const { dock } = setup();
     const { dock: english } = setup({ labels: { resize: 'Resize' } });
 
-    expect(dock.labels).toEqual({ close: 'Cerrar', resize: 'Cambiar tamaño', tabs: 'Pestañas' });
+    expect(dock.labels).toEqual({ close: 'Cerrar', resize: 'Cambiar tamaño', tabs: 'Pestañas', window: 'Ventana' });
     expect(find(dock, '.dock-sash').getAttribute('aria-label')).toBe('Cambiar tamaño');
-    expect(english.labels).toEqual({ close: 'Cerrar', resize: 'Resize', tabs: 'Pestañas' });
+    expect(english.labels).toEqual({ close: 'Cerrar', resize: 'Resize', tabs: 'Pestañas', window: 'Ventana' });
     expect(find(english, '.dock-sash').getAttribute('aria-label')).toBe('Resize');
   });
 
@@ -2636,6 +2636,40 @@ describe('createDock y el teclado: sashes', () => {
     const { dock } = setup({ layout: withWindow(), labels: { resize: 'Resize' } });
 
     expect(find(dock, '.dock-window .dock-sash').getAttribute('aria-label')).toBe('Resize');
+  });
+
+  it('una ventana que flota es un grupo con el nombre de `labels.window`', () => {
+    const { dock } = setup({ layout: withWindow() });
+    const { dock: english } = setup({ layout: withWindow(), labels: { window: 'Window' } });
+
+    expect(find(dock, '.dock-window').getAttribute('role')).toBe('group');
+    expect(find(dock, '.dock-window').getAttribute('aria-label')).toBe('Ventana');
+    expect(find(english, '.dock-window').getAttribute('aria-label')).toBe('Window');
+  });
+
+  it('el contenido de un grupo sin pestañas no es el panel de ninguna: es un grupo con nombre', () => {
+    const { dock } = setup();
+
+    expect(panel(dock, 'camara').getAttribute('role')).toBe('tabpanel');
+
+    dock.updateGroup('der', { header: 'none' });
+
+    expect(panel(dock, 'camara').getAttribute('role')).toBe('group');
+    expect(panel(dock, 'camara').getAttribute('aria-label')).toBe('Cámara 1');
+
+    dock.updateGroup('der', { header: undefined });
+
+    expect(panel(dock, 'camara').getAttribute('role')).toBe('tabpanel');
+  });
+
+  it('con una cabecera propia que no deja elegir entre paneles, tampoco', () => {
+    const { dock } = setup({
+      headers: { titulo: () => ({ element: document.createElement('div'), swap: true }) },
+    });
+
+    dock.updateGroup('der', { header: 'titulo' });
+
+    expect(panel(dock, 'camara').getAttribute('role')).toBe('group');
   });
 
   it('las flechas sobre un sash cambian el tamaño de los grupos y recolocan su contenido', () => {
