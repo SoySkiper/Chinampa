@@ -43,6 +43,7 @@ import { WindowLayer } from './window-layer.js';
 /** @typedef {import('../model/layout.js').PanelState} PanelState */
 /** @typedef {import('../model/serialize.js').LayoutInput} LayoutInput */
 /** @typedef {import('../model/serialize.js').SerializedLayout} SerializedLayout */
+/** @typedef {import('./group-view.js').HeaderDecorator} HeaderDecorator */
 /** @typedef {import('./group-view.js').HeaderFactory} HeaderFactory */
 /** @typedef {import('./group-view.js').Insets} Insets */
 /** @typedef {import('./panel-layer.js').PanelFactory} PanelFactory */
@@ -63,6 +64,9 @@ import { WindowLayer } from './window-layer.js';
  * @property {string} resize Nombre, para un lector de pantalla, de la línea
  *   que separa dos grupos y les cambia el tamaño. Por defecto,
  *   `Cambiar tamaño`.
+ * @property {string} tabs Nombre de la lista con todas las pestañas de un
+ *   grupo, que aparece cuando no caben en su cabecera. Por defecto,
+ *   `Pestañas`.
  */
 
 /**
@@ -88,6 +92,10 @@ import { WindowLayer } from './window-layer.js';
  * @property {(decorator: WindowDecorator) => Disposable} decorateWindows
  *   Añade algo al marco de cada ventana, a las que hay y a las que vengan:
  *   por ejemplo, las asas para cambiarle el tamaño.
+ * @property {(decorator: HeaderDecorator) => Disposable} decorateHeaders
+ *   Añade algo a la zona de acciones de la cabecera de cada grupo, a las que
+ *   hay y a las que vengan: por ejemplo, un botón que lo maximiza. Un grupo
+ *   sin cabecera no tiene dónde ponerlo.
  * @property {(decorator: (root: HTMLElement) => Disposable | void) => Disposable} decorateRoots
  *   Añade algo a cada raíz en la que pinta el dock: la suya (`dock.element`)
  *   y la de cada ventana que se pinta fuera con `hostWindow`, las que hay y
@@ -390,6 +398,13 @@ export function createDock(container, options = {}) {
    */
   const roots = disposables.add(new Decorations(onError));
   roots.add(element);
+
+  /**
+   * Cabeceras de los grupos que la tienen, para quien les añade acciones.
+   *
+   * @type {Decorations<import('./group-view.js').GroupHeader>}
+   */
+  const groupHeaders = disposables.add(new Decorations(onError));
   // Para soltar en una ventana que no es la del arrastre hay que saber dónde
   // está su página: se apunta cada vez que el puntero entra en una raíz.
   roots.decorate((root) => {
@@ -538,7 +553,7 @@ export function createDock(container, options = {}) {
     },
     toJSON: () => model.toJSON(),
     fromJSON: (layout) => model.fromJSON(layout),
-    labels: Object.freeze({ close: 'Cerrar', resize: 'Cambiar tamaño', ...options.labels }),
+    labels: Object.freeze({ close: 'Cerrar', resize: 'Cambiar tamaño', tabs: 'Pestañas', ...options.labels }),
     get locked() {
       return locked;
     },
@@ -633,7 +648,7 @@ export function createDock(container, options = {}) {
    * @returns {GridGroupView}
    */
   const createGroupView = (group, watcher = observer) => {
-    const view = new GroupView(group, { dock, header, headers, onError });
+    const view = new GroupView(group, { dock, header, headers, onError, decorations: groupHeaders });
     views.set(group.id, view);
     bodies.set(view.body, view);
     watcher?.observe(view.body);
@@ -823,6 +838,7 @@ export function createDock(container, options = {}) {
       return { width: lastRender?.width ?? 0, height: lastRender?.height ?? 0 };
     },
     decorateWindows: (decorator) => layers.decorate(decorator),
+    decorateHeaders: (decorator) => groupHeaders.decorate(decorator),
     decorateRoots: (decorator) => roots.decorate(decorator),
     hostWindow,
     // Si falla, no propone nada y decide el dock.

@@ -794,7 +794,56 @@ describe('createDock', () => {
 
       expect(cell(dock, 'der').querySelector('.dock-group-header')?.firstElementChild).toBe(element);
       expect(cell(dock, 'izq').querySelector('.dock-tabs')).not.toBeNull();
-      expect(camera).toHaveBeenCalledExactlyOnceWith({ group: expect.objectContaining({ id: 'der' }), dock });
+      expect(camera).toHaveBeenCalledExactlyOnceWith({
+        group: expect.objectContaining({ id: 'der' }),
+        dock,
+        actions: cell(dock, 'der').querySelector('.dock-group-actions'),
+      });
+    });
+
+    it('un plugin añade acciones a la cabecera de cada grupo, a las que hay y a las que vengan', () => {
+      /** @type {string[]} */
+      const disposed = [];
+      const { dock } = setup({
+        plugins: [
+          ({ decorateHeaders }) =>
+            decorateHeaders(({ groupId, actions }) => {
+              const button = document.createElement('button');
+              button.className = 'accion';
+              button.textContent = groupId;
+              actions.append(button);
+              return { dispose: () => void disposed.push(groupId) };
+            }),
+        ],
+      });
+      const names = () => [...dock.element.querySelectorAll('.dock-group-actions > .accion')].map((b) => b.textContent);
+
+      expect(names()).toEqual(['izq', 'der']);
+      // La zona de acciones va detrás de la cabecera, dentro de su hueco.
+      expect(cell(dock, 'izq').querySelector('.dock-group-header')?.lastElementChild?.className).toBe(
+        'dock-group-actions',
+      );
+
+      dock.addPanel({ id: 'nuevo', component: 'texto' }, { groupId: 'der', position: 'bottom' });
+      expect(names()).toHaveLength(3);
+
+      // Un grupo que se queda sin cabecera ya no tiene acciones.
+      dock.updateGroup('izq', { header: 'none' });
+      expect(disposed).toEqual(['izq']);
+      expect(names()).toHaveLength(2);
+    });
+
+    it('al retirar el decorador se van sus acciones', () => {
+      /** @type {import('../index.js').PluginContext | undefined} */
+      let context;
+      const { dock } = setup({ plugins: [(received) => void (context = received)] });
+      const remove = vi.fn();
+
+      const decoration = context?.decorateHeaders(() => ({ dispose: remove }));
+      expect(remove).not.toHaveBeenCalled();
+
+      decoration?.dispose();
+      expect(remove).toHaveBeenCalledTimes(dock.groups.length);
     });
 
     it('si una cabecera propia falla, avisa a `onError` y el contenido se pinta', () => {
@@ -2577,9 +2626,9 @@ describe('createDock y el teclado: sashes', () => {
     const { dock } = setup();
     const { dock: english } = setup({ labels: { resize: 'Resize' } });
 
-    expect(dock.labels).toEqual({ close: 'Cerrar', resize: 'Cambiar tamaño' });
+    expect(dock.labels).toEqual({ close: 'Cerrar', resize: 'Cambiar tamaño', tabs: 'Pestañas' });
     expect(find(dock, '.dock-sash').getAttribute('aria-label')).toBe('Cambiar tamaño');
-    expect(english.labels).toEqual({ close: 'Cerrar', resize: 'Resize' });
+    expect(english.labels).toEqual({ close: 'Cerrar', resize: 'Resize', tabs: 'Pestañas' });
     expect(find(english, '.dock-sash').getAttribute('aria-label')).toBe('Resize');
   });
 

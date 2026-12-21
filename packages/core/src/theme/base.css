@@ -26,6 +26,13 @@
  *   --dock-window-border-color  Color de la línea que rodea una ventana.
  *   --dock-window-shadow      Sombra de una ventana.
  *   --dock-window-resize-size  Grosor de las asas que le cambian el tamaño.
+ *   --dock-tab-min-width      Ancho del que una pestaña no baja cuando no
+ *                             caben todas: a partir de ahí, la tira se
+ *                             desplaza.
+ *   --dock-header-grip        Hueco libre que queda en la cabecera para coger
+ *                             el grupo cuando las pestañas la llenan.
+ *   --dock-tabs-more-icon     Imagen del botón que despliega la lista de
+ *                             pestañas.
  */
 
 /*
@@ -203,6 +210,7 @@
 }
 
 .dock-group-header {
+  display: flex;
   flex: none;
   height: var(--dock-header-height, 32px);
   overflow: hidden;
@@ -213,11 +221,77 @@
   touch-action: none;
 }
 
-/* La cabecera, sea la del core o una propia, ocupa todo su hueco. */
+/*
+ * La cabecera, sea la del core o una propia, ocupa todo su hueco, menos lo
+ * que pida la zona de acciones que va a continuación.
+ */
 .dock-group-header > * {
   box-sizing: border-box;
-  width: 100%;
+  flex: 1 1 0;
+  min-width: 0;
   height: 100%;
+}
+
+/*
+ * Zona de acciones: los botones que añaden la cabecera y los plugins. Lo que
+ * queda libre en ella arrastra el grupo.
+ */
+.dock-group-header > .dock-group-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
+/* Botón de la zona de acciones. */
+.dock-group-action,
+.dock-tabs-more {
+  box-sizing: border-box;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  margin: 0 2px;
+  font: inherit;
+  color: var(--dock-tab-fg, #59636e);
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+}
+
+.dock-group-action:hover,
+.dock-tabs-more:hover {
+  background-color: var(--dock-tab-hover-bg, rgb(31 35 40 / 10%));
+}
+
+.dock-group-action:focus-visible,
+.dock-tabs-more:focus-visible {
+  outline: 2px solid var(--dock-accent, #0969da);
+  outline-offset: -2px;
+}
+
+/*
+ * Lista con todas las pestañas: un `select` del que solo se ve la flecha.
+ * Aparece cuando no caben, y deja a su lado un hueco del que coger el grupo.
+ */
+.dock-tabs-more {
+  margin-inline-end: var(--dock-header-grip, 20px);
+  color: transparent;
+  appearance: none;
+  background: var(
+      --dock-tabs-more-icon,
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%2359636e' stroke-width='1.5'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E")
+    )
+    center no-repeat;
+}
+
+.dock-tabs-more[hidden] {
+  display: none;
+}
+
+.dock-tabs-more > option {
+  color: var(--dock-fg, #1f2328);
+  background: var(--dock-bg, #ffffff);
 }
 
 /*
@@ -231,9 +305,11 @@
 
 /* Pestañas */
 
+/* Las pestañas que no caben no se recortan: la tira se desplaza, sin barra. */
 .dock-tabs {
   display: flex;
-  overflow: hidden;
+  overflow: auto hidden;
+  scrollbar-width: none;
   font-size: var(--dock-tab-font-size, 13px);
   user-select: none;
 }
@@ -244,7 +320,7 @@
   flex: 0 1 auto;
   gap: 4px;
   align-items: center;
-  min-width: 48px;
+  min-width: var(--dock-tab-min-width, 80px);
   max-width: 240px;
   padding: 0 6px 0 12px;
   color: var(--dock-tab-fg, #59636e);

@@ -45,19 +45,20 @@ function setup({ close = 'Cerrar', ownerDocument = document } = {}) {
     /** @type {unknown} */ ({
       element: root,
       model,
-      labels: { close },
+      labels: { close, tabs: 'Pestañas' },
       contentId: (/** @type {string} */ id) => `contenido-${id}`,
     })
   );
 
-  const header = createTabsHeader({ group: groupOf(model), dock });
-  root.appendChild(header.element);
+  const actions = ownerDocument.createElement('div');
+  const header = createTabsHeader({ group: groupOf(model), dock, actions });
+  root.append(header.element, actions);
   model.onDidChange(({ state }) => {
     const group = findGroup(state, 'g');
     if (group) header.update?.(group);
   });
 
-  return { model, header, element: header.element };
+  return { model, header, element: header.element, actions };
 }
 
 /**
@@ -396,6 +397,114 @@ describe('createTabsHeader', () => {
 
       expect(model.state).toBe(state);
     });
+  });
+});
+
+describe('createTabsHeader cuando las pestañas no caben', () => {
+  /**
+   * Hace que la tira mida `width` y que sus pestañas pidan `content`: jsdom
+   * no calcula tamaños.
+   *
+   * @param {HTMLElement} element
+   * @param {number} width
+   * @param {number} content
+   */
+  const size = (element, width, content) => {
+    Object.defineProperty(element, 'clientWidth', { configurable: true, value: width });
+    Object.defineProperty(element, 'scrollWidth', { configurable: true, value: content });
+    element.getBoundingClientRect = () => new DOMRect(0, 0, width, 32);
+  };
+
+  /** @param {HTMLElement} actions */
+  const listOf = (actions) => /** @type {HTMLSelectElement} */ (actions.querySelector('select.dock-tabs-more'));
+
+  it('mientras caben, la lista de pestañas no se ve', () => {
+    const { actions } = setup();
+
+    expect(listOf(actions).hidden).toBe(true);
+    expect(listOf(actions).getAttribute('aria-label')).toBe('Pestañas');
+  });
+
+  it('cuando no caben, la zona de acciones enseña una lista con todas', () => {
+    const { header, element, actions } = setup();
+    size(element, 100, 300);
+
+    header.resize?.();
+
+    const list = listOf(actions);
+    expect(list.hidden).toBe(false);
+    expect([...list.options].map((option) => [option.value, option.textContent])).toEqual([
+      ['a', 'Mapa'],
+      ['b', 'b'],
+      ['c', 'Detalle'],
+    ]);
+    expect(list.value).toBe('a');
+  });
+
+  it('elegir una pestaña de la lista pone su panel a la vista', () => {
+    const { model, header, element, actions } = setup();
+    size(element, 100, 300);
+    header.resize?.();
+
+    const list = listOf(actions);
+    list.value = 'c';
+    list.dispatchEvent(new Event('change', { bubbles: true }));
+
+    expect(sketch(model.state)).toBe('H[>(a b c*) (z*)]');
+    expect(list.value).toBe('c');
+  });
+
+  it('la lista sigue a los paneles del grupo, y se esconde cuando vuelven a caber', () => {
+    const { model, header, element, actions } = setup();
+    size(element, 100, 300);
+    header.resize?.();
+
+    model.dispatch({ type: 'removePanel', panelId: 'b' });
+    expect([...listOf(actions).options].map((option) => option.value)).toEqual(['a', 'c']);
+
+    size(element, 400, 300);
+    header.resize?.();
+    expect(listOf(actions).hidden).toBe(true);
+  });
+
+  it('la tira se desplaza hasta la pestaña del panel que pasa a estar a la vista', () => {
+    const { model, element } = setup();
+    size(element, 100, 300);
+    const tabC = /** @type {HTMLElement} */ (element.querySelector('[data-panel-id="c"]'));
+    tabC.getBoundingClientRect = () => new DOMRect(220, 0, 80, 32);
+
+    model.dispatch({ type: 'setActivePanel', panelId: 'c' });
+    // Su borde derecho, en 300, queda en el de la tira, en 100.
+    expect(element.scrollLeft).toBe(200);
+
+    const tabA = /** @type {HTMLElement} */ (element.querySelector('[data-panel-id="a"]'));
+    tabA.getBoundingClientRect = () => new DOMRect(-200, 0, 80, 32);
+    model.dispatch({ type: 'setActivePanel', panelId: 'a' });
+    expect(element.scrollLeft).toBe(0);
+  });
+
+  it('la rueda del ratón desplaza la tira hacia los lados, solo si no caben', () => {
+    const { element } = setup();
+    const wheel = () => {
+      const event = new WheelEvent('wheel', { deltaY: 40, bubbles: true, cancelable: true });
+      element.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    expect(wheel()).toBe(false);
+    expect(element.scrollLeft).toBe(0);
+
+    size(element, 100, 300);
+    expect(wheel()).toBe(true);
+    expect(element.scrollLeft).toBe(40);
+  });
+
+  it('al retirar la cabecera se lleva su lista', () => {
+    const { header, actions } = setup();
+
+    header.dispose?.();
+
+    expect(actions.children).toHaveLength(0);
   });
 });
 

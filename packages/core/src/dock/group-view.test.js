@@ -182,7 +182,11 @@ describe('GroupView', () => {
 
       expect(view.element.dataset.header).toBe('camera');
       expect(view.element.querySelector('.dock-group-header')?.firstElementChild).toBe(camera.renderer.element);
-      expect(camera.factory).toHaveBeenCalledExactlyOnceWith({ group: group(model), dock });
+      expect(camera.factory).toHaveBeenCalledExactlyOnceWith({
+        group: group(model),
+        dock,
+        actions: view.element.querySelector('.dock-group-actions'),
+      });
     });
 
     it('una cabecera propia puede llamarse como una de las del core', () => {

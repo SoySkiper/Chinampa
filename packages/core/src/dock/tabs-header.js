@@ -34,10 +34,16 @@ function closest(event, selector) {
  * de una pestaña a otra; Enter o espacio ponen su panel a la vista, y Supr lo
  * cierra.
  *
+ * Las pestañas que no caben no se recortan: la tira se desplaza, con la rueda
+ * del ratón o al llevar el foco a una pestaña, y la del panel a la vista
+ * queda siempre visible. Mientras no caben, la zona de acciones de la
+ * cabecera enseña una lista con todas, para ir a cualquiera, y a su lado un
+ * hueco libre del que coger el grupo.
+ *
  * @param {HeaderContext} context
  * @returns {HeaderRenderer}
  */
-export function createTabsHeader({ group, dock }) {
+export function createTabsHeader({ group, dock, actions }) {
   const { model } = dock;
   const ownerDocument = dock.element.ownerDocument;
   const closeLabel = dock.labels.close;
@@ -45,6 +51,67 @@ export function createTabsHeader({ group, dock }) {
   const element = ownerDocument.createElement('div');
   element.className = 'dock-tabs';
   element.setAttribute('role', 'tablist');
+
+  // Lista con todas las pestañas. Es un `select`: su desplegable lo pinta el
+  // navegador, así que no lo recorta ningún grupo y vale con teclado y dedo.
+  const more = ownerDocument.createElement('select');
+  more.className = 'dock-tabs-more';
+  more.hidden = true;
+  more.title = dock.labels.tabs;
+  more.setAttribute('aria-label', dock.labels.tabs);
+  more.addEventListener('change', () => {
+    if (findPanel(model.state, more.value)) model.dispatch({ type: 'setActivePanel', panelId: more.value });
+  });
+  actions?.prepend(more);
+
+  let current = group;
+  /** Id del panel cuya pestaña se dejó a la vista la última vez. @type {string | null | undefined} */
+  let revealed;
+
+  /** `true` si las pestañas no caben en la tira. */
+  const overflows = () => element.scrollWidth > element.clientWidth;
+
+  /**
+   * Enseña la lista si las pestañas no caben y, si ha cambiado el panel a la
+   * vista o `force` lo pide, desplaza la tira hasta su pestaña.
+   *
+   * @param {boolean} [force]
+   */
+  const fit = (force) => {
+    const over = overflows();
+    more.hidden = !over;
+    if (over) {
+      more.replaceChildren(
+        ...current.panels.map((panel) => {
+          const option = ownerDocument.createElement('option');
+          option.value = panel.id;
+          option.textContent = panel.title ?? panel.id;
+          return option;
+        }),
+      );
+      more.value = current.activePanelId ?? '';
+    }
+
+    const active = current.activePanelId;
+    if (!force && active === revealed) return;
+    revealed = active;
+    const tab = active === null || active === undefined ? undefined : tabs.get(active)?.element;
+    if (!tab || !overflows()) return;
+
+    // Con los rectángulos vale igual donde se escribe de derecha a izquierda.
+    const strip = element.getBoundingClientRect();
+    const box = tab.getBoundingClientRect();
+    if (box.left < strip.left) element.scrollLeft += box.left - strip.left;
+    else if (box.right > strip.right) element.scrollLeft += box.right - strip.right;
+  };
+
+  // La rueda desplaza la tira hacia los lados.
+  element.addEventListener('wheel', (event) => {
+    if (event.deltaX !== 0 || event.deltaY === 0 || !overflows()) return;
+
+    element.scrollLeft += event.deltaY;
+    event.preventDefault();
+  });
 
   /** Id de panel → su pestaña. @type {Map<string, Tab>} */
   const tabs = new Map();
@@ -72,8 +139,9 @@ export function createTabsHeader({ group, dock }) {
     return { element: tab, title, close };
   };
 
-  /** @param {GroupNode} current */
-  const update = (current) => {
+  /** @param {GroupNode} next */
+  const update = (next) => {
+    current = next;
     /** Sitio que le toca a la siguiente pestaña. @type {ChildNode | null} */
     let expected = element.firstChild;
     for (const panel of current.panels) {
@@ -112,6 +180,7 @@ export function createTabsHeader({ group, dock }) {
       tabs.delete(id);
       tab.element.remove();
     }
+    fit();
   };
 
   /**
@@ -224,5 +293,11 @@ export function createTabsHeader({ group, dock }) {
   });
 
   update(group);
-  return { element, update };
+  return {
+    element,
+    update,
+    // La tira cambia de ancho con su grupo: lo que cabía puede dejar de caber.
+    resize: () => fit(true),
+    dispose: () => more.remove(),
+  };
 }

@@ -11,6 +11,26 @@ import { createTabsHeader } from './tabs-header.js';
  * @property {GroupNode} group Grupo tal como está en ese momento.
  * @property {Dock} dock Para cambiar el layout con sus métodos o hablar con
  *   los paneles por `dock.bus`.
+ * @property {HTMLElement} actions Zona de acciones de la cabecera, a
+ *   continuación de `element`: la misma que reciben los plugins con
+ *   `decorateHeaders`. La cabecera puede poner ahí sus propios botones.
+ */
+
+/**
+ * Cabecera de un grupo, tal como la ve quien le añade acciones.
+ *
+ * @typedef {Object} GroupHeader
+ * @property {string} groupId Grupo al que pertenece. No cambia mientras la
+ *   cabecera exista.
+ * @property {HTMLElement} actions Zona de acciones, al final de la cabecera:
+ *   es donde van los botones. Lo que queda libre en ella arrastra el grupo.
+ */
+
+/**
+ * Añade algo a la cabecera de cada grupo, como un botón. Se llama una vez por
+ * cabecera; lo que devuelve se libera cuando la cabecera se retira.
+ *
+ * @typedef {(header: GroupHeader) => import('../lifecycle/disposable.js').Disposable | void} HeaderDecorator
  */
 
 /**
@@ -30,6 +50,8 @@ import { createTabsHeader } from './tabs-header.js';
  *   como la barra de título de una cámara.
  * @property {(group: GroupNode) => void} [update] Se llama cuando cambian los
  *   paneles del grupo o el que está a la vista.
+ * @property {() => void} [resize] Se llama cuando el grupo cambia de tamaño,
+ *   donde hay `ResizeObserver`.
  * @property {() => void} [dispose] Se llama cuando la cabecera se retira.
  */
 
@@ -54,6 +76,8 @@ import { createTabsHeader } from './tabs-header.js';
  *   propias, por nombre.
  * @property {(error: unknown) => void} onError Recibe los errores de las
  *   cabeceras propias.
+ * @property {import('../lifecycle/decorations.js').Decorations<GroupHeader>} [decorations]
+ *   Conjunto en el que se apunta cada cabecera, para quien les añade acciones.
  */
 
 /** @type {Insets} */
@@ -98,6 +122,8 @@ export class GroupView {
   #header = null;
   /** @type {HTMLElement | null} */
   #headerSlot = null;
+  /** @type {GroupHeader | null} */
+  #decorated = null;
   /** @type {Insets | null} */
   #insets = null;
 
@@ -153,9 +179,13 @@ export class GroupView {
     return this.#headerSlot ? [...this.#headerSlot.querySelectorAll('[data-panel-id]')].map(asHTMLElement) : [];
   }
 
-  /** Hace que los márgenes se vuelvan a medir la próxima vez que se pidan. */
+  /**
+   * El grupo ha cambiado de tamaño: los márgenes se vuelven a medir la
+   * próxima vez que se pidan, y la cabecera se entera.
+   */
   invalidateInsets() {
     this.#insets = null;
+    safely(() => this.#header?.resize?.(), this.#options.onError);
   }
 
   /**
@@ -192,27 +222,34 @@ export class GroupView {
    * @param {GroupNode} group
    */
   #addHeader(factory, group) {
-    const { dock, onError } = this.#options;
+    const { dock, onError, decorations } = this.#options;
+    const { ownerDocument } = this.element;
+    const actions = ownerDocument.createElement('div');
+    actions.className = 'dock-group-actions';
     const header = safely(() => {
-      const created = factory({ group, dock });
+      const created = factory({ group, dock, actions });
       // Mejor avisar aquí que fallar al colocarla, a mitad del pintado.
       if (!created?.element) throw new TypeError('La cabecera no ha devuelto `element`');
       return created;
     }, onError);
     if (!header) return;
 
-    const slot = this.element.ownerDocument.createElement('div');
+    const slot = ownerDocument.createElement('div');
     slot.className = 'dock-group-header';
-    slot.appendChild(header.element);
+    slot.append(header.element, actions);
     slot.addEventListener('pointerdown', this.#onHeaderPointerDown);
     this.element.insertBefore(slot, this.body);
 
     this.#header = header;
     this.#headerSlot = slot;
+    this.#decorated = { groupId: this.#groupId, actions };
+    decorations?.add(this.#decorated);
   }
 
   #removeHeader() {
     const header = this.#header;
+    if (this.#decorated) this.#options.decorations?.remove(this.#decorated);
+    this.#decorated = null;
     this.#header = null;
     this.#headerSlot?.remove();
     this.#headerSlot = null;

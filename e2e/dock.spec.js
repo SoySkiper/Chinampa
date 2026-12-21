@@ -7,10 +7,12 @@ import {
   cellBox,
   cells,
   dragSash,
+  dropOverlay,
   expectPanelsAligned,
   focusGroup,
   openPlayground,
   panel,
+  pointIn,
   savedLayout,
   tab,
   tabTitles,
@@ -123,15 +125,76 @@ test.describe('pestañas', () => {
     await expectPanelsAligned(page);
   });
 
-  test('con muchas pestañas, la tira no se sale de su grupo', async ({ page }) => {
+  test('con muchas pestañas, la cabecera no se sale de su grupo', async ({ page }) => {
     await focusGroup(page, 'lista');
     for (let index = 0; index < 8; index += 1) await page.getByTestId('add-tab').click();
 
     const lista = await cellBox(page, 'lista');
-    const strip = await boxOf(cell(page, 'lista').locator('.dock-tabs'));
-    expect(strip.width).toBe(lista.width);
-    expect(strip.height).toBe(32);
+    const header = await boxOf(cell(page, 'lista').locator('.dock-group-header'));
+    expect(header.width).toBe(lista.width);
+    expect(header.height).toBe(32);
     await expectPanelsAligned(page);
+  });
+
+  test('las pestañas que no caben no encogen hasta no leerse: la tira se desplaza hasta la que está a la vista', async ({
+    page,
+  }) => {
+    const more = cell(page, 'lista').locator('.dock-tabs-more');
+    await expect(more).toBeHidden();
+
+    await focusGroup(page, 'lista');
+    for (let index = 0; index < 8; index += 1) await page.getByTestId('add-tab').click();
+
+    await expect(more).toBeVisible();
+    const strip = await boxOf(cell(page, 'lista').locator('.dock-tabs'));
+    const active = await boxOf(cell(page, 'lista').locator('.dock-tab-active'));
+    expect(active.width).toBeGreaterThanOrEqual(80);
+    expect(active.x).toBeGreaterThanOrEqual(strip.x);
+    expect(active.x + active.width).toBeLessThanOrEqual(strip.x + strip.width + 0.5);
+  });
+
+  test('la lista de pestañas lleva a cualquiera, también a las que no se ven', async ({ page }) => {
+    await focusGroup(page, 'lista');
+    for (let index = 0; index < 8; index += 1) await page.getByTestId('add-tab').click();
+    const more = cell(page, 'lista').locator('.dock-tabs-more');
+    await expect(more.locator('option')).toHaveCount(9);
+    await expect(tab(page, 'p-lista')).not.toBeInViewport();
+
+    await more.selectOption('p-lista');
+
+    await expect(tab(page, 'p-lista')).toHaveClass(/dock-tab-active/);
+    await expect(panel(page, 'p-lista')).toBeVisible();
+    const strip = await boxOf(cell(page, 'lista').locator('.dock-tabs'));
+    expect((await boxOf(tab(page, 'p-lista'))).x).toBe(strip.x);
+  });
+
+  test('la rueda del ratón desplaza la tira', async ({ page }) => {
+    await focusGroup(page, 'lista');
+    for (let index = 0; index < 8; index += 1) await page.getByTestId('add-tab').click();
+    const strip = cell(page, 'lista').locator('.dock-tabs');
+    const before = await strip.evaluate((element) => element.scrollLeft);
+    expect(before).toBeGreaterThan(0);
+
+    await strip.hover();
+    await page.mouse.wheel(0, -1000);
+
+    await expect.poll(() => strip.evaluate((element) => element.scrollLeft)).toBe(0);
+  });
+
+  test('con la tira llena, el grupo se coge del hueco que queda junto a la lista', async ({ page }) => {
+    await focusGroup(page, 'lista');
+    for (let index = 0; index < 8; index += 1) await page.getByTestId('add-tab').click();
+    const more = await boxOf(cell(page, 'lista').locator('.dock-tabs-more'));
+    const target = pointIn(await boxOf(body(page, 'mapa')), 0.5, 0.9);
+
+    await page.mouse.move(more.x + more.width + 10, more.y + more.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(target.x, target.y, { steps: 8 });
+
+    await expect(page.locator('.dock-drag-ghost')).toBeVisible();
+    await expect(dropOverlay(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
   });
 });
 
@@ -212,7 +275,11 @@ test.describe('cabeceras', () => {
     await expect(header.locator('.demo-camera-header')).toHaveText('Cámara×');
     await expect(cell(page, 'camaras').locator('.dock-tabs')).toHaveCount(0);
     expect((await boxOf(header)).height).toBe(32);
-    expect((await boxOf(header.locator('.demo-camera-header'))).width).toBe((await cellBox(page, 'camaras')).width);
+    const { width } = await cellBox(page, 'camaras');
+    expect((await boxOf(header)).width).toBe(width);
+    // La cabecera propia llega hasta la zona de acciones, que va a continuación.
+    const actions = await boxOf(header.locator('.dock-group-actions'));
+    expect((await boxOf(header.locator('.demo-camera-header'))).width).toBe(width - actions.width);
   });
 
   test('la cabecera propia recibe los cambios de su grupo', async ({ page }) => {
