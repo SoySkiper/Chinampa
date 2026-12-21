@@ -18,7 +18,7 @@ import {
   getPanels,
   getWindowOf,
 } from '../model/layout.js';
-import { GroupView } from './group-view.js';
+import { GroupView, lookup } from './group-view.js';
 import { PanelLayer } from './panel-layer.js';
 import { WindowLayer } from './window-layer.js';
 
@@ -46,6 +46,10 @@ import { WindowLayer } from './window-layer.js';
 /** @typedef {import('./group-view.js').HeaderDecorator} HeaderDecorator */
 /** @typedef {import('./group-view.js').HeaderFactory} HeaderFactory */
 /** @typedef {import('./group-view.js').Insets} Insets */
+/**
+ * @template T
+ * @typedef {import('./group-view.js').Registry<T>} Registry
+ */
 /** @typedef {import('./panel-layer.js').PanelFactory} PanelFactory */
 /** @typedef {import('./panel-layer.js').PanelRenderer} PanelRenderer */
 /** @typedef {import('./panel-layer.js').Slot} Slot */
@@ -144,12 +148,15 @@ import { WindowLayer } from './window-layer.js';
  * @property {string} [className] Clases CSS adicionales para el elemento raíz.
  * @property {LayoutInput} [layout] Layout inicial, guardado o escrito a mano.
  *   Sin él, el dock empieza vacío.
- * @property {Readonly<Record<string, PanelFactory>>} [components] Renderers
- *   de los paneles, por el nombre que cada panel lleva en `component`.
+ * @property {Registry<PanelFactory>} [components] Renderers de los paneles,
+ *   por el nombre que cada panel lleva en `component`: un objeto o una
+ *   función que recibe el nombre. Se consulta al crear el contenido de cada
+ *   panel, la primera vez que se ve.
  * @property {string} [header] Cabecera de los grupos que no piden otra:
  *   `tabs` (por defecto), `none` o el nombre de una de `headers`.
- * @property {Readonly<Record<string, HeaderFactory>>} [headers] Cabeceras
- *   propias, por nombre. Un grupo la elige con su opción `header`.
+ * @property {Registry<HeaderFactory>} [headers] Cabeceras propias, por
+ *   nombre: un objeto o una función que recibe el nombre. Un grupo la elige
+ *   con su opción `header`. Se consulta cada vez que el grupo cambia.
  * @property {boolean} [locked] Si es `true`, los sashes no se pueden
  *   arrastrar.
  * @property {boolean} [dragAndDrop] Con `false`, los paneles y los grupos no
@@ -310,6 +317,9 @@ import { WindowLayer } from './window-layer.js';
  *   su id, conservan su contenido.
  * @property {Readonly<DockLabels>} labels
  * @property {boolean} locked Si es `true`, los sashes no se pueden arrastrar.
+ * @property {number} minimumGroupWidth Ancho mínimo de los grupos que no
+ *   tienen el suyo, en píxeles. Al cambiarlo, el layout se reparte de nuevo.
+ * @property {number} minimumGroupHeight Su alto mínimo.
  * @property {boolean} dragAndDrop Con `false`, los paneles y los grupos no
  *   se pueden arrastrar, y el arrastre que haya en curso se cancela.
  * @property {(event: PointerEvent, source: DragSource) => boolean} startDrag
@@ -369,15 +379,9 @@ const NO_INSETS = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
  * @returns {Dock}
  */
 export function createDock(container, options = {}) {
-  const {
-    components = {},
-    header = 'tabs',
-    headers = {},
-    minimumGroupWidth = 100,
-    minimumGroupHeight = 80,
-    onError = rethrowLater,
-    canDrop,
-  } = options;
+  const { components = {}, header = 'tabs', headers = {}, onError = rethrowLater, canDrop } = options;
+  let minimumGroupWidth = options.minimumGroupWidth ?? 100;
+  let minimumGroupHeight = options.minimumGroupHeight ?? 80;
   const disposables = new DisposableStore();
   // Antes de tocar el DOM: si el layout no es válido, lanza y no queda nada
   // montado.
@@ -495,6 +499,13 @@ export function createDock(container, options = {}) {
     model.dispatch(command);
   };
 
+  /** Reparte de nuevo el layout: han cambiado los límites de los grupos. */
+  const relimit = () => {
+    // Las ventanas, antes: el pintado del layout principal coloca el contenido.
+    windows?.refresh();
+    grid?.refresh();
+  };
+
   /** @type {Dock} */
   const dock = {
     element,
@@ -570,6 +581,20 @@ export function createDock(container, options = {}) {
       // Las ventanas, antes: el pintado del layout principal coloca el contenido.
       if (windows) windows.locked = locked;
       if (grid) grid.locked = locked;
+    },
+    get minimumGroupWidth() {
+      return minimumGroupWidth;
+    },
+    set minimumGroupWidth(value) {
+      minimumGroupWidth = value;
+      relimit();
+    },
+    get minimumGroupHeight() {
+      return minimumGroupHeight;
+    },
+    set minimumGroupHeight(value) {
+      minimumGroupHeight = value;
+      relimit();
     },
     get dragAndDrop() {
       return drag.enabled;
@@ -700,12 +725,13 @@ export function createDock(container, options = {}) {
    * @returns {PanelRenderer}
    */
   const createRenderer = (panel) => {
-    const factory = panel.component !== undefined && Object.hasOwn(components, panel.component)
-      ? components[panel.component]
-      : undefined;
+    const { component } = panel;
     const renderer =
-      factory &&
+      component !== undefined &&
       safely(() => {
+        const factory = lookup(components, component);
+        if (!factory) return undefined;
+
         const created = factory({ panel, dock });
         // Mejor avisar aquí que fallar al colocarlo, a mitad del pintado.
         if (!created?.element) throw new TypeError(`El componente "${panel.component}" no ha devuelto \`element\``);

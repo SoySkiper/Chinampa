@@ -58,6 +58,26 @@ import { createTabsHeader } from './tabs-header.js';
 /** @typedef {(context: HeaderContext) => HeaderRenderer} HeaderFactory */
 
 /**
+ * Lo que el dock busca por nombre, como los componentes de los paneles: un
+ * objeto con una propiedad por nombre o una función que lo resuelve cada vez
+ * que hace falta, y que puede devolver otra cosa más adelante. La función es
+ * lo que usa un adaptador de framework cuyos nombres cambian después de
+ * crear el dock.
+ *
+ * @template T
+ * @typedef {Readonly<Record<string, T>> | ((name: string) => T | undefined)} Registry
+ */
+
+/**
+ * @template T
+ * @param {Registry<T>} registry
+ * @param {string} name
+ * @returns {T | undefined}
+ */
+export const lookup = (registry, name) =>
+  typeof registry === 'function' ? registry(name) : Object.hasOwn(registry, name) ? registry[name] : undefined;
+
+/**
  * Distancia, en píxeles, entre cada borde del hueco de un grupo y la zona
  * donde va el contenido de sus paneles.
  *
@@ -72,8 +92,7 @@ import { createTabsHeader } from './tabs-header.js';
  * @typedef {Object} GroupViewOptions
  * @property {Dock} dock
  * @property {string} header Cabecera de los grupos que no piden otra.
- * @property {Readonly<Record<string, HeaderFactory>>} headers Cabeceras
- *   propias, por nombre.
+ * @property {Registry<HeaderFactory>} headers Cabeceras propias, por nombre.
  * @property {(error: unknown) => void} onError Recibe los errores de las
  *   cabeceras propias.
  * @property {import('../lifecycle/decorations.js').Decorations<GroupHeader>} [decorations]
@@ -196,9 +215,10 @@ export class GroupView {
   update(group) {
     const { header, headers, onError } = this.#options;
     const wanted = group.header ?? header;
+    const factory = wanted === 'none' ? undefined : safely(() => lookup(headers, wanted), onError);
     // Un nombre desconocido se queda con las pestañas: es mejor que un grupo
     // del que no se puede cerrar ni elegir nada.
-    const kind = wanted === 'none' || Object.hasOwn(headers, wanted) ? wanted : 'tabs';
+    const kind = wanted === 'none' || factory ? wanted : 'tabs';
 
     if (kind === this.#kind) {
       safely(() => this.#header?.update?.(group), onError);
@@ -206,7 +226,7 @@ export class GroupView {
       this.#removeHeader();
       this.#kind = kind;
       this.element.dataset.header = kind;
-      if (kind !== 'none') this.#addHeader(headers[kind] ?? createTabsHeader, group);
+      if (kind !== 'none') this.#addHeader(factory ?? createTabsHeader, group);
     }
     this.#insets = null;
   }

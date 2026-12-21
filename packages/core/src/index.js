@@ -46,6 +46,10 @@ export { Splitview } from './splitview/splitview.js';
 /** @typedef {import('./dock/group-view.js').HeaderDecorator} HeaderDecorator */
 /** @typedef {import('./dock/group-view.js').HeaderFactory} HeaderFactory */
 /** @typedef {import('./dock/group-view.js').HeaderRenderer} HeaderRenderer */
+/**
+ * @template T
+ * @typedef {import('./dock/group-view.js').Registry<T>} Registry
+ */
 /** @typedef {import('./dock/panel-layer.js').PanelContext} PanelContext */
 /** @typedef {import('./dock/panel-layer.js').PanelFactory} PanelFactory */
 /** @typedef {import('./dock/panel-layer.js').PanelRenderer} PanelRenderer */

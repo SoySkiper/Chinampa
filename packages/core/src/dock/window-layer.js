@@ -362,6 +362,15 @@ export class WindowLayer {
   }
 
   /**
+   * Vuelve a pintar las ventanas. Hay que llamarlo cuando cambia algo que no
+   * ven por sí mismas, como los límites de tamaño de sus grupos.
+   */
+  refresh() {
+    for (const entry of this.#entries.values()) entry.stale = true;
+    this.#place();
+  }
+
+  /**
    * Ajusta las ventanas al tamaño del dock.
    *
    * @param {number} width

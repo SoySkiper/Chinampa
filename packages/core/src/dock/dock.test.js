@@ -3405,3 +3405,131 @@ describe('createDock: una ventana pintada fuera del dock', () => {
     });
   });
 });
+
+describe('createDock: componentes y cabeceras por función', () => {
+  it('`components` puede ser una función que recibe el nombre', () => {
+    const resolve = vi.fn((/** @type {string} */ name) =>
+      name === 'texto' ? (/** @type {PanelContext} */ context) => createContent(context) : undefined,
+    );
+    const container = createContainer();
+    const dock = createDock(container, { layout: twoGroups(), components: resolve });
+    docks.push(dock);
+    dock.layout(800, 600);
+
+    expect(panel(dock, 'mapa').textContent).toBe('mapa');
+    // Se le pregunta al crear cada contenido: el de `lista` aún no se ha visto.
+    expect(resolve).toHaveBeenCalledTimes(2);
+
+    dock.setActivePanel('lista');
+    expect(resolve).toHaveBeenCalledTimes(3);
+  });
+
+  it('el nombre que la función no conoce enseña su hueco, y lo que devuelva después vale para los que vengan', () => {
+    /** @type {Record<string, import('../index.js').PanelFactory>} */
+    const known = {};
+    const container = createContainer();
+    const dock = createDock(container, { layout: twoGroups(), components: (name) => known[name] });
+    docks.push(dock);
+    dock.layout(800, 600);
+    expect(panel(dock, 'mapa').querySelector('.dock-panel-missing')?.textContent).toBe('texto');
+
+    known.texto = createContent;
+    dock.setActivePanel('lista');
+
+    expect(panel(dock, 'lista').textContent).toBe('lista');
+  });
+
+  it('si la función falla, avisa a `onError` y el panel enseña su hueco', () => {
+    const failure = new Error('Sin registro');
+    const onError = vi.fn();
+    const container = createContainer();
+    const dock = createDock(container, {
+      layout: twoGroups(),
+      onError,
+      components: () => {
+        throw failure;
+      },
+    });
+    docks.push(dock);
+    dock.layout(800, 600);
+
+    expect(onError).toHaveBeenCalledWith(failure);
+    expect(panel(dock, 'mapa').querySelector('.dock-panel-missing')).not.toBeNull();
+  });
+
+  it('`headers` también: la cabecera que la función no conoce se queda con las pestañas', () => {
+    /** @type {Record<string, import('../index.js').HeaderFactory>} */
+    const known = {};
+    const { dock } = setup({ headers: (name) => known[name] });
+
+    dock.updateGroup('der', { header: 'titulo' });
+    expect(cell(dock, 'der').querySelector('.dock-tabs')).not.toBeNull();
+
+    // Se le vuelve a preguntar cuando el grupo cambia.
+    known.titulo = () => {
+      const element = document.createElement('div');
+      element.className = 'titulo';
+      return { element };
+    };
+    dock.updatePanel('camara', { title: 'Otra' });
+
+    expect(cell(dock, 'der').querySelector('.dock-tabs')).toBeNull();
+    expect(cell(dock, 'der').querySelector('.titulo')).not.toBeNull();
+  });
+
+  it('una función no cambia quién manda en `tabs` y en `none`', () => {
+    const resolve = vi.fn(() => undefined);
+    const { dock } = setup({ headers: resolve });
+
+    dock.updateGroup('der', { header: 'none' });
+
+    expect(cell(dock, 'der').querySelector('.dock-group-header')).toBeNull();
+    expect(resolve).not.toHaveBeenCalledWith('none');
+  });
+});
+
+describe('createDock: mínimos de los grupos que cambian', () => {
+  it('`minimumGroupWidth` se puede cambiar, y el layout se reparte de nuevo', () => {
+    const { dock } = setup();
+    expect(dock.minimumGroupWidth).toBe(100);
+    expect(box(cell(dock, 'izq'))).toEqual([0, 0, 300, 600]);
+
+    dock.minimumGroupWidth = 350;
+
+    expect(dock.minimumGroupWidth).toBe(350);
+    expect(box(cell(dock, 'izq'))).toEqual([0, 0, 350, 600]);
+    expect(box(panel(dock, 'camara'))[0]).toBe(350);
+    expect(dock.minimumSize.width).toBe(700);
+  });
+
+  it('`minimumGroupHeight`, también', () => {
+    const { dock } = setup({ minimumGroupHeight: 40 });
+    expect(dock.minimumGroupHeight).toBe(40);
+
+    dock.minimumGroupHeight = 250;
+
+    expect(dock.minimumSize.height).toBe(250);
+  });
+
+  it('el mínimo propio de un grupo sigue mandando sobre el del dock', () => {
+    const { dock } = setup();
+    dock.updateGroup('izq', { minimumWidth: 120 });
+
+    dock.minimumGroupWidth = 350;
+
+    expect(dock.minimumSize.width).toBe(470);
+  });
+
+  it('vale también para los grupos de una ventana', () => {
+    const { dock } = setup();
+    dock.movePanel('lista', { position: 'window', bounds: { x: 10, y: 10, width: 200, height: 150 } });
+    const frame = find(dock, '.dock-window');
+    expect(box(frame).slice(2)).toEqual([200, 150]);
+
+    dock.minimumGroupWidth = 260;
+    dock.minimumGroupHeight = 180;
+
+    // La ventana no baja del mínimo de su grupo.
+    expect(box(frame).slice(2)).toEqual([260, 180]);
+  });
+});
