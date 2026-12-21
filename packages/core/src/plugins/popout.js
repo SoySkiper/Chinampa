@@ -7,6 +7,7 @@ import { findGroup, findPanel, getWindowOf } from '../index.js';
 /** @typedef {import('../index.js').GroupNode} GroupNode */
 /** @typedef {import('../index.js').LayoutNode} LayoutNode */
 /** @typedef {import('../index.js').LayoutWindow} LayoutWindow */
+/** @typedef {import('../index.js').WindowFrame} WindowFrame */
 
 /**
  * @typedef {Object} PopoutOptions
@@ -20,6 +21,15 @@ import { findGroup, findPanel, getWindowOf } from '../index.js';
  *   con cada ventana del navegador recién abierta, ya con los estilos de la
  *   página y con sus paneles dentro: es donde añadirle lo que el plugin no
  *   copia.
+ * @property {(window: LayoutWindow) => void} [onBlocked] Se llama cuando el
+ *   navegador no deja abrir una ventana y se queda flotando en el dock, a la
+ *   espera de un gesto: es el momento de decírselo al usuario. Mientras
+ *   espera, su marco lleva la clase `dock-window-blocked`.
+ * @property {boolean} [bare] Con `true`, la popout que es un solo grupo con
+ *   un solo panel no enseña la cabecera de ese grupo: su título ya está en
+ *   la barra de la ventana. Sin cabecera no hay de dónde arrastrar el panel
+ *   de vuelta: vuelve al cerrar la ventana, o con el API. Por defecto,
+ *   `false`.
  */
 
 /** Punto de la ventana que queda bajo el puntero al soltar fuera: sobre su cabecera. */
@@ -33,6 +43,9 @@ const FILL = 'position:fixed;inset:0;width:auto;height:auto;margin:0';
 
 /** Hojas de estilo de un documento. */
 const STYLES = 'link[rel~="stylesheet"], style';
+
+/** Milisegundos que una ventana recién abierta espera, sin verse, a sus hojas `<link>`. */
+const STYLES_TIMEOUT = 1500;
 
 /**
  * Gestos con los que el navegador deja abrir una ventana. Se atienden al
@@ -91,20 +104,33 @@ function copyAttributes(from, to) {
  * - `container` lleva las clases del elemento que contiene al dock y las
  *   variables CSS que este tenga en su `style`.
  *
- * Lo que no ve: las reglas que se añaden por código a una hoja ya copiada y
- * las hojas que se adoptan después.
+ * Las reglas que se añaden por código a una hoja ya copiada (`insertRule`) y
+ * las hojas que se adoptan después (`adoptedStyleSheets`) no avisan: se
+ * copian cada vez que se llama a `refresh`.
+ *
+ * Mientras cargan las hojas `<link>` con las que se abre, `container` no se
+ * ve: así su contenido no sale un instante sin estilos.
  *
  * @param {HTMLElement} element Raíz del dock.
  * @param {HTMLElement} container Elemento de la ventana nueva en el que se
  *   pinta.
- * @returns {Disposable}
+ * @returns {Disposable & { refresh: () => void }}
  */
 function dress(element, container) {
   const page = element.ownerDocument;
   const target = container.ownerDocument;
   const parent = element.parentElement;
-  /** Hoja de la página → su copia. @type {Map<Node, Element>} */
+  /** Hoja de la página → su copia. @type {Map<Node, HTMLLinkElement & HTMLStyleElement>} */
   const copies = new Map();
+  /** Hoja adoptada por código → su copia. @type {Map<CSSStyleSheet, HTMLStyleElement>} */
+  const adopted = new Map();
+  /** Hojas `<link>` del principio que aún no han cargado. */
+  let loading = 0;
+  let opening = true;
+
+  const loaded = () => {
+    if (loading > 0 && --loading === 0) container.style.opacity = '';
+  };
 
   /**
    * Copia una hoja de estilo, en el sitio de su copia anterior si la tenía.
@@ -119,6 +145,11 @@ function dress(element, container) {
     if (source.href) {
       // Completa: la ventana nueva no tiene la dirección de la página.
       copy.href = source.href;
+      if (opening) {
+        loading++;
+        copy.addEventListener('load', loaded, { once: true });
+        copy.addEventListener('error', loaded, { once: true });
+      }
     } else if (!source.textContent) {
       // Las reglas que se añadieron por código no están en su texto.
       copy.textContent = textOf(source.sheet);
@@ -135,7 +166,7 @@ function dress(element, container) {
     copyAttributes(page.body, target.body);
 
     container.className = parent?.className ?? '';
-    container.style.cssText = FILL;
+    container.style.cssText = loading > 0 ? `${FILL};opacity:0` : FILL;
     const style = parent?.style;
     for (let index = 0; style && index < style.length; index++) {
       const name = style[index];
@@ -145,13 +176,50 @@ function dress(element, container) {
 
   // El dock puede estar en un shadow root, con sus estilos dentro.
   const scope = /** @type {Document | ShadowRoot} */ (element.getRootNode());
-  for (const root of new Set([page, scope])) {
-    for (const node of root.querySelectorAll(STYLES)) put(node);
-    for (const sheet of root.adoptedStyleSheets ?? []) {
-      target.head.appendChild(target.createElement('style')).textContent = textOf(sheet);
+  const scopes = [...new Set([page, scope])];
+
+  /** Copia lo que cambia en las hojas sin avisar. */
+  const refresh = () => {
+    for (const [node, copy] of copies) {
+      const source = /** @type {HTMLLinkElement & HTMLStyleElement} */ (node);
+      // Solo las que se rellenan por código: las demás dicen lo que tienen.
+      if (source.href || source.textContent) continue;
+      const text = textOf(source.sheet);
+      if (copy.textContent !== text) copy.textContent = text;
     }
+
+    const sheets = scopes.flatMap((root) => [...(root.adoptedStyleSheets ?? [])]);
+    for (const [sheet, copy] of adopted) {
+      if (sheets.includes(sheet)) continue;
+      copy.remove();
+      adopted.delete(sheet);
+    }
+    for (const sheet of sheets) {
+      let copy = adopted.get(sheet);
+      if (!copy) {
+        copy = target.head.appendChild(target.createElement('style'));
+        adopted.set(sheet, copy);
+      }
+      const text = textOf(sheet);
+      if (copy.textContent !== text) copy.textContent = text;
+    }
+  };
+
+  for (const root of scopes) {
+    for (const node of root.querySelectorAll(STYLES)) put(node);
   }
+  opening = false;
+  refresh();
   sync();
+  // Por si alguna no llega a avisar.
+  const view = page.defaultView;
+  const timer =
+    loading > 0
+      ? view?.setTimeout(() => {
+          loading = 1;
+          loaded();
+        }, STYLES_TIMEOUT)
+      : undefined;
 
   const Observer = page.defaultView?.MutationObserver;
   const observer =
@@ -175,7 +243,13 @@ function dress(element, container) {
     if (watched) observer?.observe(watched, { attributes: true });
   }
 
-  return { dispose: () => observer?.disconnect() };
+  return {
+    refresh,
+    dispose: () => {
+      observer?.disconnect();
+      view?.clearTimeout(timer);
+    },
+  };
 }
 
 /**
@@ -196,14 +270,16 @@ function dress(element, container) {
  *   una ventana flotante.
  * - Las medidas de una popout son de pantalla. El plugin las apunta en el
  *   layout cuando el usuario la mueve o le cambia el tamaño, de forma que al
- *   guardar el layout y cargarlo vuelve a abrirse donde estaba. Mover la
- *   ventana del layout con el API no mueve la del navegador.
+ *   guardar el layout y cargarlo vuelve a abrirse donde estaba. Y al revés:
+ *   `dock.updateWindow` con otras medidas mueve la ventana del navegador y
+ *   le cambia el tamaño, hasta donde el navegador deje.
  *
  * El navegador solo deja abrir una ventana durante un gesto del usuario, y
  * una por gesto. La que no puede abrirse, como las de un layout recién
  * cargado, espera flotando en el dock al siguiente clic o a la siguiente
  * tecla de la página; si ni así se abre, se queda flotando y deja de ser
- * popout.
+ * popout. Mientras espera, su marco lleva la clase `dock-window-blocked`, y
+ * `onBlocked` avisa.
  *
  * Al salir de la página, sus popout se cierran: lo que pintan es suyo.
  *
@@ -213,7 +289,7 @@ function dress(element, container) {
  * @param {PopoutOptions} [options]
  * @returns {DockPlugin}
  */
-export function popout({ width = 600, height = 400, title, onOpen } = {}) {
+export function popout({ width = 600, height = 400, title, onOpen, onBlocked, bare = false } = {}) {
   return (context) => {
     const { dock, onError } = context;
     const page = dock.element.ownerDocument;
@@ -226,12 +302,45 @@ export function popout({ width = 600, height = 400, title, onOpen } = {}) {
      *
      * `gesture` es el gesto con el que se apunta lo que el usuario hace con
      * ella, mientras no para: moverla de un sitio a otro es un solo paso.
+     * `asked` son las medidas del layout que la ventana ya conoce: las que
+     * se le pidieron o las que ella misma dijo.
      *
-     * @type {Map<string, Disposable & { popup: Window, seen?: Bounds, gesture?: number }>}
+     * @type {Map<string, Disposable & {
+     *   popup: Window, root: HTMLElement, styles: { refresh: () => void },
+     *   asked: Bounds, seen?: Bounds, gesture?: number,
+     * }>}
      */
     const open = new Map();
     /** Las que el navegador no ha dejado abrir, a la espera de un gesto. @type {Set<string>} */
     const blocked = new Set();
+    /** Marcos de las ventanas que flotan sobre el dock. @type {Set<WindowFrame>} */
+    const frames = new Set();
+
+    /** Señala los marcos de las ventanas que esperan un gesto para salir. */
+    const mark = () => {
+      for (const frame of frames) frame.element.classList.toggle('dock-window-blocked', blocked.has(frame.id));
+    };
+    const framing = context.decorateWindows((frame) => {
+      if (frame.hosted) return undefined;
+
+      frames.add(frame);
+      mark();
+      return { dispose: () => frames.delete(frame) };
+    });
+
+    /**
+     * El navegador no ha dejado abrir una ventana: espera flotando.
+     *
+     * @param {LayoutWindow} item
+     */
+    const block = (item) => {
+      blocked.add(item.id);
+      try {
+        onBlocked?.(item);
+      } catch (error) {
+        onError(error);
+      }
+    };
     /** @type {number | undefined} */
     let timer;
     let waiting = false;
@@ -302,6 +411,9 @@ export function popout({ width = 600, height = 400, title, onOpen } = {}) {
           continue;
         }
 
+        // Lo que sus hojas de estilo cambian sin avisar.
+        entry.styles.refresh();
+
         const bounds = { x: popup.screenX, y: popup.screenY, width: popup.innerWidth, height: popup.innerHeight };
         // Minimizada o recién abierta, sus medidas no dicen dónde está.
         if (popup.document.hidden || !bounds.width || !bounds.height) continue;
@@ -311,6 +423,8 @@ export function popout({ width = 600, height = 400, title, onOpen } = {}) {
         // pidió, que puede no ser lo mismo: solo cuenta lo que cambia después.
         if (seen && MEASURES.some((key) => bounds[key] !== seen[key])) {
           entry.gesture ??= dock.model.createGesture();
+          // Lo dice ella: no hay que pedírselo de vuelta.
+          entry.asked = bounds;
           dock.model.dispatch({ type: 'updateWindow', windowId: id, changes: bounds }, entry.gesture);
         } else {
           // Se ha quedado quieta: lo siguiente es otro gesto.
@@ -318,6 +432,44 @@ export function popout({ width = 600, height = 400, title, onOpen } = {}) {
         }
       }
     };
+
+    /**
+     * Lleva a la ventana del navegador las medidas del layout que no conoce:
+     * las que cambia `updateWindow`.
+     *
+     * @param {NonNullable<ReturnType<typeof open.get>>} entry
+     * @param {LayoutWindow} item
+     */
+    const place = (entry, item) => {
+      const { popup, asked } = entry;
+      if (MEASURES.every((key) => item[key] === asked[key])) return;
+
+      entry.asked = { x: item.x, y: item.y, width: item.width, height: item.height };
+      try {
+        if (item.x !== asked.x || item.y !== asked.y) popup.moveTo(item.x, item.y);
+        if (item.width !== asked.width || item.height !== asked.height) {
+          // `resizeTo` cuenta los bordes de la ventana; las medidas, no.
+          popup.resizeTo(
+            item.width + popup.outerWidth - popup.innerWidth,
+            item.height + popup.outerHeight - popup.innerHeight,
+          );
+        }
+      } catch {
+        // Hay navegadores que no dejan.
+      }
+      // Como al abrirla: lo que el navegador haga con lo que se le pide no se
+      // apunta.
+      entry.seen = undefined;
+    };
+
+    /**
+     * Quita la cabecera del grupo que es toda su ventana, si así se ha pedido.
+     *
+     * @param {HTMLElement} root
+     * @param {LayoutWindow} item
+     */
+    const strip = (root, { root: tree }) =>
+      root.classList.toggle('dock-popout-bare', bare && tree.type === 'group' && tree.panels.length === 1);
 
     /**
      * Abre la ventana del navegador de una popout y pinta la ventana en ella.
@@ -343,6 +495,7 @@ export function popout({ width = 600, height = 400, title, onOpen } = {}) {
       const styles = dress(dock.element, container);
       target.title = titleOf(item);
       const hosted = context.hostWindow(id, container);
+      strip(hosted.element, item);
       // El usuario la cierra, o la recarga: en los dos casos se queda vacía.
       const onHide = () => bringBack(id);
       popup.addEventListener('pagehide', onHide);
@@ -350,6 +503,9 @@ export function popout({ width = 600, height = 400, title, onOpen } = {}) {
       const opened = popup;
       open.set(id, {
         popup,
+        root: hosted.element,
+        styles,
+        asked: { x: item.x, y: item.y, width: item.width, height: item.height },
         dispose: () => {
           opened.removeEventListener('pagehide', onHide);
           styles.dispose();
@@ -394,6 +550,7 @@ export function popout({ width = 600, height = 400, title, onOpen } = {}) {
         // Ni con un gesto: se queda en el dock.
         if (item?.popout && !launch(item)) dock.updateWindow(id, centered(item));
       }
+      mark();
       wait(blocked.size > 0);
     }
 
@@ -420,13 +577,19 @@ export function popout({ width = 600, height = 400, title, onOpen } = {}) {
           }
           for (const [id, item] of wanted) {
             const entry = open.get(id);
-            if (entry) entry.popup.document.title = titleOf(item);
-            else if (!blocked.has(id) && !launch(item)) blocked.add(id);
+            if (entry) {
+              entry.popup.document.title = titleOf(item);
+              strip(entry.root, item);
+              place(entry, item);
+            } else if (!blocked.has(id) && !launch(item)) {
+              block(item);
+            }
           }
         } while (busy > 1);
       } finally {
         busy = 0;
       }
+      mark();
       wait(blocked.size > 0);
     };
 
@@ -480,6 +643,7 @@ export function popout({ width = 600, height = 400, title, onOpen } = {}) {
       dispose: () => {
         listening.dispose();
         resolver.dispose();
+        framing.dispose();
         blocked.clear();
         wait(false);
         view.removeEventListener('pagehide', closeAll);

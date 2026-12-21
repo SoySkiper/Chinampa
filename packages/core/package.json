@@ -39,6 +39,6 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "size": "node ../../scripts/check-size.mjs dist/index.js 25 && node ../../scripts/check-size.mjs dist/floating.js 2 && node ../../scripts/check-size.mjs dist/maximize.js 1 && node ../../scripts/check-size.mjs dist/keyboard.js 4 && node ../../scripts/check-size.mjs dist/popout.js 3"
+    "size": "node ../../scripts/check-size.mjs dist/index.js 25 && node ../../scripts/check-size.mjs dist/floating.js 2 && node ../../scripts/check-size.mjs dist/maximize.js 1 && node ../../scripts/check-size.mjs dist/keyboard.js 4 && node ../../scripts/check-size.mjs dist/popout.js 3.5"
   }
 }

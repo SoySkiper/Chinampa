@@ -536,6 +536,23 @@
 }
 
 /*
+ * Con la opción `bare` del plugin `popout`, la que es un solo panel no enseña
+ * la cabecera de su grupo: el título ya está en la barra de la ventana.
+ */
+.dock-popout-bare .dock-group-header {
+  display: none;
+}
+
+/*
+ * Ventana popout que el navegador no ha dejado abrir: flota en el dock a la
+ * espera de un clic o de una tecla. La señala el plugin `popout`.
+ */
+.dock-window-blocked::before {
+  outline: 2px dashed var(--dock-accent, #0969da);
+  outline-offset: -2px;
+}
+
+/*
  * Asas que cambian el tamaño de una ventana. Las pone el plugin `floating`.
  * Cada una va centrada sobre su lado, como un sash: la mitad queda por fuera
  * del marco y la otra mitad, por dentro. Las de las esquinas miden el doble.

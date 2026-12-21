@@ -35,6 +35,7 @@ afterEach(() => {
     for (const name of element.getAttributeNames()) element.removeAttribute(name);
   }
   Reflect.deleteProperty(view.navigator, 'userActivation');
+  Reflect.deleteProperty(document, 'adoptedStyleSheets');
   vi.restoreAllMocks();
 });
 
@@ -103,10 +104,13 @@ const parse = (features) =>
     }),
   );
 
+/** Lo que ocupan, a lo ancho y a lo alto, los bordes de una ventana del navegador de mentira. */
+const CHROME = { width: 16, height: 80 };
+
 /**
  * Navegador de mentira. Cada ventana que abre `window.open` es la de un
  * iframe, que en jsdom tiene ventana y documento propios, con las medidas que
- * se le piden.
+ * se le piden. Se mueve y cambia de tamaño cuando se le pide.
  *
  * @param {Object} [options]
  * @param {() => boolean} [options.allow] Con `false`, no deja abrir la
@@ -129,6 +133,22 @@ function fakeBrowser({ allow = () => true } = {}) {
     for (const [name, value] of Object.entries(measures)) {
       Object.defineProperty(popup, name, { configurable: true, writable: true, value });
     }
+    Object.defineProperty(popup, 'outerWidth', { configurable: true, get: () => popup.innerWidth + CHROME.width });
+    Object.defineProperty(popup, 'outerHeight', { configurable: true, get: () => popup.innerHeight + CHROME.height });
+    Object.defineProperty(popup, 'moveTo', {
+      configurable: true,
+      writable: true,
+      value: vi.fn((/** @type {number} */ x, /** @type {number} */ y) => {
+        Object.assign(popup, { screenX: x, screenY: y });
+      }),
+    });
+    Object.defineProperty(popup, 'resizeTo', {
+      configurable: true,
+      writable: true,
+      value: vi.fn((/** @type {number} */ outerWidth, /** @type {number} */ outerHeight) => {
+        Object.assign(popup, { innerWidth: outerWidth - CHROME.width, innerHeight: outerHeight - CHROME.height });
+      }),
+    });
     Object.defineProperty(popup, 'closed', { configurable: true, get: () => closed });
     Object.defineProperty(popup, 'close', {
       configurable: true,
@@ -583,6 +603,92 @@ describe('popout', () => {
       ]);
     });
 
+    it('las reglas que se añaden por código a una hoja ya copiada llegan la siguiente vez que mira', () => {
+      withHead('<style></style><style>.fija { color: red; }</style>');
+      const sheet = /** @type {CSSStyleSheet} */ (document.querySelector('style')?.sheet);
+      sheet.insertRule('.c { color: green; }');
+      const { popups, tick } = setup();
+      const [copy, fixed] = popups[0].document.querySelectorAll('style');
+
+      sheet.insertRule('.d { color: blue; }', 1);
+      expect(copy.textContent).not.toContain('.d');
+      tick();
+
+      expect(copy.textContent).toMatch(/\.c \{[^}]*\}\s*\.d \{\s*color: blue;\s*\}/);
+      // La que tiene su texto no se toca: es el mismo nodo, con lo mismo.
+      expect(popups[0].document.querySelectorAll('style')[1]).toBe(fixed);
+      expect(fixed.textContent).toBe('.fija { color: red; }');
+    });
+
+    it('copia las hojas que la página adopta por código, también las que llegan después y las que se van', () => {
+      /** @param {string} cssText */
+      const sheetOf = (cssText) => /** @type {CSSStyleSheet} */ (/** @type {unknown} */ ({ cssRules: [{ cssText }] }));
+      const first = sheetOf('.uno { color: red; }');
+      /** @type {CSSStyleSheet[]} */
+      let sheets = [first];
+      Object.defineProperty(document, 'adoptedStyleSheets', { configurable: true, get: () => sheets });
+
+      const { popups, tick } = setup();
+      expect(headOf(popups[0])).toEqual(['<style>.uno { color: red; }</style>']);
+
+      sheets = [first, sheetOf('.dos { color: blue; }')];
+      tick();
+      expect(headOf(popups[0])).toEqual(['<style>.uno { color: red; }</style>', '<style>.dos { color: blue; }</style>']);
+
+      sheets = [sheets[1]];
+      tick();
+      expect(headOf(popups[0])).toEqual(['<style>.dos { color: blue; }</style>']);
+    });
+
+    it('mientras cargan las hojas `<link>` con las que se abre, lo que pinta no se ve', async () => {
+      withHead('<link rel="stylesheet" href="/tema.css"><link rel="stylesheet" href="/otro.css">');
+      const { popups, inside } = setup();
+      const host = /** @type {HTMLElement} */ (inside('.dock-root').parentElement);
+      const links = popups[0].document.querySelectorAll('link');
+
+      expect(host.style.opacity).toBe('0');
+
+      // Sigue sin verse aunque la página cambie mientras tanto.
+      document.body.className = 'oscuro';
+      await settle();
+      expect(host.style.opacity).toBe('0');
+
+      links[0].dispatchEvent(new Event('load'));
+      expect(host.style.opacity).toBe('0');
+      // La que falla tampoco la deja esperando.
+      links[1].dispatchEvent(new Event('error'));
+      expect(host.style.opacity).toBe('');
+    });
+
+    it('si alguna no llega a avisar, se enseña igual al cabo de un rato', () => {
+      withHead('<link rel="stylesheet" href="/tema.css">');
+      /** @type {(() => void) | undefined} */
+      let late;
+      vi.spyOn(view, 'setTimeout').mockImplementation((handler, delay) => {
+        if (delay === 1500) late = /** @type {() => void} */ (handler);
+        return 7;
+      });
+      const { inside } = setup();
+      const host = /** @type {HTMLElement} */ (inside('.dock-root').parentElement);
+      expect(host.style.opacity).toBe('0');
+
+      late?.();
+
+      expect(host.style.opacity).toBe('');
+    });
+
+    it('sin hojas `<link>`, se ve desde el principio; y las que llegan después no la ocultan', async () => {
+      withHead('<style>.a { color: red; }</style>');
+      const { inside } = setup();
+      const host = /** @type {HTMLElement} */ (inside('.dock-root').parentElement);
+      expect(host.style.opacity).toBe('');
+
+      document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="/tarde.css">');
+      await settle();
+
+      expect(host.style.opacity).toBe('');
+    });
+
     it('cuando la ventana se cierra, deja de seguir a la página', async () => {
       const { dock, popups } = setup();
 
@@ -768,6 +874,77 @@ describe('popout', () => {
       expect(dock.findWindow('w1')).toMatchObject({ x: 40, y: 50 });
     });
 
+    it('`updateWindow` mueve la ventana del navegador y le cambia el tamaño', () => {
+      const { dock, popups, tick } = setup();
+      tick();
+
+      dock.updateWindow('w1', { x: 40, y: 50 });
+
+      expect(popups[0].moveTo).toHaveBeenCalledExactlyOnceWith(40, 50);
+      expect(popups[0].resizeTo).not.toHaveBeenCalled();
+
+      dock.updateWindow('w1', { width: 640, height: 480 });
+
+      // `resizeTo` pide el tamaño con los bordes de la ventana.
+      expect(popups[0].resizeTo).toHaveBeenCalledExactlyOnceWith(640 + CHROME.width, 480 + CHROME.height);
+      expect(popups[0].moveTo).toHaveBeenCalledTimes(1);
+      expect([popups[0].innerWidth, popups[0].innerHeight]).toEqual([640, 480]);
+    });
+
+    it('lo que el navegador hace con lo que se le pide no se apunta, como al abrirla', () => {
+      const { dock, popups, tick } = setup();
+      tick();
+      // No la deja salir de la pantalla.
+      popups[0].moveTo = vi.fn(() => {
+        Object.assign(popups[0], { screenX: 0, screenY: 0 });
+      });
+      const changes = vi.fn();
+
+      dock.updateWindow('w1', { x: -5000, y: -5000 });
+      dock.onDidLayoutChange(changes);
+      tick();
+      tick();
+
+      expect(dock.findWindow('w1')).toMatchObject({ x: -5000, y: -5000 });
+      expect(changes).not.toHaveBeenCalled();
+      expect(popups[0].moveTo).toHaveBeenCalledTimes(1);
+    });
+
+    it('lo que apunta porque la mueve el usuario no se le pide de vuelta', () => {
+      const { popups, tick } = setup();
+      tick();
+
+      Object.assign(popups[0], { screenX: -300, innerWidth: 640 });
+      tick();
+
+      expect(popups[0].moveTo).not.toHaveBeenCalled();
+      expect(popups[0].resizeTo).not.toHaveBeenCalled();
+    });
+
+    it('si el navegador no deja moverla, el layout se queda como se pidió', () => {
+      const { dock, popups, tick, onError } = setup();
+      tick();
+      popups[0].moveTo = vi.fn(() => {
+        throw new Error('No se puede');
+      });
+
+      dock.updateWindow('w1', { x: 40 });
+      tick();
+
+      expect(dock.findWindow('w1')?.x).toBe(40);
+      expect(onError).not.toHaveBeenCalled();
+    });
+
+    it('un cambio que no toca las medidas no mueve nada', () => {
+      const { dock, popups } = setup();
+
+      dock.updatePanel('plano', { title: 'Planta baja' });
+      dock.setActiveGroup('izq');
+
+      expect(popups[0].moveTo).not.toHaveBeenCalled();
+      expect(popups[0].resizeTo).not.toHaveBeenCalled();
+    });
+
     it('minimizada o tapada, no apunta nada: sus medidas no dicen dónde está', () => {
       const { dock, popups, tick } = setup();
       const changes = vi.fn();
@@ -859,6 +1036,50 @@ describe('popout', () => {
       pointer(document.body, 'pointerup');
       document.body.dispatchEvent(new KeyboardEvent('keyup', { key: 'a', bubbles: true }));
       expect(open).toHaveBeenCalledTimes(2);
+    });
+
+    it('mientras espera, su marco lo dice y `onBlocked` avisa, una vez', () => {
+      let allowed = false;
+      const onBlocked = vi.fn();
+      const { dock } = setup({ allow: () => allowed, popout: { onBlocked } });
+
+      expect(find(dock, '.dock-window').classList.contains('dock-window-blocked')).toBe(true);
+      expect(onBlocked).toHaveBeenCalledExactlyOnceWith(dock.findWindow('w1'));
+
+      // Otra ventana que flota sin más no lleva la marca.
+      dock.movePanel('lista', { position: 'window' });
+      const marked = [...dock.element.querySelectorAll('.dock-window')].map((frame) =>
+        frame.classList.contains('dock-window-blocked'),
+      );
+      expect(marked).toEqual([true, false]);
+      expect(onBlocked).toHaveBeenCalledTimes(1);
+
+      allowed = true;
+      pointer(document.body, 'pointerup');
+      expect(dock.element.querySelector('.dock-window-blocked')).toBeNull();
+    });
+
+    it('la que al final se queda en el dock pierde la marca', () => {
+      const { dock } = setup({ allow: () => false });
+
+      pointer(document.body, 'pointerup');
+
+      expect(find(dock, '.dock-window').classList.contains('dock-window-blocked')).toBe(false);
+    });
+
+    it('si `onBlocked` falla, avisa a `onError` y la ventana sigue esperando', () => {
+      const failure = new Error('Sin aviso');
+      const { dock, onError } = setup({
+        allow: () => false,
+        popout: {
+          onBlocked: () => {
+            throw failure;
+          },
+        },
+      });
+
+      expect(onError).toHaveBeenCalledExactlyOnceWith(failure);
+      expect(dock.findWindow('w1')?.popout).toBe(true);
     });
 
     it('mientras espera, los cambios del layout no lo intentan otra vez', () => {
@@ -1148,6 +1369,33 @@ describe('popout', () => {
       expect(canDrop).toHaveBeenCalled();
       expect(open).not.toHaveBeenCalled();
       expect(dock.windows).toEqual([]);
+    });
+  });
+
+  describe('con `bare`', () => {
+    it('la que es un solo panel lleva la clase que oculta la cabecera de su grupo', () => {
+      const { inside } = setup({ popout: { bare: true } });
+
+      expect(inside('.dock-root').classList.contains('dock-popout-bare')).toBe(true);
+    });
+
+    it('con más de un panel, o más de un grupo, la cabecera vuelve', () => {
+      const { dock, inside } = setup({ popout: { bare: true } });
+
+      dock.movePanel('lista', { groupId: 'fuera' });
+      expect(inside('.dock-root').classList.contains('dock-popout-bare')).toBe(false);
+
+      dock.movePanel('lista', { groupId: 'izq' });
+      expect(inside('.dock-root').classList.contains('dock-popout-bare')).toBe(true);
+
+      dock.movePanel('lista', { groupId: 'fuera', position: 'right' });
+      expect(inside('.dock-root').classList.contains('dock-popout-bare')).toBe(false);
+    });
+
+    it('sin la opción, la cabecera se queda', () => {
+      const { inside } = setup();
+
+      expect(inside('.dock-root').classList.contains('dock-popout-bare')).toBe(false);
     });
   });
 

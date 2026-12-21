@@ -227,6 +227,8 @@ const dock = createDock(app, {
   plugins: [floating(), maximize({ button: true }), keyboard(), popout()],
   canDrop: ({ command }) => !swapOnly || command.type === 'swapPanels' || command.type === 'swapGroups',
 });
+// Para probar el API desde la consola del navegador.
+Object.assign(window, { dock });
 
 let created = 0;
 const newPanel = () => ({ title: `Panel ${++created}`, component: 'texto' });
