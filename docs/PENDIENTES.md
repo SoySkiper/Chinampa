@@ -18,7 +18,7 @@ El diseño y sus motivos no van aquí, sino en [ARCHITECTURE.md](ARCHITECTURE.md
 
 ## Estado
 
-Actualizado el 20 de diciembre de 2026.
+Actualizado el 21 de diciembre de 2026.
 
 - **Hecho:** pasos 1 a 9 del plan (herramientas, base y bus, splitview,
   modelo del árbol, grid, dock, drag & drop, API pública y adaptador de
@@ -75,7 +75,7 @@ Actualizado el 20 de diciembre de 2026.
   requests 12 y 13.
 - **En curso: los pendientes de este documento, por lotes,** cada uno en su
   rama y con su pull request. El primero, `feature/pendientes-api`, sale de
-  `main` y está sin subir: opciones del grupo nuevo y su tamaño al añadir un
+  `main` y está subido, a la espera de su pull request: opciones del grupo nuevo y su tamaño al añadir un
   panel (T-40, T-16), `removeWindow` y `windowOf` (T-59), `minimumSize`
   (T-22), eventos de los grupos (T-41) y del arrastre (T-31), gestos que se
   deshacen como un paso (T-20, T-52, T-89), el máximo de las ventanas
@@ -85,8 +85,20 @@ Actualizado el 20 de diciembre de 2026.
   22,45 KB gzip de 25, `floating` 1,71 de 2, `keyboard` 2,27 de 2,5 y
   `popout` 2,48 de 3. Lo que se decidió está en «Decisiones de los
   pendientes de la API» de [ARCHITECTURE.md](ARCHITECTURE.md).
-- **Siguiente:** los lotes que quedan, por este orden: pestañas que no caben
-  y acciones de cabecera (T-27, T-33, T-62, T-48, T-57), accesibilidad
+- **Hecho, sin subir:** el segundo lote, `feature/pendientes-cabecera`, que
+  sale de `feature/pendientes-api`: hasta que esa se fusione, su pull
+  request enseña también sus commits. Las pestañas que no caben se
+  desplazan y tienen una lista con todas (T-27), con la tira llena queda de
+  dónde coger el grupo (T-33), las cabeceras tienen una zona de acciones y
+  `PluginContext` el punto `decorateHeaders` para llenarla (T-62), con el
+  botón de maximizar como primer uso, y las ventanas que no son un solo
+  grupo con cabecera llevan una barra que las mueve (T-48, T-57). Hay 1513
+  tests unitarios (1468 del core y 45 del adaptador) y 161 e2e; el core
+  pesa 23,13 KB gzip de 25, `floating` 1,92 de 2 y `maximize` 0,78 de 1. Lo
+  que se decidió está en «Decisiones de las cabeceras y la barra de las
+  ventanas» de [ARCHITECTURE.md](ARCHITECTURE.md). `floating` está casi en
+  su presupuesto: lo siguiente que se le añada pide subirlo o sacar algo.
+- **Siguiente:** los lotes que quedan, por este orden: accesibilidad
   (T-69 a T-76, T-09), popout (T-79 a T-88) y React (T-43 a T-46). Las
   decisiones del usuario siguen abiertas: publicar en npm (D-04) y el
   adaptador de Vue (D-08). Antes de usar las popout en producción conviene
@@ -140,8 +152,7 @@ partes.
 | Id | Pendiente |
 | --- | --- |
 | T-09 | El orden de tabulación no sigue al orden visual: en el grid es el orden en que se crearon los grupos, y en el splitview no cambia con `moveView`. No se pueden reordenar los nodos porque eso recarga los iframes. En el dock, además, el contenido de los paneles va en una capa aparte: el tabulador recorre primero todas las cabeceras y los sashes, después todos los contenidos y, al final, las ventanas flotantes. El plugin `keyboard` lo arregla a medias: `F6` va de grupo en grupo en el orden en que se leen, y `Tab` lleva de una pestaña a su contenido. Pero desde ese contenido el tabulador sigue por el de los demás paneles, sin pasar por sus pestañas. Arreglarlo del todo es que el dock decida el siguiente elemento al salir de cada contenido. |
-| T-27 | Con muchas pestañas, encogen hasta 48 px y las que no caben quedan recortadas: no hay desplazamiento ni menú con las que no se ven. |
-| T-33 | Un grupo con pestañas se arrastra por el hueco libre de su tira. Si las pestañas la llenan, no hay de dónde cogerlo. Se resuelve junto con T-27, o con un asa de grupo. |
+| T-91 | Al arrastrar una pestaña sobre una tira que no cabe, la tira no se desplaza sola al acercarse a sus bordes: para soltar entre pestañas que no se ven hay que soltar y reordenar después, o desplazarla antes con la rueda. Con el dedo, la tira no se desplaza arrastrándola, porque ese gesto mueve la pestaña: se usa la lista. |
 | T-78 | No se puede arrastrar de un dock a otro: cada dock solo conoce sus raíces, y lo que se suelta sobre otro dock de la misma página se cancela. Haría falta que dos docks compartieran el arrastre, o que un destino de fuera recibiera el panel como datos. |
 | T-04 | Probar cada reproductor de cámara (`<video>`, WebRTC, HLS, iframe) en los dos casos que quedan: oculto con `display: none` al cambiar de pestaña (el renderer recibe `setVisible`) y al pasar a una ventana popout, que cambia el nodo de documento. Ahí un iframe se recarga seguro, y lo demás depende del reproductor: el renderer recibe `setDocument` para volver a arrancar lo que haga falta. Dentro del dock ya no cambia de padre. |
 | T-10 | Transporte `BroadcastChannel` para que el bus cruce páginas cargadas por separado. Las ventanas popout no lo han necesitado: sus paneles se ejecutan en la página y comparten el bus. |
@@ -153,14 +164,14 @@ Lo que dejó abierto el paso 10.1.
 | Id | Pendiente |
 | --- | --- |
 | T-47 | En una pantalla táctil no hay Mayús: las ventanas flotantes solo se abren por código, con un botón. Falta un gesto, como una pulsación larga. Soltar fuera de la ventana del navegador ya tiene dueño: con el plugin `popout`, saca a una ventana popout. |
-| T-48 | Una ventana cuyos grupos no tienen cabecera no se puede mover con el ratón: no hay de dónde cogerla. Falta un asa del marco o una barra de título opcional de la ventana. Un mosaico de cámaras que flote lo va a pedir. |
 | T-49 | La cabecera propia de un grupo se crea de nuevo cuando el grupo entra en una ventana o sale de ella: cada ventana tiene su `Grid`, y la vista del grupo es de su grid. El contenido de los paneles no se toca. En React, el componente de la cabecera se monta de nuevo y pierde su estado. Arreglarlo es dejar que la vista de un grupo cambie de grid sin destruirse. Pasa lo mismo cuando una ventana sale a una popout o vuelve: sus cabeceras se crean en el otro documento. |
 | T-53 | Las ventanas no tienen esquinas redondeadas. El contenido de los paneles no está dentro del marco, sino en la capa plana, y un `border-radius` en el marco no lo recorta. Haría falta recortar también el envoltorio de cada panel de la ventana. |
 | T-54 | La vista previa de una ventana nueva, al arrastrar con Mayús, no conoce el mínimo de un grupo que todavía no existe. Si el tamaño que se le dio a `floating` es menor que ese mínimo, la ventana sale algo más grande de lo que se enseñó. Es T-35 en las ventanas. |
 | T-55 | Las asas de tamaño montan 4 px sobre el borde de dentro de la ventana, también sobre lo alto de las pestañas: en esos 4 px manda el asa. Valorar sacarlas del todo si estorban al pulsar una pestaña. |
 | T-56 | `.dock-window-active` no tiene estilo por defecto: la ventana con el foco solo se distingue por la marca de su pestaña y por estar encima. Valorar un borde o una sombra más marcados. |
-| T-57 | En una ventana con varios grupos, cualquier cabecera mueve la ventana entera. Para sacar un grupo de ella hay que arrastrarlo con Mayús. Valorar que solo una barra de la ventana la mueva (va con T-48). |
-| T-60 | Los puntos de extensión de los plugins son seis: `decorateWindows` y `addDropResolver`, los que necesitó `floating`; `resolveDrop` y `rectOf`, los de `keyboard`, y `hostWindow` y `decorateRoots`, los de `popout`, que además le añadió la opción `outside` a `addDropResolver`. Las acciones de cabecera (T-62) pedirán otro, para decorar cabeceras. Se añaden a `PluginContext` cuando haga falta, no antes. |
+| T-60 | Los puntos de extensión de los plugins son siete: `decorateWindows` y `addDropResolver`, los que necesitó `floating`; `resolveDrop` y `rectOf`, los de `keyboard`; `hostWindow` y `decorateRoots`, los de `popout`, que además le añadió la opción `outside` a `addDropResolver`, y `decorateHeaders`, el de las acciones de cabecera. Se añaden a `PluginContext` cuando haga falta, no antes. |
+| T-93 | La barra de una ventana está vacía: ni título ni botón de cerrar (`dock.removeWindow` ya existe). `floating` pesa 1,92 KB de 2, así que añadirlos pide subirle el presupuesto. Tampoco se enseña en una popout, que tiene la barra del sistema. |
+| T-94 | La cabecera de un grupo se mide para saber si la ventana lleva barra leyendo el DOM (`.dock-group-header`), porque el dock no dice cuál es la cabecera por defecto. Si hiciera falta en más sitios, exponer `dock.header`. |
 
 ### Maximizar un grupo
 
@@ -168,7 +179,7 @@ Lo que dejó abierto el paso 10.2.
 
 | Id | Pendiente |
 | --- | --- |
-| T-62 | Las cabeceras no tienen botón de maximizar: la tira de pestañas no admite acciones. Falta una forma general de añadirlas a la cabecera de un grupo (maximizar, flotar, cerrar el grupo, un menú), que será un punto de extensión para los plugins (T-60). Mientras tanto, la aplicación pone su botón con `dock.maximizeGroup`, como la cabecera de cámara de la demo de React. |
+| T-92 | Solo maximizar tiene botón de cabecera. Flotar, sacar a una popout y cerrar el grupo se pueden añadir con `decorateHeaders`, pero ningún plugin los trae. En la demo de React, la cabecera de cámara sigue con su propio botón. |
 | T-64 | Un grupo sin cabecera, como cada cámara de un mosaico, no tiene dónde recibir el doble clic, y es el caso que más lo va a pedir: doble clic en una cámara para verla grande. El plugin no puede escuchar el contenido de los paneles sin más, porque si es un iframe el doble clic no sale de él. Hoy lo resuelve la aplicación: un botón en el contenido, o el panel que lo pide por el bus. Valorar una opción del plugin para el contenido que no es un iframe. |
 | T-65 | Al arrastrar desde el grupo maximizado solo se puede soltar en él y en sus lados, porque los demás grupos no se ven. La vista previa enseña el hueco tal como quedará con el layout entero, que aparece al soltar. Valorar que el layout se restaure al empezar el arrastre, para poder soltar en cualquier grupo. |
 | T-66 | Con `floating`, la ventana que ocupa todo el dock no se mueve ni cambia de tamaño: hay que restaurarla antes. Valorar que arrastrar su cabecera la restaure y la mueva, como en un escritorio. |
@@ -221,6 +232,11 @@ Lo que dejó abierto el paso 10.4.
 
 | Id | Qué | Cuándo |
 | --- | --- | --- |
+| T-27 | Las pestañas que no caben ya no se recortan: no bajan de 80 px (`--dock-tab-min-width`), la tira se desplaza con la rueda o con el foco, la del panel a la vista queda siempre visible y la cabecera enseña una lista con todas (`labels.tabs`). Queda T-91. | 21 de diciembre de 2026 |
+| T-33 | Con la tira llena, junto a la lista de pestañas queda un hueco libre (`--dock-header-grip`) del que se coge el grupo. | 21 de diciembre de 2026 |
+| T-62 | Toda cabecera tiene una zona de acciones. Un plugin les añade botones con `decorateHeaders`, y una cabecera propia la recibe en `actions`. `maximize({ button: true })` pone el botón de maximizar. Flotar y cerrar el grupo no tienen botón propio: T-92. | 21 de diciembre de 2026 |
+| T-48 | La ventana cuyos grupos no tienen cabecera lleva una barra, del plugin `floating`, y se mueve por ella. El marco le reserva su alto (`inset`). Queda T-93. | 21 de diciembre de 2026 |
+| T-57 | En una ventana con varios grupos, la mueve su barra, y la cabecera de cada grupo arrastra ese grupo como en el layout principal. Con `floating({ barHeight: 0 })` sigue como antes. | 21 de diciembre de 2026 |
 | T-11 | Hay integración continua con GitHub Actions (`.github/workflows/ci.yml`): `npm run check`, los tests del adaptador con React 18 y los e2e con el Chromium de Playwright, en cada pull request y en `main`. No ha corrido todavía en GitHub: lo hará al subir la rama. | 20 de diciembre de 2026 |
 | T-42 | La integración continua repite los tests del adaptador con React 18.3, instalado sin tocar el `package.json`. En local pasan los 45 (20 de diciembre de 2026). | 20 de diciembre de 2026 |
 | T-31 | El dock avisa del arrastre con `onDidStartDrag` (`{ source }`) y `onDidEndDrag` (`{ source, command }`, sin `command` si se cancela o se suelta donde no se puede). Con ellos una aplicación resalta su papelera mientras dura y recoge lo que se suelta en ella. | 20 de diciembre de 2026 |

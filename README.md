@@ -261,7 +261,7 @@ Cada grupo tiene una cabecera: `tabs` (pestañas, por defecto), `none`
 const dock = createDock(container, {
   header: 'none', // la de los grupos que no pidan otra
   headers: {
-    camera: ({ group, dock }) => {
+    camera: ({ group, dock, actions }) => {
       const element = document.createElement('div');
       const render = (current) => {
         const active = current.panels.find((panel) => panel.id === current.activePanelId);
@@ -284,8 +284,20 @@ dock.updateGroup(groupId, { header: 'camera' });
   [Teclado y accesibilidad](#teclado-y-accesibilidad).
 - Con `none`, el contenido ocupa todo el hueco del grupo: es lo que pide un
   mosaico de cámaras.
-- Una cabecera propia devuelve `element` y, si los necesita, `update(group)`
-  y `dispose()`.
+- Las pestañas que no caben no se recortan ni encogen hasta no leerse: no
+  bajan de `--dock-tab-min-width` (80 px) y, a partir de ahí, la tira se
+  desplaza, con la rueda del ratón o con las flechas del teclado. La pestaña
+  del panel a la vista queda siempre visible. Mientras no caben, la cabecera
+  enseña una lista con todas (`labels.tabs`), para ir a cualquiera, y a su
+  lado queda un hueco libre (`--dock-header-grip`) del que coger el grupo.
+- Una cabecera propia devuelve `element` y, si los necesita, `update(group)`,
+  `resize()`, que se llama cuando el grupo cambia de tamaño, y `dispose()`.
+- Toda cabecera tiene al final una zona de acciones, `.dock-group-actions`,
+  para los botones del grupo: maximizar, flotar, un menú. Los añade un
+  plugin con [`decorateHeaders`](#plugins), a todas las cabeceras, o la
+  propia cabecera, que la recibe en `actions`. Un botón con la clase
+  `dock-group-action` sale con el aspecto de los del dock. Pulsar un botón
+  no arrastra el grupo; lo que queda libre en la zona, sí.
 - Con `swap: true`, una cabecera propia hace que su grupo intercambie en
   lugar de apilar, como uno sin cabecera. Es lo que conviene a una cabecera
   que no deja elegir entre varios paneles, como la barra de título de una
@@ -504,7 +516,7 @@ dock.moveGroup(groupId, { position: 'right' });
   con su plugin, se pinta en una ventana propia del navegador.
 
 Hasta aquí, el core: pinta las ventanas y deja manejarlas por código. Los
-gestos los pone el plugin `floating`, que pesa 1,5 KB gzip y solo carga quien
+gestos los pone el plugin `floating`, que pesa 1,9 KB gzip y solo carga quien
 lo importa:
 
 ```js
@@ -520,6 +532,7 @@ const dock = createDock(container, {
 | Gesto | Qué pasa |
 | --- | --- |
 | Arrastrar la cabecera de una ventana, fuera de sus pestañas | La ventana se mueve, sin salir del dock. |
+| Arrastrar la barra de una ventana que la lleva | Lo mismo. |
 | Arrastrar un borde o una esquina de una ventana | Cambia de tamaño, sin bajar del mínimo de sus grupos ni salir del dock. |
 | Arrastrar con Mayús una pestaña o una cabecera | Al soltar, cae en una ventana nueva, bajo el puntero. |
 | Arrastrar con Mayús la cabecera de una ventana | Arrastra su grupo como cualquier otro, para acoplarlo otra vez. |
@@ -536,8 +549,16 @@ const dock = createDock(container, {
 - Donde no hay tecla Mayús, como en una pantalla táctil, las ventanas se
   abren por código: un botón que llame a
   `dock.moveGroup(id, { position: 'window' })`.
-- Una ventana cuyo grupo no tiene cabecera no tiene de dónde cogerla: se
-  mueve por código, o se le da una cabecera propia.
+- La ventana que no es un solo grupo con cabecera lleva arriba una barra de
+  20 px, y es la barra la que la mueve. Si sus grupos no tienen cabecera,
+  como un mosaico de cámaras que flota, no habría de dónde cogerla. Y si
+  tiene varios grupos, la cabecera de cada uno arrastra ese grupo, como en
+  el layout principal: sin Mayús se acopla donde se suelte, y con Mayús cae
+  en una ventana nueva.
+- La barra cuenta dentro del tamaño de la ventana: sus grupos se reparten lo
+  que queda. `floating({ barHeight })` le cambia el alto, y con `0` no hay
+  barra: cualquier cabecera mueve la ventana entera. Su fondo es
+  `--dock-window-bar-bg`.
 
 ### Ventanas popout
 
@@ -713,7 +734,7 @@ dock.restoreGroup(); // lo devuelve a su sitio
 - Mientras hay un grupo maximizado, el elemento raíz lleva la clase
   `dock-maximized`.
 
-El gesto lo pone el plugin `maximize`, que pesa 0,5 KB gzip:
+El gesto lo pone el plugin `maximize`, que pesa 0,8 KB gzip:
 
 ```js
 import { createDock } from '@chinampa/core';
@@ -729,11 +750,16 @@ const dock = createDock(container, {
 | --- | --- |
 | Doble clic en la cabecera de un grupo, sobre sus pestañas o fuera de ellas | El grupo se maximiza. |
 | Doble clic en la cabecera del grupo maximizado | Vuelve a su sitio. |
+| Con `maximize({ button: true })`, el botón de la cabecera | Lo uno o lo otro, también con el teclado. |
 
 - Vale para las cabeceras propias. Sus botones, enlaces y campos no cuentan,
   y un doble clic que la cabecera atienda con `preventDefault()` tampoco.
 - Un grupo sin cabecera no tiene dónde recibir el doble clic: se maximiza
   por código, por ejemplo desde un botón de su contenido.
+- El botón va en la zona de acciones de cada cabecera, también de las
+  propias. Sus textos se cambian con `maximizeLabel` y `restoreLabel`
+  (`Maximizar` y `Restaurar`), y lleva la clase `dock-maximize-button`. No
+  se ve en el único grupo de un dock sin ventanas.
 - Con el plugin `floating`, la ventana que ocupa todo el dock no se mueve
   ni cambia de tamaño hasta que vuelve a su sitio.
 
@@ -873,7 +899,8 @@ dock.use(dockRight);
 | --- | --- |
 | `dock` | El dock, con toda su API. |
 | `size` | Tamaño del dock, `{ width, height }`. Es cero mientras no lo tiene. |
-| `decorateWindows(decorator)` | Añade algo al marco de cada ventana, a las que hay y a las que vengan. `decorator` recibe `{ id, element, rect, minimumSize, hosted }`, y lo que devuelve se libera cuando la ventana desaparece. `hosted` es `true` en la que se pinta fuera del dock, como una popout: desde dentro ni se mueve ni cambia de tamaño. |
+| `decorateWindows(decorator)` | Añade algo al marco de cada ventana, a las que hay y a las que vengan. `decorator` recibe `{ id, element, rect, inset, minimumSize, maximumSize, hosted }`, y lo que devuelve se libera cuando la ventana desaparece. `hosted` es `true` en la que se pinta fuera del dock, como una popout: desde dentro ni se mueve ni cambia de tamaño. `inset` se puede cambiar: son los píxeles que el marco reserva arriba, por encima de sus grupos, para una barra de la ventana. |
+| `decorateHeaders(decorator)` | Añade algo a la cabecera de cada grupo, a las que hay y a las que vengan. `decorator` recibe `{ groupId, actions }`: `actions` es la zona de acciones de la cabecera, donde van los botones, y lo que devuelve se libera cuando la cabecera se retira. Un grupo sin cabecera no tiene dónde ponerlos. |
 | `decorateRoots(decorator)` | Añade algo a cada raíz en la que pinta el dock: la suya, `dock.element`, y la de cada ventana que se pinta fuera, las que hay y las que vengan. Es donde van los listeners de los gestos que valen en todas: los eventos de otro documento no llegan a `dock.element`. |
 | `hostWindow(windowId, container)` | Pinta una ventana del layout dentro de `container`, que puede ser de otro documento, en lugar de flotando sobre el dock. Devuelve `{ element, layout(width, height), dispose() }`; con `dispose()`, la ventana vuelve al dock. Es con lo que `popout` pinta en la ventana del navegador que abre. |
 | `addDropResolver(resolver, options?)` | Decide dónde cae lo que se arrastra, antes que el dock. `resolver` recibe `{ source, state, x, y, screenX, screenY, shiftKey, windowId }` y devuelve `{ key, target }`, o nada para que decida el dock. `windowId` solo viene cuando el puntero está sobre una ventana que se pinta fuera. Con `{ outside: true }` se le pregunta solo cuando el puntero está fuera de todas las ventanas del navegador en las que pinta el dock, que es donde el dock no deja soltar. |
@@ -882,7 +909,8 @@ dock.use(dockRight);
 | `onError` | El canal de errores del dock, para el código ajeno que llame el plugin. |
 
 - Lo que devuelve el plugin, si devuelve algo con `dispose()`, se libera al
-  desmontar el dock. `decorateWindows`, `decorateRoots` y `addDropResolver`
+  desmontar el dock. `decorateWindows`, `decorateHeaders`, `decorateRoots` y
+  `addDropResolver`
   devuelven lo que hay que liberar para retirarlos.
 - `target` es un destino como los de `movePanel`. `key` le pone nombre:
   mientras no cambie, `canDrop` no se vuelve a consultar aunque `target` siga
@@ -906,7 +934,7 @@ dock.use(dockRight);
 | `dragAndDrop` | Permite arrastrar paneles y grupos. También es `dock.dragAndDrop`. | `true` |
 | `canDrop` | Decide dónde se puede soltar lo que se arrastra. | En cualquier sitio |
 | `minimumGroupWidth`, `minimumGroupHeight` | Tamaño mínimo de los grupos que no traen el suyo, en píxeles. | `100`, `80` |
-| `labels` | Textos del dock: `close`, lo que dice el botón de cerrar una pestaña, y `resize`, el nombre de los sashes para un lector de pantalla. Los que falten se quedan como están. | `{ close: 'Cerrar', resize: 'Cambiar tamaño' }` |
+| `labels` | Textos del dock: `close`, lo que dice el botón de cerrar una pestaña; `resize`, el nombre de los sashes para un lector de pantalla, y `tabs`, el de la lista con todas las pestañas de un grupo. Los que falten se quedan como están. | `{ close: 'Cerrar', resize: 'Cambiar tamaño', tabs: 'Pestañas' }` |
 | `plugins` | [Plugins](#plugins) que se instalan al crear el dock, en orden. | Ninguno |
 | `className` | Clases CSS adicionales para el elemento raíz. | Ninguna |
 | `onError` | Recibe los errores de componentes, cabeceras propias, `canDrop`, plugins y listeners de los eventos. | Se relanzan como errores no capturados |
@@ -1394,6 +1422,9 @@ dock o en un elemento concreto (un grupo, un splitview):
 | `--dock-header-bg` | Fondo de la cabecera | `#f6f8fa` |
 | `--dock-tab-font-size` | Tamaño del texto de las pestañas | `13px` |
 | `--dock-tab-fg` | Texto de las pestañas que no están a la vista | `#59636e` |
+| `--dock-tab-min-width` | Ancho del que una pestaña no baja cuando no caben todas: a partir de ahí, la tira se desplaza | `80px` |
+| `--dock-header-grip` | Hueco libre que queda en la cabecera para coger el grupo cuando las pestañas la llenan | `20px` |
+| `--dock-tabs-more-icon` | Imagen del botón que despliega la lista de pestañas | Una flecha gris |
 | `--dock-tab-hover-bg` | Fondo de una pestaña al pasar el ratón | Gris translúcido |
 | `--dock-tab-active-bg` | Fondo de la pestaña del panel a la vista | El de `--dock-bg` |
 | `--dock-accent` | Marca de la pestaña a la vista en el grupo con el foco, contorno del foco de teclado y borde del sitio donde caería lo que se arrastra | `#0969da` |
@@ -1401,6 +1432,7 @@ dock o en un elemento concreto (un grupo, un splitview):
 | `--dock-window-border-color` | Línea que rodea una ventana flotante | El de `--dock-separator-color` |
 | `--dock-window-shadow` | Sombra de una ventana flotante | `0 8px 24px` gris translúcido |
 | `--dock-window-resize-size` | Grosor de las asas que cambian el tamaño de una ventana | `8px` |
+| `--dock-window-bar-bg` | Fondo de la barra de una ventana | El de `--dock-header-bg` |
 
 Para un mosaico con las cámaras separadas y sin líneas:
 `--dock-gap: 8px; --dock-separator-size: 0px`. Lo que se ve entre los grupos
@@ -1427,13 +1459,16 @@ Clases CSS, por si las variables no bastan:
 | `dock-group` | Vista de un grupo, dentro de su hueco. Lleva su cabecera en `data-header`. |
 | `dock-group-header` | Hueco de la cabecera. No existe si el grupo no tiene. |
 | `dock-group-body` | Zona sobre la que se coloca el contenido. Está vacía. |
-| `dock-tabs` | Tira de pestañas. |
+| `dock-group-actions` | Zona de acciones, al final de la cabecera. Sus botones llevan `dock-group-action`; el de maximizar, además, `dock-maximize-button`. |
+| `dock-tabs` | Tira de pestañas. Se desplaza cuando no caben. |
+| `dock-tabs-more` | Lista con todas las pestañas de un grupo, en su zona de acciones: un `select` del que solo se ve la flecha. Solo se ve cuando no caben. |
 | `dock-tab` | Pestaña. Lleva el id del panel en `data-panel-id`. Con `dock-tab-active` si su panel está a la vista. Dentro, `dock-tab-title` y `dock-tab-close`. |
 | `dock-panels` | Capa con el contenido de todos los paneles. |
 | `dock-panel` | Envoltorio del contenido de un panel. Lleva el id en `data-panel-id`. Con `dock-panel-hidden` mientras no se ve. Es el `tabpanel` de su pestaña y admite el foco. |
 | `dock-panel-missing` | Contenido de un panel cuyo componente no está registrado. |
 | `dock-dragging` | En `dock-root`, mientras se arrastra un panel o un grupo. |
 | `dock-window` | Marco de una ventana flotante. Lleva el id en `data-window-id`, y `dock-window-active` si tiene el grupo con el foco. Dentro, su propio `dock-grid`. Con `dock-window-maximized` si tiene el grupo maximizado y ocupa todo el dock, y con `dock-window-hidden` si la tapa el de otro árbol. |
+| `dock-window-bar` | Barra que mueve una ventana, del plugin `floating`: la lleva la que no es un solo grupo con cabecera. |
 | `dock-window-resize` | Asa que cambia el tamaño de una ventana, del plugin `floating`. Con `dock-window-resize-n`, `-s`, `-e`, `-w`, `-ne`, `-nw`, `-se` o `-sw`, según el lado o la esquina. |
 | `dock-drop-overlay` | Sitio donde caería lo que se arrastra. Con `dock-drop-overlay-insert` cuando es la marca entre dos pestañas y `dock-drop-overlay-free` cuando es una ventana nueva, que sigue al puntero. |
 | `dock-drag-ghost` | Etiqueta que acompaña al puntero, con el título de lo que se arrastra. |

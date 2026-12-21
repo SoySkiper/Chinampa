@@ -532,7 +532,9 @@ y en `dock/window-layer.js`, y el gesto en `plugins/maximize.js`.
 9. **Sin botón propio en la cabecera.** Un botón de maximizar en la tira de
    pestañas pide antes una forma general de añadir acciones a las cabeceras
    (T-62). Mientras tanto, la aplicación pone el suyo con el API. El atajo
-   de teclado lo pone `keyboard`.
+   de teclado lo pone `keyboard`. Esa forma general llegó después, y con
+   ella el botón: está en «Decisiones de las cabeceras y la barra de las
+   ventanas».
 
 ## Decisiones de accesibilidad y teclado
 
@@ -730,6 +732,39 @@ Lo que se cerró después del plan, de la tabla «Mejoras de la API» de
 6. **Un grupo es el mismo mientras conserva su id,** como un panel: los
    eventos `onDidAddGroup` y `onDidRemoveGroup` no saltan cuando se mueve o
    cambian sus opciones.
+
+## Decisiones de las cabeceras y la barra de las ventanas
+
+Lo que cerró el segundo lote de pendientes: las pestañas que no caben, las
+acciones de cabecera y de dónde se coge una ventana.
+
+1. **La tira de pestañas se desplaza, y no hay menú propio.** La lista con
+   todas las pestañas es un `select` del navegador: su desplegable no lo
+   recorta ningún grupo, vale con teclado, con dedo y con lector de
+   pantalla, y funciona igual en una ventana popout. Un menú hecho a mano
+   habría pedido colocarlo, cerrarlo y recorrerlo, y habría pesado más.
+2. **La cabecera se entera de su tamaño por el observador del dock.** Hay un
+   `ResizeObserver` por raíz, que ya sigue la zona de contenido de cada
+   grupo; cuando esta cambia, la cabecera recibe `resize()`. Un observador
+   por cabecera no habría visto las que se pintan en otro documento.
+3. **Las acciones van en una zona aparte de la cabecera,** a continuación
+   de ella y dentro de su hueco. La cabecera, sea la de pestañas o una
+   propia, no sabe qué botones lleva, y un plugin no sabe qué cabecera hay:
+   `decorateHeaders` le da solo esa zona. La lista de pestañas vive ahí
+   también, y deja a su lado el hueco del que se coge un grupo con la tira
+   llena.
+4. **El marco de una ventana puede reservar sitio arriba** (`inset`). Es lo
+   único que el core sabe de la barra: los grupos se reparten lo que queda,
+   y el mínimo y el máximo de la ventana lo cuentan. La barra y la regla de
+   cuándo se enseña son del plugin `floating`.
+5. **La barra sale en la ventana que no es un solo grupo con cabecera.** Con
+   un grupo con cabecera, la cabecera ya mueve la ventana y una barra
+   sobraría. Sin cabecera no hay de dónde cogerla. Y con varios grupos, que
+   cada cabecera arrastre su grupo es lo que pasa en el layout principal:
+   una ventana deja de ser un caso aparte.
+6. **El botón de maximizar no viene puesto.** `maximize({ button: true })`
+   lo pide. Una aplicación que ya pone el suyo en una cabecera propia no
+   tiene que quitar otro.
 
 ## Orden de construcción
 
