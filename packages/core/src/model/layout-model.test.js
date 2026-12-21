@@ -39,6 +39,23 @@ describe('LayoutModel', () => {
     expect(sketch(state)).toBe('>(a*)');
   });
 
+  it('un comando despachado con un gesto lo lleva en su cambio, y los demás no', () => {
+    const model = new LayoutModel();
+    /** @type {(number | undefined)[]} */
+    const gestures = [];
+    model.onDidChange((change) => gestures.push(change.gesture));
+    const first = model.createGesture();
+    const second = model.createGesture();
+
+    model.dispatch(add('a'), first);
+    model.dispatch(add('b'), first);
+    model.dispatch(add('c'));
+    model.dispatch(add('d'), second);
+
+    expect(first).not.toBe(second);
+    expect(gestures).toEqual([first, first, undefined, second]);
+  });
+
   it('avisa de cada cambio con el estado nuevo, el anterior y el comando', () => {
     const model = new LayoutModel();
     /** @type {LayoutChange[]} */

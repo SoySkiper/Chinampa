@@ -214,7 +214,8 @@ export class WindowLayer {
       get state() {
         return model.state;
       },
-      dispatch: (command) => model.dispatch(command),
+      dispatch: (command, gesture) => model.dispatch(command, gesture),
+      createGesture: () => model.createGesture(),
       onDidChange: this.#onDidChange.on,
     };
     this.sync();

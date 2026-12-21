@@ -133,6 +133,18 @@ export function floating({ width = 400, height = 300 } = {}) {
       }
     };
 
+    /**
+     * Empieza un gesto sobre una ventana. Todos sus cambios van con el mismo
+     * número de gesto: quien deshace los cuenta como un solo paso.
+     *
+     * @param {string} windowId
+     * @returns {(changes: import('../index.js').WindowChanges) => void}
+     */
+    const gestureOn = (windowId) => {
+      const gesture = dock.model.createGesture();
+      return (changes) => void dock.model.dispatch({ type: 'updateWindow', windowId, changes }, gesture);
+    };
+
     /** Ventanas que flotan sobre el dock: las que se pintan fuera no cuentan. @type {Set<string>} */
     const floats = new Set();
 
@@ -175,11 +187,12 @@ export function floating({ width = 400, height = 300 } = {}) {
         if (covered()) return;
 
         const start = frame.rect;
+        const update = gestureOn(id);
         track(event, element, (dx, dy) => {
           const size = context.size;
           if (!dock.findWindow(id)) return;
 
-          dock.updateWindow(id, {
+          update({
             x: clamp(start.x + dx, 0, size.width - start.width),
             y: clamp(start.y + dy, 0, size.height - start.height),
           });
@@ -197,6 +210,7 @@ export function floating({ width = 400, height = 300 } = {}) {
           event.preventDefault();
           raise(id);
           const start = frame.rect;
+          const update = gestureOn(id);
           track(event, handle, (dx, dy) => {
             const size = context.size;
             const minimum = frame.minimumSize;
@@ -216,7 +230,7 @@ export function floating({ width = 400, height = 300 } = {}) {
               y = clamp(y + dy, Math.max(0, bottom - maximum.height), bottom - minimum.height);
               h = bottom - y;
             }
-            dock.updateWindow(id, { x, y, width: w, height: h });
+            update({ x, y, width: w, height: h });
           });
         });
         element.appendChild(handle);

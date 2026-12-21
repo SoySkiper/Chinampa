@@ -420,6 +420,27 @@ describe('floating', () => {
       expect(dock.findWindow('w1')).toMatchObject({ width: 400 });
     });
 
+    it('todo lo que hace un gesto con una ventana lleva el mismo número de gesto', () => {
+      const { dock } = setup();
+      /** @type {(number | undefined)[]} */
+      const gestures = [];
+      dock.onDidLayoutChange((change) => {
+        if (change.command.type === 'updateWindow') gestures.push(change.gesture);
+      });
+      const handle = grip(dock, 'e');
+
+      pointer(handle, 'pointerdown', { clientX: 200, clientY: 100 });
+      pointer(handle, 'pointermove', { clientX: 220, clientY: 100, buttons: 1 });
+      pointer(handle, 'pointermove', { clientX: 240, clientY: 100, buttons: 1 });
+      pointer(handle, 'pointerup', { clientX: 240, clientY: 100 });
+      pull(grip(dock, 's'), 0, 20);
+
+      expect(gestures).toHaveLength(3);
+      expect(gestures[0]).toEqual(expect.any(Number));
+      expect(gestures[1]).toBe(gestures[0]);
+      expect(gestures[2]).not.toBe(gestures[0]);
+    });
+
     it('al soltar el asa deja de seguir al puntero', () => {
       const { dock } = setup();
       pull(grip(dock, 'se'), 50, 40);

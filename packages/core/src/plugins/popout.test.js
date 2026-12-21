@@ -720,6 +720,28 @@ describe('popout', () => {
       expect(changes).toHaveBeenCalledTimes(2);
     });
 
+    it('lo que apunta mientras la ventana no para es un solo gesto, y lo siguiente, otro', () => {
+      const { dock, popups, tick } = setup();
+      /** @type {(number | undefined)[]} */
+      const gestures = [];
+      dock.onDidLayoutChange((change) => gestures.push(change.gesture));
+      tick();
+
+      Object.assign(popups[0], { screenX: -300 });
+      tick();
+      Object.assign(popups[0], { screenX: -200 });
+      tick();
+      // Se queda quieta.
+      tick();
+      Object.assign(popups[0], { screenX: -100 });
+      tick();
+
+      expect(gestures).toHaveLength(3);
+      expect(gestures[0]).toEqual(expect.any(Number));
+      expect(gestures[1]).toBe(gestures[0]);
+      expect(gestures[2]).not.toBe(gestures[0]);
+    });
+
     it('lo que el navegador hace con las medidas que se le piden no cuenta: solo lo que cambia después', () => {
       const { dock, popups, tick } = setup();
       // No cabía donde se pidió, y el navegador la ha puesto en otro sitio.

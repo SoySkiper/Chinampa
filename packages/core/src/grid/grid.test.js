@@ -646,6 +646,26 @@ describe('sashes', () => {
     expect(sashOf(grid, 'horizontal').style.left).toBe('300px');
   });
 
+  it('todos los cambios de un arrastre llevan el mismo gesto, y los del siguiente, otro', () => {
+    const { grid, model } = setup();
+    /** @type {(number | undefined)[]} */
+    const gestures = [];
+    model.onDidChange((change) => gestures.push(change.gesture));
+    const sash = sashOf(grid, 'horizontal');
+
+    pointer(sash, 'pointerdown', { clientX: 240 });
+    pointer(sash, 'pointermove', { clientX: 260 });
+    pointer(sash, 'pointermove', { clientX: 300 });
+    pointer(sash, 'pointerup', { clientX: 300 });
+    drag(sashOf(grid, 'horizontal'), 300, 320);
+
+    expect(gestures).toHaveLength(3);
+    expect(gestures[0]).toEqual(expect.any(Number));
+    expect(gestures[1]).toBe(gestures[0]);
+    expect(gestures[2]).toEqual(expect.any(Number));
+    expect(gestures[2]).not.toBe(gestures[0]);
+  });
+
   it('el sash de una rama anidada reparte solo esa rama', () => {
     const { grid, model } = setup();
 

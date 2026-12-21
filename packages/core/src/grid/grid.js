@@ -42,7 +42,7 @@ import { computeLayout, createMeasure } from './geometry.js';
  * Lo que el grid usa del modelo: su estado, sus comandos y el aviso de que ha
  * cambiado. Un `LayoutModel` lo cumple.
  *
- * @typedef {Pick<LayoutModel, 'state' | 'dispatch' | 'onDidChange'>} GridModel
+ * @typedef {Pick<LayoutModel, 'state' | 'dispatch' | 'onDidChange'> & Partial<Pick<LayoutModel, 'createGesture'>>} GridModel
  */
 
 /**
@@ -96,6 +96,8 @@ import { computeLayout, createMeasure } from './geometry.js';
  * @property {string} key
  * @property {number[]} sizes Reparto de la rama al empezar.
  * @property {string} children Ids de los hijos de la rama al empezar.
+ * @property {number | undefined} gesture Gesto con el que se despachan sus
+ *   comandos: todo el arrastre es un solo paso.
  */
 
 /** @param {BranchNode} branch */
@@ -477,7 +479,7 @@ export class Grid {
         if (!entry || this.#drag || this.#locked) return false;
 
         const { branch, sizes } = entry.item.layout;
-        this.#drag = { key, sizes: [...sizes], children: childIds(branch) };
+        this.#drag = { key, sizes: [...sizes], children: childIds(branch), gesture: this.#model.createGesture?.() };
         return true;
       },
       onDrag: (delta) => {
@@ -490,7 +492,7 @@ export class Grid {
         if (sizes.every((size, index) => size === current[index])) return;
 
         // El modelo cambia y, al avisar, este grid se vuelve a pintar.
-        this.#model.dispatch({ type: 'setSizes', branchId: branch.id, sizes });
+        this.#model.dispatch({ type: 'setSizes', branchId: branch.id, sizes }, drag.gesture);
       },
       onDragEnd: () => {
         this.#drag = null;

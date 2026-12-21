@@ -1046,6 +1046,36 @@ con el estado como primer
 argumento. `applyCommand(state, command)` calcula el estado que resultaría de
 un comando sin tocar ningún modelo.
 
+Un gesto del usuario puede ser muchos comandos seguidos: arrastrar un sash
+despacha un `setSizes` con cada movimiento del puntero, y mover una ventana,
+un `updateWindow`. Todos los de un mismo gesto llegan a `onDidChange` con el
+mismo número en `gesture`, para que quien guarda un historial los cuente como
+un solo paso:
+
+```js
+import { serializeLayout } from '@chinampa/core';
+
+const undoStack = [];
+dock.onDidLayoutChange(({ previous, gesture, command }) => {
+  if (command.type === 'load') return; // deshacer no se apunta
+  const last = undoStack.at(-1);
+  // Del mismo gesto ya está apuntado cómo estaba todo al empezar.
+  if (gesture !== undefined && last?.gesture === gesture) return;
+  undoStack.push({ layout: serializeLayout(previous), gesture });
+});
+
+const undo = () => {
+  const step = undoStack.pop();
+  if (step) dock.fromJSON(step.layout);
+};
+```
+
+- Llevan gesto el arrastre de un sash y, con sus plugins, mover una ventana
+  flotante o cambiarle el tamaño y lo que el usuario hace con una ventana
+  popout. Los demás cambios no llevan: cada uno es un paso.
+- Un gesto propio se marca igual: `const gesture = model.createGesture()` y
+  `model.dispatch(command, gesture)` con cada comando.
+
 El JSON de un layout lleva `version: 1`, la versión del formato. Las opciones
 que se añadan al formato serán opcionales, así que un layout guardado hoy se
 seguirá cargando: las ventanas flotantes llegaron así, en la clave `windows`,

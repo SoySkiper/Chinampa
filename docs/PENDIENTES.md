@@ -128,7 +128,6 @@ partes.
 | T-78 | No se puede arrastrar de un dock a otro: cada dock solo conoce sus raíces, y lo que se suelta sobre otro dock de la misma página se cancela. Haría falta que dos docks compartieran el arrastre, o que un destino de fuera recibiera el panel como datos. |
 | T-31 | El arrastre no avisa de que empieza, termina o se cancela. Vetar un destino se puede con `canDrop`; cambiarlo por otro, desde un plugin con `addDropResolver`, y recoger lo que se suelta fuera de todo, con su opción `outside`. Faltan los eventos, si una aplicación los pide: por ejemplo, para resaltar una papelera mientras se arrastra. |
 | T-04 | Probar cada reproductor de cámara (`<video>`, WebRTC, HLS, iframe) en los dos casos que quedan: oculto con `display: none` al cambiar de pestaña (el renderer recibe `setVisible`) y al pasar a una ventana popout, que cambia el nodo de documento. Ahí un iframe se recarga seguro, y lo demás depende del reproductor: el renderer recibe `setDocument` para volver a arrancar lo que haga falta. Dentro del dock ya no cambia de padre. |
-| T-20 | Cada movimiento del arrastre de un sash despacha un `setSizes`. Para deshacer, todo el arrastre tiene que contar como un solo paso: hace falta marcar su principio y su final. |
 | T-10 | Transporte `BroadcastChannel` para que el bus cruce páginas cargadas por separado. Las ventanas popout no lo han necesitado: sus paneles se ejecutan en la página y comparten el bus. |
 
 ### Ventanas flotantes y plugins
@@ -140,7 +139,6 @@ Lo que dejó abierto el paso 10.1.
 | T-47 | En una pantalla táctil no hay Mayús: las ventanas flotantes solo se abren por código, con un botón. Falta un gesto, como una pulsación larga. Soltar fuera de la ventana del navegador ya tiene dueño: con el plugin `popout`, saca a una ventana popout. |
 | T-48 | Una ventana cuyos grupos no tienen cabecera no se puede mover con el ratón: no hay de dónde cogerla. Falta un asa del marco o una barra de título opcional de la ventana. Un mosaico de cámaras que flote lo va a pedir. |
 | T-49 | La cabecera propia de un grupo se crea de nuevo cuando el grupo entra en una ventana o sale de ella: cada ventana tiene su `Grid`, y la vista del grupo es de su grid. El contenido de los paneles no se toca. En React, el componente de la cabecera se monta de nuevo y pierde su estado. Arreglarlo es dejar que la vista de un grupo cambie de grid sin destruirse. Pasa lo mismo cuando una ventana sale a una popout o vuelve: sus cabeceras se crean en el otro documento. |
-| T-52 | Cada movimiento al arrastrar una ventana o una de sus asas despacha un `updateWindow`. Para deshacer, todo el gesto tiene que contar como un solo paso. Es el mismo caso que T-20. |
 | T-53 | Las ventanas no tienen esquinas redondeadas. El contenido de los paneles no está dentro del marco, sino en la capa plana, y un `border-radius` en el marco no lo recorta. Haría falta recortar también el envoltorio de cada panel de la ventana. |
 | T-54 | La vista previa de una ventana nueva, al arrastrar con Mayús, no conoce el mínimo de un grupo que todavía no existe. Si el tamaño que se le dio a `floating` es menor que ese mínimo, la ventana sale algo más grande de lo que se enseñó. Es T-35 en las ventanas. |
 | T-55 | Las asas de tamaño montan 4 px sobre el borde de dentro de la ventana, también sobre lo alto de las pestañas: en esos 4 px manda el asa. Valorar sacarlas del todo si estorban al pulsar una pestaña. |
@@ -190,7 +188,6 @@ Lo que dejó abierto el paso 10.4.
 | T-86 | No hay atajo de teclado para sacar un panel a una popout. `Alt+Intro` lo trae de vuelta, pero lo acopla; para dejarlo flotando hay que arrastrarlo con Mayús. Sería otro atajo del plugin `keyboard`. |
 | T-87 | En React, lo que una librería monta en `document.body`, como un menú o un diálogo, sale en la página y no en la popout: hay que darle `ownerDocument.body`. Y los eventos que React escucha en el documento y no en su contenedor, como `selectionchange`, puede que no lleguen desde una popout. No está probado con ninguna librería de componentes. |
 | T-88 | Una popout tiene la barra de título del sistema y, dentro, la cabecera de su grupo: con un solo panel, el título se ve dos veces. Valorar una opción que oculte la cabecera del grupo que es toda su ventana. |
-| T-89 | El plugin mira cada medio segundo dónde está cada ventana, porque no hay evento que avise de que se ha movido. Cada cambio que ve es un `updateWindow`: para deshacer cuenta como un paso, igual que en T-52. |
 | T-90 | Al recargar la página, las popout se cierran y se vuelven a abrir con el primer gesto. Para que sigan abiertas entre cargas, cada una tendría que ser una página por su cuenta, con el bus entre páginas (T-10). |
 
 ### Sin paso asignado
@@ -210,6 +207,9 @@ Lo que dejó abierto el paso 10.4.
 
 | Id | Qué | Cuándo |
 | --- | --- | --- |
+| T-20 | Los comandos de un mismo gesto se despachan con el mismo número (`model.createGesture()` y `model.dispatch(command, gesture)`), que llega a `onDidChange` en `gesture`: quien deshace los cuenta como un paso. El grid lo hace al arrastrar un sash. No hay principio ni final que marcar, así que un gesto que se queda a medias no deja nada abierto. | 20 de diciembre de 2026 |
+| T-52 | Mover una ventana flotante, o tirar de una de sus asas, despacha todos sus `updateWindow` con el mismo gesto. Ver T-20. | 20 de diciembre de 2026 |
+| T-89 | Lo que el plugin `popout` apunta mientras el usuario mueve una ventana, sondeo tras sondeo, va con el mismo gesto hasta que la ventana se queda quieta. Ver T-20. El sondeo cada medio segundo sigue: no hay evento que avise de que una ventana se ha movido. | 20 de diciembre de 2026 |
 | T-77 | Al cerrar con `Supr` el último panel del dock, el foco pasa a su elemento raíz en lugar de volver a `body`. La raíz recibe entonces `tabindex="-1"`: no es una parada del tabulador. | 20 de diciembre de 2026 |
 | T-50 | Una ventana flotante no pasa del máximo de sus grupos: se pinta con él aunque sus medidas pidan más, y las asas de `floating` y los atajos de `keyboard` paran ahí. El marco lo expone en `maximumSize`, junto a `minimumSize`. | 20 de diciembre de 2026 |
 | T-59 | El comando `removeWindow` y `dock.removeWindow(windowId)` quitan una ventana con todo lo que tiene, y `dock.windowOf(groupId)` dice en cuál está un grupo. | 20 de diciembre de 2026 |
