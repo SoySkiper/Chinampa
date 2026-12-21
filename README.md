@@ -746,7 +746,7 @@ Lo que trae el core:
 | Una pestaña | `←` `→` | El foco pasa a la pestaña de al lado, y da la vuelta al llegar al final. No cambia el panel a la vista. |
 | Una pestaña | `Inicio` `Fin` | El foco pasa a la primera pestaña o a la última. |
 | Una pestaña | `Intro` o `Espacio` | Pone su panel a la vista. |
-| Una pestaña | `Supr` | Cierra su panel. El foco pasa a la pestaña que ocupa su sitio. |
+| Una pestaña | `Supr` | Cierra su panel. El foco pasa a la pestaña que ocupa su sitio o, si era el último panel del dock, a su elemento raíz. |
 | Un sash | Las flechas de su eje | Lo mueve 16 px. |
 | Un sash | `Inicio` `Fin` | Lo lleva a un tope o al otro. |
 

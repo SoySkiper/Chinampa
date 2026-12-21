@@ -2434,6 +2434,20 @@ describe('createDock y el teclado', () => {
       expect(document.activeElement).toBe(tab(dock, 'mapa'));
     });
 
+    it('Supr en la última pestaña del dock deja el foco en su raíz, no en `body`', () => {
+      const { dock } = setup();
+      dock.removeGroup('izq');
+      expect(dock.element.hasAttribute('tabindex')).toBe(false);
+      tab(dock, 'camara').focus();
+
+      keydown(tab(dock, 'camara'), 'Delete');
+
+      expect(dock.panels).toEqual([]);
+      expect(document.activeElement).toBe(dock.element);
+      // Recibe el foco, pero el tabulador no para en ella.
+      expect(dock.element.tabIndex).toBe(-1);
+    });
+
     it('ese foco no entra en un dock que esté dentro de un panel', () => {
       /** @type {Dock | undefined} */
       let inner;
@@ -2472,18 +2486,6 @@ describe('createDock y el teclado', () => {
       expect(dock.activeGroup?.id).toBe('izq');
       expect(tab(inner, 'interior').classList.contains('dock-tab-active')).toBe(true);
       expect(document.activeElement).toBe(panel(dock, 'anidado'));
-    });
-
-    it('Supr en la última pestaña del dock no deja el foco en ninguna parte suya', () => {
-      const { dock } = setup({
-        layout: { version: 1, root: { type: 'group', id: 'solo', panels: [{ id: 'mapa', component: 'texto' }] } },
-      });
-      tab(dock, 'mapa').focus();
-
-      keydown(tab(dock, 'mapa'), 'Delete');
-
-      expect(dock.panels).toEqual([]);
-      expect(document.activeElement).toBe(document.body);
     });
   });
 });

@@ -173,7 +173,6 @@ Lo que dejó abierto el paso 10.3.
 | T-74 | Los atajos por defecto pueden chocar con los del navegador o del sistema, y el plugin solo se queda la tecla cuando hace algo con ella: `Alt+←` sobre un panel que no está en una ventana es «atrás» en el navegador. Valorar quedarse siempre los atajos con el foco en una pestaña, o cambiar los que vienen por defecto. |
 | T-75 | Está probado con Playwright, que manda las teclas a la página. No está probado con un lector de pantalla (NVDA, JAWS, VoiceOver) ni con las teclas del navegador de verdad: falta saber si `F6` llega a la página en todos, y cómo se oye. |
 | T-76 | Una ventana flotante no tiene rol ni nombre: un lector de pantalla no sabe que un grupo está en una ventana. Tampoco hay atajo para cerrarla entera, aunque ya hay con qué: `dock.removeWindow`. |
-| T-77 | Al cerrar con `Supr` el último panel del dock, el foco se queda sin sitio y vuelve a `body`. Valorar que la raíz del dock lo reciba. |
 
 ### Ventanas popout
 
@@ -211,6 +210,7 @@ Lo que dejó abierto el paso 10.4.
 
 | Id | Qué | Cuándo |
 | --- | --- | --- |
+| T-77 | Al cerrar con `Supr` el último panel del dock, el foco pasa a su elemento raíz en lugar de volver a `body`. La raíz recibe entonces `tabindex="-1"`: no es una parada del tabulador. | 20 de diciembre de 2026 |
 | T-50 | Una ventana flotante no pasa del máximo de sus grupos: se pinta con él aunque sus medidas pidan más, y las asas de `floating` y los atajos de `keyboard` paran ahí. El marco lo expone en `maximumSize`, junto a `minimumSize`. | 20 de diciembre de 2026 |
 | T-59 | El comando `removeWindow` y `dock.removeWindow(windowId)` quitan una ventana con todo lo que tiene, y `dock.windowOf(groupId)` dice en cuál está un grupo. | 20 de diciembre de 2026 |
 | T-67 | El único grupo de un layout sin ventanas no se maximiza: `maximizeGroup` le da el foco y nada más, porque ya ocupa todo el dock. Lo decide el modelo. El único grupo de una ventana popout sí se puede seguir maximizando sin que se note: el modelo no sabe si esa ventana se pinta fuera o flota, y flotando sí se nota. | 20 de diciembre de 2026 |

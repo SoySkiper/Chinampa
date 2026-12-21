@@ -151,7 +151,9 @@ export function createTabsHeader({ group, dock }) {
   /**
    * Lleva el foco a la pestaña que ocupa el sitio `index` de la tira o, si
    * la cabecera ya no está porque el grupo se ha quedado sin paneles, a la del
-   * panel a la vista en el grupo que ha recibido el foco.
+   * panel a la vista en el grupo que ha recibido el foco. Si no queda nada
+   * que lo reciba, a la raíz del dock: así no vuelve a `body`, y el teclado
+   * sigue donde estaba.
    *
    * @param {number} index
    * @param {Element} [root] Raíz en la que se pintaba la tira: la del dock o
@@ -165,7 +167,13 @@ export function createTabsHeader({ group, dock }) {
         // activo, en la raíz en la que estaba o, si ahí no queda nada, en la
         // del dock.
         (activeIn(root) ?? activeIn(dock.element));
-    /** @type {HTMLElement | undefined} */ (next)?.focus();
+    if (next) {
+      /** @type {HTMLElement} */ (next).focus();
+    } else if (!element.isConnected) {
+      // La raíz no es una parada del tabulador: solo recibe el foco así.
+      dock.element.tabIndex = -1;
+      dock.element.focus();
+    }
   };
 
   element.addEventListener('keydown', (event) => {
