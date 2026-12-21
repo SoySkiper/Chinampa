@@ -103,8 +103,6 @@ Se pueden añadir sin romper la API de la versión 0.2.0.
 | --- | --- |
 | T-15 | El modelo no admite grupos vacíos: al quedarse sin paneles, el grupo desaparece. Para soltar una cámara sobre otra ya no hace falta (D-07 se resolvió con el intercambio). Queda el caso de cerrar una cámara de un mosaico: su hueco desaparece y los demás se reparten el sitio. Decidir si tiene que quedar un hueco vacío. Es una pregunta de producto. |
 | T-24 | Los sashes se bloquean en todo el dock (`locked`). Un grupo se fija dándole el mínimo igual al máximo (T-25), pero eso exige saber sus píxeles. Falta bloquear los sashes de una parte del layout conservando su reparto proporcional, para un mosaico fijo dentro de un layout que sí se redimensiona. |
-| T-22 | El dock no expone su tamaño mínimo (la suma de los mínimos de sus grupos). Si el contenedor es más pequeño, el layout sobresale y se recorta. Con los límites por grupo es más fácil llegar a ese caso. Hace falta para fijar el `min-width` del contenedor. Las ventanas flotantes ya respetan el mínimo de sus grupos. Una ventana popout, no: el navegador no deja fijar el tamaño mínimo de una ventana, y si el usuario la encoge de más, su contenido se recorta. |
-| T-41 | El dock no avisa de los grupos que aparecen y desaparecen ni del grupo que recibe el foco: solo de los paneles. Se deduce de `onDidLayoutChange`, pero a mano. El adaptador de React no los ha necesitado: `useLayoutState(getGroups)` cubre el caso. Añadir `onDidAddGroup`, `onDidRemoveGroup` y `onDidActiveGroupChange` si una aplicación sin React los echa en falta. |
 | T-17 | Al cerrar el panel a la vista se activa el que ocupa su sitio. Valorar activar el último que se usó. Cambia el comportamiento, no la API. |
 | T-32 | El borde superior del dock no se alcanza arrastrando si los grupos de arriba tienen cabecera: ahí manda la cabecera. Los otros tres bordes sí. Valorar una franja fina por encima de la cabecera. |
 
@@ -149,7 +147,6 @@ Lo que dejó abierto el paso 10.1.
 | T-55 | Las asas de tamaño montan 4 px sobre el borde de dentro de la ventana, también sobre lo alto de las pestañas: en esos 4 px manda el asa. Valorar sacarlas del todo si estorban al pulsar una pestaña. |
 | T-56 | `.dock-window-active` no tiene estilo por defecto: la ventana con el foco solo se distingue por la marca de su pestaña y por estar encima. Valorar un borde o una sombra más marcados. |
 | T-57 | En una ventana con varios grupos, cualquier cabecera mueve la ventana entera. Para sacar un grupo de ella hay que arrastrarlo con Mayús. Valorar que solo una barra de la ventana la mueva (va con T-48). |
-| T-59 | No hay método para cerrar una ventana con todo lo que tiene, ni para saber desde el dock en qué ventana está un grupo. Hoy es un `removeGroup` por grupo y `getWindowOf(dock.model.state, id)`. Añadir `removeWindow` y una consulta del dock si se echan en falta. |
 | T-60 | Los puntos de extensión de los plugins son seis: `decorateWindows` y `addDropResolver`, los que necesitó `floating`; `resolveDrop` y `rectOf`, los de `keyboard`, y `hostWindow` y `decorateRoots`, los de `popout`, que además le añadió la opción `outside` a `addDropResolver`. Las acciones de cabecera (T-62) pedirán otro, para decorar cabeceras. Se añaden a `PluginContext` cuando haga falta, no antes. |
 
 ### Maximizar un grupo
@@ -162,7 +159,6 @@ Lo que dejó abierto el paso 10.2.
 | T-64 | Un grupo sin cabecera, como cada cámara de un mosaico, no tiene dónde recibir el doble clic, y es el caso que más lo va a pedir: doble clic en una cámara para verla grande. El plugin no puede escuchar el contenido de los paneles sin más, porque si es un iframe el doble clic no sale de él. Hoy lo resuelve la aplicación: un botón en el contenido, o el panel que lo pide por el bus. Valorar una opción del plugin para el contenido que no es un iframe. |
 | T-65 | Al arrastrar desde el grupo maximizado solo se puede soltar en él y en sus lados, porque los demás grupos no se ven. La vista previa enseña el hueco tal como quedará con el layout entero, que aparece al soltar. Valorar que el layout se restaure al empezar el arrastre, para poder soltar en cualquier grupo. |
 | T-66 | Con `floating`, la ventana que ocupa todo el dock no se mueve ni cambia de tamaño: hay que restaurarla antes. Valorar que arrastrar su cabecera la restaure y la mueva, como en un escritorio. |
-| T-67 | Un dock con un solo grupo y sin ventanas se puede maximizar aunque no se note: el estado lo dice y la raíz lleva `dock-maximized`. Valorar que el comando no haga nada en ese caso. Lo mismo vale para el único grupo de una ventana popout. |
 
 ### Accesibilidad y teclado
 
@@ -177,7 +173,7 @@ Lo que dejó abierto el paso 10.3.
 | T-73 | Los atajos no llegan desde dentro de un iframe: la tecla se queda en su documento, como en T-34. Desde una cámara no se sale con `F6`. Lo resolvería que el contenido reenvíe la tecla, por ejemplo por el bus. |
 | T-74 | Los atajos por defecto pueden chocar con los del navegador o del sistema, y el plugin solo se queda la tecla cuando hace algo con ella: `Alt+←` sobre un panel que no está en una ventana es «atrás» en el navegador. Valorar quedarse siempre los atajos con el foco en una pestaña, o cambiar los que vienen por defecto. |
 | T-75 | Está probado con Playwright, que manda las teclas a la página. No está probado con un lector de pantalla (NVDA, JAWS, VoiceOver) ni con las teclas del navegador de verdad: falta saber si `F6` llega a la página en todos, y cómo se oye. |
-| T-76 | Una ventana flotante no tiene rol ni nombre: un lector de pantalla no sabe que un grupo está en una ventana. Tampoco hay atajo para cerrarla entera (va con T-59). |
+| T-76 | Una ventana flotante no tiene rol ni nombre: un lector de pantalla no sabe que un grupo está en una ventana. Tampoco hay atajo para cerrarla entera, aunque ya hay con qué: `dock.removeWindow`. |
 | T-77 | Al cerrar con `Supr` el último panel del dock, el foco se queda sin sitio y vuelve a `body`. Valorar que la raíz del dock lo reciba. |
 
 ### Ventanas popout
@@ -216,6 +212,10 @@ Lo que dejó abierto el paso 10.4.
 
 | Id | Qué | Cuándo |
 | --- | --- | --- |
+| T-59 | El comando `removeWindow` y `dock.removeWindow(windowId)` quitan una ventana con todo lo que tiene, y `dock.windowOf(groupId)` dice en cuál está un grupo. | 20 de diciembre de 2026 |
+| T-67 | El único grupo de un layout sin ventanas no se maximiza: `maximizeGroup` le da el foco y nada más, porque ya ocupa todo el dock. Lo decide el modelo. El único grupo de una ventana popout sí se puede seguir maximizando sin que se note: el modelo no sabe si esa ventana se pinta fuera o flota, y flotando sí se nota. | 20 de diciembre de 2026 |
+| T-22 | `dock.minimumSize` da el tamaño por debajo del cual el layout principal ya no cabe, para el `min-width` y el `min-height` del contenedor. Las ventanas flotantes no cuentan: se ajustan al dock. Una popout no tiene arreglo: el navegador no deja fijar el tamaño mínimo de una ventana. | 20 de diciembre de 2026 |
+| T-41 | El dock avisa de los grupos: `onDidAddGroup`, `onDidRemoveGroup` y `onDidActiveGroupChange`. Un grupo es el mismo mientras conserva su id: moverlo, o cambiar sus opciones, no avisa. El adaptador de React no les ha puesto props: `useLayoutState` cubre el caso. | 20 de diciembre de 2026 |
 | T-40 | El destino de un comando admite `group`, las opciones del grupo que estrena: `addPanel(panel, { position: 'right', group: { header: 'none' } })` añade una cámara a un mosaico sin cabeceras en una sola llamada, con un pintado y un aviso. Vale también para `movePanel` cuando el panel estrena grupo; un grupo que se mueve conserva las suyas. | 20 de diciembre de 2026 |
 | T-16 | El destino admite `size` con un borde: la parte del destino (un grupo, el layout entero o una ventana) que se queda el hueco nuevo, entre 0 y 1. Es una proporción y no píxeles porque el modelo no sabe de píxeles; un ancho fijo se sigue pidiendo con los límites del grupo. | 20 de diciembre de 2026 |
 | T-61 | `@chinampa/core` y `@chinampa/react` pasan a la versión 0.2.0 al cerrar el paso 10: es la 0.1.0 más los plugins, las ventanas flotantes y popout, maximizar y el teclado. Nada de lo añadido rompe la API, aunque el teclado cambia cómo se recorre una tira de pestañas. El adaptador pide ya `@chinampa/core` 0.2. | 9 de diciembre de 2026 |

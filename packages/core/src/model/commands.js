@@ -223,10 +223,23 @@ import { deserializeLayout } from './serialize.js';
  */
 
 /**
+ * Quita una ventana con todo lo que tiene. Si en ella estaba el grupo con el
+ * foco, lo recibe el primero del layout principal o, si no queda ninguno, el
+ * de la ventana que queda más arriba.
+ *
+ * @typedef {Object} RemoveWindowCommand
+ * @property {'removeWindow'} type
+ * @property {string} windowId
+ */
+
+/**
  * Maximiza un grupo: le da el foco y lo deja como el único a la vista, con
  * todo el sitio. El layout no cambia, y vuelve a verse entero con
  * `restoreGroup`, en cuanto el foco pasa a otro grupo o cuando el grupo se
  * mueve o se intercambia con otro: lo que se recoloca, se ve en su sitio.
+ *
+ * El único grupo de un layout sin ventanas ya lo ocupa entero: recibe el
+ * foco, pero no pasa a estar maximizado.
  *
  * @typedef {Object} MaximizeGroupCommand
  * @property {'maximizeGroup'} type
@@ -253,7 +266,8 @@ import { deserializeLayout } from './serialize.js';
  * @typedef {AddPanelCommand | RemovePanelCommand | MovePanelCommand | SwapPanelsCommand
  *   | UpdatePanelCommand | MoveGroupCommand | SwapGroupsCommand | UpdateGroupCommand
  *   | RemoveGroupCommand | SetActivePanelCommand | SetActiveGroupCommand | SetSizesCommand
- *   | UpdateWindowCommand | MaximizeGroupCommand | RestoreGroupCommand | LoadCommand} LayoutCommand
+ *   | UpdateWindowCommand | RemoveWindowCommand | MaximizeGroupCommand | RestoreGroupCommand
+ *   | LoadCommand} LayoutCommand
  */
 
 /**
@@ -968,9 +982,16 @@ export function applyCommand(state, command) {
       return setSizes(state, command);
     case 'updateWindow':
       return updateWindow(state, command);
+    case 'removeWindow': {
+      const removed = requireWindow(state, command.windowId);
+      const windows = state.windows.filter((item) => item !== removed);
+      return finish(state, { root: state.root, windows }, state.activeGroupId, state.nextId);
+    }
     case 'maximizeGroup': {
-      const { id } = requireGroup(state, command.groupId);
-      return finish(state, state, id, state.nextId, id);
+      const group = requireGroup(state, command.groupId);
+      // El único grupo de un layout sin ventanas ya tiene todo el sitio.
+      const alone = state.root === group && state.windows.length === 0;
+      return finish(state, state, group.id, state.nextId, alone ? null : group.id);
     }
     case 'restoreGroup':
       return finish(state, state, state.activeGroupId, state.nextId, null);

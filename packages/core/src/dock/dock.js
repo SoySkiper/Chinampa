@@ -16,6 +16,7 @@ import {
   getGroups,
   getMaximizedGroup,
   getPanels,
+  getWindowOf,
 } from '../model/layout.js';
 import { GroupView } from './group-view.js';
 import { PanelLayer } from './panel-layer.js';
@@ -176,6 +177,19 @@ import { WindowLayer } from './window-layer.js';
  */
 
 /**
+ * @typedef {Object} GroupEvent
+ * @property {GroupNode} group
+ */
+
+/**
+ * @typedef {Object} ActiveGroupEvent
+ * @property {GroupNode | undefined} group Grupo que recibe el foco. Falta si
+ *   el dock se ha quedado vacío.
+ * @property {GroupNode | undefined} previous El que lo tenía hasta ahora, tal
+ *   como estaba, siga o no en el dock.
+ */
+
+/**
  * Dónde va un panel nuevo: un destino como el de los demás comandos (un
  * grupo, un lado o, con `position: 'window'`, una ventana que flota sobre el
  * layout) y, con `activate: false`, sin ponerlo a la vista ni darle el foco
@@ -236,10 +250,15 @@ import { WindowLayer } from './window-layer.js';
  * @property {(windowId: string, changes: WindowChanges) => void} updateWindow
  *   Mueve una ventana, le cambia el tamaño o, con `popout`, la pasa de
  *   flotar sobre el layout a ser una del navegador, y al revés.
+ * @property {(windowId: string) => void} removeWindow Quita una ventana con
+ *   todos sus grupos.
  * @property {(panelId: string) => PanelLocation | undefined} findPanel Busca
  *   un panel y dice en qué grupo y en qué posición está.
  * @property {(groupId: string) => GroupNode | undefined} findGroup
  * @property {(windowId: string) => LayoutWindow | undefined} findWindow
+ * @property {(groupId: string) => LayoutWindow | undefined} windowOf Ventana
+ *   en la que está un grupo. `undefined` si está en el layout principal o no
+ *   está en el dock.
  * @property {(panelId: string) => string} contentId Id que lleva en el DOM
  *   el elemento que envuelve el contenido de un panel, exista ya o no. Es lo
  *   que una cabecera propia pone en el `aria-controls` de su pestaña.
@@ -255,6 +274,11 @@ import { WindowLayer } from './window-layer.js';
  * @property {GroupNode | undefined} maximizedGroup Grupo maximizado, si hay
  *   alguno. Mientras lo haya, la raíz en la que se pinta lleva la clase
  *   `dock-maximized`: la del dock o la de su ventana popout.
+ * @property {Size} minimumSize Tamaño por debajo del cual el layout principal
+ *   ya no cabe y se recorta: sale de los mínimos de sus grupos y de cómo los
+ *   reparte el árbol. Es lo que hay que darle al `min-width` y al
+ *   `min-height` del contenedor. Las ventanas no cuentan: se ajustan solas al
+ *   dock.
  * @property {() => SerializedLayout} toJSON Layout listo para guardar.
  *   `JSON.stringify(dock)` usa este método.
  * @property {(layout: LayoutInput) => void} fromJSON Sustituye el layout
@@ -279,6 +303,14 @@ import { WindowLayer } from './window-layer.js';
  *   avisa.
  * @property {Subscribe<ActivePanelEvent>} onDidActivePanelChange El panel
  *   activo, el que está a la vista en el grupo con el foco, es otro.
+ * @property {Subscribe<GroupEvent>} onDidAddGroup Ha aparecido un grupo, en
+ *   el layout principal o en una ventana. Se emite antes que el aviso de los
+ *   paneles que entran con él.
+ * @property {Subscribe<GroupEvent>} onDidRemoveGroup Ha desaparecido un
+ *   grupo: se ha quedado sin paneles o se ha fundido con otro. Se emite
+ *   después del aviso de los paneles que salen con él.
+ * @property {Subscribe<ActiveGroupEvent>} onDidActiveGroupChange El foco ha
+ *   pasado a otro grupo.
  * @property {Subscribe<LayoutChange>} onDidLayoutChange Ha cambiado algo del
  *   layout: es el momento de guardarlo. Se emite después de los otros eventos
  *   del mismo cambio.
@@ -373,6 +405,12 @@ export function createDock(container, options = {}) {
   const onDidRemovePanel = disposables.add(new Emitter({ onListenerError: onError }));
   /** @type {Emitter<ActivePanelEvent>} */
   const onDidActivePanelChange = disposables.add(new Emitter({ onListenerError: onError }));
+  /** @type {Emitter<GroupEvent>} */
+  const onDidAddGroup = disposables.add(new Emitter({ onListenerError: onError }));
+  /** @type {Emitter<GroupEvent>} */
+  const onDidRemoveGroup = disposables.add(new Emitter({ onListenerError: onError }));
+  /** @type {Emitter<ActiveGroupEvent>} */
+  const onDidActiveGroupChange = disposables.add(new Emitter({ onListenerError: onError }));
   /** @type {Emitter<LayoutChange>} */
   const onDidLayoutChange = disposables.add(new Emitter({ onListenerError: onError }));
 
@@ -438,9 +476,11 @@ export function createDock(container, options = {}) {
     maximizeGroup: (groupId) => run({ type: 'maximizeGroup', groupId }),
     restoreGroup: () => run({ type: 'restoreGroup' }),
     updateWindow: (windowId, changes) => run({ type: 'updateWindow', windowId, changes }),
+    removeWindow: (windowId) => run({ type: 'removeWindow', windowId }),
     findPanel: (panelId) => findPanel(model.state, panelId),
     findGroup: (groupId) => findGroup(model.state, groupId),
     findWindow: (windowId) => findWindow(model.state, windowId),
+    windowOf: (groupId) => getWindowOf(model.state, groupId),
     contentId: (panelId) => {
       let id = contentIds.get(panelId);
       if (id === undefined) {
@@ -467,6 +507,9 @@ export function createDock(container, options = {}) {
     get maximizedGroup() {
       return getMaximizedGroup(model.state);
     },
+    get minimumSize() {
+      return grid ? grid.minimumSize : { width: 0, height: 0 };
+    },
     toJSON: () => model.toJSON(),
     fromJSON: (layout) => model.fromJSON(layout),
     labels: Object.freeze({ close: 'Cerrar', resize: 'Cambiar tamaño', ...options.labels }),
@@ -489,6 +532,9 @@ export function createDock(container, options = {}) {
     onDidAddPanel: onDidAddPanel.on,
     onDidRemovePanel: onDidRemovePanel.on,
     onDidActivePanelChange: onDidActivePanelChange.on,
+    onDidAddGroup: onDidAddGroup.on,
+    onDidRemoveGroup: onDidRemoveGroup.on,
+    onDidActiveGroupChange: onDidActiveGroupChange.on,
     onDidLayoutChange: onDidLayoutChange.on,
     use: (plugin) => {
       const installed = safely(() => plugin(context), onError);
@@ -769,7 +815,25 @@ export function createDock(container, options = {}) {
       if (!findPanel(model.state, panel.id)) contentIds.delete(panel.id);
       onDidRemovePanel.emit({ panel });
     }
+    // Un grupo es el mismo mientras conserva su id. Lo habitual es que los
+    // árboles no cambien, y entonces sus listas son el mismo objeto.
+    const groupsBefore = getGroups(change.previous);
+    const groupsAfter = getGroups(change.state);
+    if (groupsBefore !== groupsAfter) {
+      for (const group of groupsBefore) {
+        if (!findGroup(change.state, group.id)) onDidRemoveGroup.emit({ group });
+      }
+      for (const group of groupsAfter) {
+        if (!findGroup(change.previous, group.id)) onDidAddGroup.emit({ group });
+      }
+    }
     for (const panel of added) onDidAddPanel.emit({ panel });
+
+    const groupBefore = getActiveGroup(change.previous);
+    const groupAfter = getActiveGroup(change.state);
+    if (groupAfter?.id !== groupBefore?.id) {
+      onDidActiveGroupChange.emit({ group: groupAfter, previous: groupBefore });
+    }
 
     const previous = getActivePanel(change.previous);
     const panel = getActivePanel(change.state);
