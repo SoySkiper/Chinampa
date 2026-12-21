@@ -286,8 +286,26 @@
     center no-repeat;
 }
 
-.dock-tabs-more[hidden] {
+.dock-tabs-more[hidden],
+.dock-group-action[hidden] {
   display: none;
+}
+
+/* Botón de maximizar, del plugin `maximize`: un recuadro, o dos al restaurar. */
+.dock-maximize-button::before {
+  display: block;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  margin: auto;
+  content: '';
+  border: 1.5px solid;
+}
+
+.dock-maximize-button[aria-pressed='true']::before {
+  width: 8px;
+  height: 8px;
+  box-shadow: 2px -2px 0 -0.5px var(--dock-header-bg, #f6f8fa), 2.5px -2.5px 0 0.5px;
 }
 
 .dock-tabs-more > option {

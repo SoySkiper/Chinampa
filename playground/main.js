@@ -194,7 +194,7 @@ const dock = createDock(app, {
   // (F6 cambia de grupo, Mayús+flecha mueve el panel, Mayús+Intro maximiza).
   // Y las ventanas popout: lo que se suelta fuera de la ventana del navegador
   // sale a una propia, que se puede llevar a otra pantalla.
-  plugins: [floating(), maximize(), keyboard(), popout()],
+  plugins: [floating(), maximize({ button: true }), keyboard(), popout()],
   canDrop: ({ command }) => !swapOnly || command.type === 'swapPanels' || command.type === 'swapGroups',
 });
 

@@ -119,6 +119,24 @@ test.describe('maximizar un grupo', () => {
     await expectPanelsAligned(page);
   });
 
+  test('el botón de su cabecera hace lo mismo, y dice lo que va a hacer', async ({ page }) => {
+    const before = await cellBox(page, 'mapa');
+    const button = cell(page, 'mapa').locator('.dock-maximize-button');
+    await expect(button).toHaveAccessibleName('Maximizar');
+
+    await button.click();
+
+    await expectMaximized(page, 'mapa', 'p-mapa');
+    await expect(button).toHaveAccessibleName('Restaurar');
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+
+    await button.click();
+
+    await expect(page.locator('.dock-root')).not.toHaveClass(/dock-maximized/);
+    expect(await cellBox(page, 'mapa')).toEqual(before);
+    await expectPanelsAligned(page);
+  });
+
   test('sobre una pestaña, también', async ({ page }) => {
     await tab(page, 'p-eventos').dblclick();
 

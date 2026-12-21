@@ -338,6 +338,81 @@ describe('maximize', () => {
     });
   });
 
+  describe('botón de la cabecera', () => {
+    /**
+     * @param {Dock} dock
+     * @param {string} groupId
+     */
+    const button = (dock, groupId) =>
+      /** @type {HTMLButtonElement | null} */ (
+        dock.element.querySelector(`.dock-grid-cell[data-group-id="${groupId}"] .dock-group-actions > .dock-maximize-button`)
+      );
+
+    it('si no se pide, las cabeceras no lo llevan', () => {
+      const { dock } = setup();
+
+      expect(dock.element.querySelector('.dock-maximize-button')).toBeNull();
+    });
+
+    it('con `button`, cada cabecera lleva uno que maximiza su grupo y lo restaura', () => {
+      const { dock } = setup({ plugins: [maximize({ button: true })] });
+      const control = /** @type {HTMLButtonElement} */ (button(dock, 'der'));
+
+      expect(dock.element.querySelectorAll('.dock-maximize-button')).toHaveLength(3);
+      expect(control.getAttribute('aria-label')).toBe('Maximizar');
+      expect(control.getAttribute('aria-pressed')).toBe('false');
+
+      control.click();
+      expect(dock.maximizedGroup?.id).toBe('der');
+      expect(control.getAttribute('aria-label')).toBe('Restaurar');
+      expect(control.getAttribute('aria-pressed')).toBe('true');
+      // Los de los demás grupos siguen ofreciendo maximizar el suyo.
+      expect(button(dock, 'izq')?.getAttribute('aria-pressed')).toBe('false');
+
+      control.click();
+      expect(dock.maximizedGroup).toBeUndefined();
+      expect(control.title).toBe('Maximizar');
+    });
+
+    it('sus textos se pueden cambiar', () => {
+      const { dock } = setup({
+        plugins: [maximize({ button: true, maximizeLabel: 'Maximize', restoreLabel: 'Restore' })],
+      });
+
+      expect(button(dock, 'izq')?.title).toBe('Maximize');
+      dock.maximizeGroup('izq');
+      expect(button(dock, 'izq')?.title).toBe('Restore');
+    });
+
+    it('no se ve en el único grupo de un dock sin ventanas, y vuelve cuando hay otro', () => {
+      const { dock } = setup({ plugins: [maximize({ button: true })] });
+      dock.removeWindow('w1');
+      dock.removeGroup('der');
+
+      expect(button(dock, 'izq')?.hidden).toBe(true);
+
+      dock.movePanel('lista', { groupId: 'izq', position: 'right' });
+      expect(button(dock, 'izq')?.hidden).toBe(false);
+    });
+
+    it('pulsarlo no empieza un arrastre ni cuenta como doble clic en la cabecera', () => {
+      const { dock } = setup({ plugins: [maximize({ button: true })] });
+      const control = /** @type {HTMLButtonElement} */ (button(dock, 'der'));
+
+      doubleClick(control);
+
+      expect(dock.maximizedGroup).toBeUndefined();
+    });
+
+    it('al desmontar el dock se va con su cabecera', () => {
+      const { dock, container } = setup({ plugins: [maximize({ button: true })] });
+
+      dock.dispose();
+
+      expect(container.querySelector('.dock-maximize-button')).toBeNull();
+    });
+  });
+
   describe('instalación', () => {
     it('se instala igual con `use`', () => {
       const { dock } = setup({ plugins: [] });
