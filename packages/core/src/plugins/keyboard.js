@@ -46,6 +46,8 @@ import { getWindowOf } from '../index.js';
  *   en una, lo devuelve al layout. `Alt+Enter`.
  * @property {string | null} closeWindow Cierra la ventana en la que está el
  *   panel, con todo lo que tiene. `Alt+Delete`.
+ * @property {string | null} popout Saca el panel a una ventana popout o, si
+ *   ya está en una, lo deja flotando sobre el layout. `Ctrl+Alt+Enter`.
  */
 
 /**
@@ -61,6 +63,8 @@ import { getWindowOf } from '../index.js';
  * @property {string} maximized Su grupo está maximizado. `{panel}: maximizado`.
  * @property {string} restored Ha vuelto a su sitio. `{panel}: restaurado`.
  * @property {string} floating Ha salido a una ventana. `{panel}: en una ventana`.
+ * @property {string} popout Ha salido a una ventana popout.
+ *   `{panel}: en otra ventana`.
  * @property {string} docked Ha vuelto al layout. `{panel}: en el layout`.
  * @property {string} closed Se ha cerrado su ventana. `Ventana cerrada`.
  */
@@ -107,6 +111,7 @@ const KEYS = {
   restore: 'Escape',
   float: 'Alt+Enter',
   closeWindow: 'Alt+Delete',
+  popout: 'Ctrl+Alt+Enter',
 };
 
 /** @type {KeyboardLabels} */
@@ -115,6 +120,7 @@ const LABELS = {
   maximized: '{panel}: maximizado',
   restored: '{panel}: restaurado',
   floating: '{panel}: en una ventana',
+  popout: '{panel}: en otra ventana',
   docked: '{panel}: en el layout',
   closed: 'Ventana cerrada',
 };
@@ -222,6 +228,8 @@ const spans = ({ x, y, width, height }, horizontal) =>
  * - `Alt+Enter` lo saca a una ventana o, si ya está en una, lo devuelve al
  *   layout. `Alt+flecha` mueve esa ventana, `Alt+Mayús+flecha` le cambia el
  *   tamaño y `Alt+Supr` la cierra.
+ * - `Ctrl+Alt+Enter` lo saca a una ventana popout, si está el plugin que las
+ *   abre, o, si ya está en una, lo deja flotando sobre el layout.
  *
  * Mover respeta lo mismo que arrastrar: la opción `canDrop` del dock, y nada
  * se mueve con `dragAndDrop` en `false`. Con `locked` no cambia el tamaño de
@@ -592,6 +600,11 @@ export function keyboard(options = {}) {
       }
       if (name === 'float') {
         return owner ? drop({ position: 'right' }, 'docked') : drop({ position: 'window' }, 'floating');
+      }
+      if (name === 'popout') {
+        return owner?.popout
+          ? drop({ position: 'window', popout: false }, 'floating')
+          : drop({ position: 'window', popout: true }, 'popout');
       }
       if (name === 'closeWindow') {
         if (!owner) return false;

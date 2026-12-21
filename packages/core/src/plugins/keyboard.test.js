@@ -1111,6 +1111,36 @@ describe('keyboard: cerrar una ventana', () => {
   });
 });
 
+describe('keyboard: sacar un panel a una ventana popout', () => {
+  it('Ctrl+Alt+Intro lo saca a una ventana popout, y otra vez la deja flotando', () => {
+    const { dock } = setup();
+
+    const event = press(tab(dock, 'lista'), 'Ctrl+Alt+Enter');
+
+    const owner = getWindowOf(dock.model.state, groupOf(dock, 'lista') ?? '');
+    expect(owner?.popout).toBe(true);
+    expect(find(dock, ':scope > .dock-live').textContent).toBe('lista: en otra ventana');
+    expect(document.activeElement).toBe(tab(dock, 'lista'));
+    expect(event.defaultPrevented).toBe(true);
+
+    press(tab(dock, 'lista'), 'Ctrl+Alt+Enter');
+
+    expect(dock.windows).toHaveLength(1);
+    expect(dock.windows[0].id).toBe(owner?.id);
+    expect(dock.windows[0].popout).toBeUndefined();
+    expect(find(dock, ':scope > .dock-live').textContent).toBe('lista: en una ventana');
+  });
+
+  it('desde una ventana que flota, la saca a ella entera si el panel es todo lo que tiene', () => {
+    const { dock } = setup({ layout: layout(true) });
+
+    press(tab(dock, 'nota'), 'Ctrl+Alt+Enter');
+
+    expect(dock.windows).toHaveLength(1);
+    expect(dock.findWindow('w1')?.popout).toBe(true);
+  });
+});
+
 describe('keyboard: lo que oye un lector de pantalla', () => {
   /** @param {Dock} dock */
   const said = (dock) => find(dock, ':scope > .dock-live').textContent;

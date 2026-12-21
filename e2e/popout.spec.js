@@ -212,11 +212,69 @@ test.describe('ventanas popout', () => {
 
     await expect(frames(page)).toHaveCount(1);
     expect(await popouts(page)).toHaveLength(1);
+    // Mientras espera, se distingue de una ventana que flota sin más.
+    await expect(frames(page)).toHaveClass(/dock-window-blocked/);
+    expect(await frames(page).evaluate((frame) => getComputedStyle(frame, '::before').outlineStyle)).toBe('dashed');
 
     const [popup] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('Control')]);
 
     await expect(tabTitles(popup, 'mapa')).toHaveText(['Mapa']);
     await expect(frames(page)).toHaveCount(0);
+  });
+
+  test('`updateWindow` mueve la ventana del navegador y le cambia el tamaño', async ({ page }) => {
+    const popup = await popOut(page, 'mapa');
+    // Playwright fija el tamaño de la página de cada ventana: lo que cambia
+    // con `resizeTo` es el de la ventana entera.
+    const measures = () => popup.evaluate(() => [screenX, screenY, outerWidth, outerHeight]);
+    const before = await measures();
+
+    await page.evaluate(() => {
+      const { dock } = /** @type {any} */ (window);
+      dock.updateWindow(dock.windows[0].id, { x: 140, y: 110, width: 420, height: 310 });
+    });
+
+    await expect.poll(measures).toEqual([140, 110, 420, 310]);
+    expect(before).not.toEqual([140, 110, 420, 310]);
+    // Y el layout se queda con lo que se pidió: la ventana no lo corrige.
+    await popup.waitForTimeout(1200);
+    const [item] = await popouts(page);
+    expect([item.x, item.y, item.width, item.height]).toEqual([140, 110, 420, 310]);
+    await expectPanelsAligned(popup);
+  });
+
+  test('sin la cabecera de su grupo, el contenido ocupa la ventana entera', async ({ page }) => {
+    const popup = await popOut(page, 'mapa');
+    const header = cell(popup, 'mapa').locator('.dock-group-header');
+    await expect(header).toBeVisible();
+
+    // Lo que hace la opción `bare` del plugin con la que es un solo panel.
+    await popup.locator('.dock-root').evaluate((root) => root.classList.add('dock-popout-bare'));
+
+    await expect(header).toBeHidden();
+    const size = await popup.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    await expect.poll(() => boxOf(panel(popup, 'p-mapa'))).toEqual({ x: 0, y: 0, ...size });
+  });
+
+  test('Ctrl+Alt+Intro saca a una popout el panel de la pestaña con el foco, y otra vez lo deja flotando', async ({
+    page,
+  }) => {
+    await tab(page, 'p-eventos').focus();
+
+    const [popup] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('Control+Alt+Enter')]);
+
+    await expect(tabTitles(popup, 'detalle')).toHaveCount(0);
+    await expect(tab(popup, 'p-eventos')).toBeVisible();
+    await expect(tab(popup, 'p-eventos')).toBeFocused();
+    await expect(tabTitles(page, 'detalle')).toHaveText(['Detalle']);
+    expect(await popouts(page)).toHaveLength(1);
+
+    // La ventana se cierra con la tecla aún pulsada: no llega a soltarla.
+    await popup.keyboard.press('Control+Alt+Enter').catch(() => {});
+
+    await expect(frames(page)).toHaveCount(1);
+    await expect(tab(page, 'p-eventos')).toBeFocused();
+    expect(await popouts(page)).toEqual([]);
   });
 
   test('y si ni con un gesto la deja abrir, se queda flotando en el dock', async ({ page }) => {
