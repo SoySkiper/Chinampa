@@ -22,14 +22,18 @@ import { getWindowOf } from '../index.js';
  * @property {string | null} focusNext Lleva el foco al grupo siguiente. Por
  *   defecto, `F6`.
  * @property {string | null} focusPrevious Al grupo anterior. `Shift+F6`.
- * @property {string | null} content Desde una pestaña, lleva el foco al
- *   contenido de su grupo. `Tab`.
- * @property {string | null} header Desde el contenido, de vuelta a su
- *   pestaña. `Shift+Tab`.
+ * @property {string | null} content Lleva el foco a la parada siguiente del
+ *   dock, en el orden en que se lee: de la cabecera de un grupo a su
+ *   contenido, y de ahí al grupo siguiente. `Tab`.
+ * @property {string | null} header A la parada anterior: del contenido a su
+ *   cabecera, y de ahí al grupo anterior. `Shift+Tab`.
  * @property {string | null} move Con una flecha, mueve el panel hacia ese
  *   lado. `Shift`.
  * @property {string | null} split Con una flecha, saca el panel a un hueco
  *   nuevo a ese lado de su grupo. `Ctrl+Shift`.
+ * @property {string | null} moveGroup Con una flecha, mueve el grupo entero
+ *   hacia ese lado: al otro lado de su vecino o, si no lo tiene, al borde del
+ *   layout. `Ctrl+Alt`.
  * @property {string | null} moveWindow Con una flecha, mueve la ventana en la
  *   que está el panel. `Alt`.
  * @property {string | null} resizeWindow Con una flecha, le cambia el tamaño.
@@ -40,13 +44,53 @@ import { getWindowOf } from '../index.js';
  *   `Escape`.
  * @property {string | null} float Saca el panel a una ventana o, si ya está
  *   en una, lo devuelve al layout. `Alt+Enter`.
+ * @property {string | null} closeWindow Cierra la ventana en la que está el
+ *   panel, con todo lo que tiene. `Alt+Delete`.
+ */
+
+/**
+ * Lo que el plugin le dice a un lector de pantalla después de un atajo. En
+ * cada texto, `{panel}` es el título del panel; en `moved`, además, `{tab}` y
+ * `{tabs}` son su sitio entre las pestañas de su grupo, y `{group}` y
+ * `{groups}`, el de su grupo entre los del dock. Con un texto vacío, eso no
+ * se anuncia.
+ *
+ * @typedef {Object} KeyboardLabels
+ * @property {string} moved El panel, o su grupo, ha cambiado de sitio. Por
+ *   defecto, `{panel}: pestaña {tab} de {tabs}, grupo {group} de {groups}`.
+ * @property {string} maximized Su grupo está maximizado. `{panel}: maximizado`.
+ * @property {string} restored Ha vuelto a su sitio. `{panel}: restaurado`.
+ * @property {string} floating Ha salido a una ventana. `{panel}: en una ventana`.
+ * @property {string} docked Ha vuelto al layout. `{panel}: en el layout`.
+ * @property {string} closed Se ha cerrado su ventana. `Ventana cerrada`.
+ */
+
+/**
+ * Tecla que el contenido de un panel reenvía por el bus, con el tema
+ * `KEY_TOPIC`, porque el dock no la oye: es lo que pasa dentro de un iframe.
+ *
+ * @typedef {Object} ForwardedKey
+ * @property {string} panelId Panel desde el que llega.
+ * @property {string} key La de `KeyboardEvent.key`.
+ * @property {boolean} [ctrlKey]
+ * @property {boolean} [altKey]
+ * @property {boolean} [shiftKey]
+ * @property {boolean} [metaKey]
  */
 
 /**
  * @typedef {Object} KeyboardOptions
  * @property {Partial<KeyboardKeys>} [keys] Atajos que cambian o, con `null`,
  *   que se quitan. Los demás se quedan como están.
+ * @property {Partial<KeyboardLabels>} [labels] Textos que cambian. Los demás
+ *   se quedan como están.
  */
+
+/**
+ * Tema del bus por el que el contenido de un panel reenvía una tecla
+ * (`ForwardedKey`) que el dock no puede oír.
+ */
+export const KEY_TOPIC = 'keyboard:key';
 
 /** @type {KeyboardKeys} */
 const KEYS = {
@@ -56,26 +100,70 @@ const KEYS = {
   header: 'Shift+Tab',
   move: 'Shift',
   split: 'Ctrl+Shift',
+  moveGroup: 'Ctrl+Alt',
   moveWindow: 'Alt',
   resizeWindow: 'Alt+Shift',
   maximize: 'Shift+Enter',
   restore: 'Escape',
   float: 'Alt+Enter',
+  closeWindow: 'Alt+Delete',
+};
+
+/** @type {KeyboardLabels} */
+const LABELS = {
+  moved: '{panel}: pestaña {tab} de {tabs}, grupo {group} de {groups}',
+  maximized: '{panel}: maximizado',
+  restored: '{panel}: restaurado',
+  floating: '{panel}: en una ventana',
+  docked: '{panel}: en el layout',
+  closed: 'Ventana cerrada',
 };
 
 /** Atajos que llevan flecha. */
-const WITH_ARROW = ['move', 'split', 'moveWindow', 'resizeWindow'];
+const WITH_ARROW = ['move', 'split', 'moveGroup', 'moveWindow', 'resizeWindow'];
 
 /** @type {Readonly<Record<string, Side>>} */
 const ARROWS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'top', ArrowDown: 'bottom' };
 
 const MODIFIERS = ['Ctrl', 'Alt', 'Shift', 'Meta'];
 
+/** Atajos que, sobre un panel, siguen siendo del navegador si no hacen nada. */
+const PASSED = ['focusNext', 'focusPrevious', 'content', 'header', 'restore'];
+
 /** Píxeles que se mueve o crece una ventana con cada pulsación. */
 const STEP = 16;
 
 /** Donde se escribe: ahí las teclas son del texto. */
 const EDITABLE = 'input, select, textarea, [contenteditable]';
+
+/** Lo que puede ser una parada del tabulador. */
+const TABBABLE = 'a[href], button, input, select, textarea, iframe, [tabindex], [contenteditable]';
+
+/** Lo que no se ve: tapado por el grupo maximizado. */
+const HIDDEN = '.dock-grid-cell-hidden, .dock-window-hidden';
+
+/**
+ * Paradas del tabulador que hay dentro de un elemento, en el orden del DOM.
+ *
+ * @param {Element} element
+ * @returns {HTMLElement[]}
+ */
+const tabbables = (element) =>
+  /** @type {(HTMLElement & { disabled?: boolean })[]} */ ([...element.querySelectorAll(TABBABLE)]).filter(
+    (item) => item.tabIndex >= 0 && !item.disabled && !item.closest('[hidden], [inert]'),
+  );
+
+/**
+ * Tramo del recorrido del tabulador por una raíz: la cabecera de un grupo, el
+ * contenido que tiene a la vista o los sashes.
+ *
+ * @typedef {Object} Zone
+ * @property {HTMLElement | null} element El que lo contiene. Los sashes no
+ *   tienen uno.
+ * @property {HTMLElement[]} items Sus paradas.
+ * @property {boolean} [content] Es el contenido de un panel: dentro de él, el
+ *   tabulador es del navegador.
+ */
 
 /**
  * La combinación, con los modificadores en un orden fijo: así dos formas de
@@ -115,23 +203,38 @@ const spans = ({ x, y, width, height }, horizontal) =>
  * - `F6` y `Mayús+F6` llevan el foco al grupo siguiente y al anterior: a su
  *   pestaña a la vista o, si el grupo no tiene pestañas, a su contenido.
  *
+ * - `Tab` y `Mayús+Tab` recorren el dock en el orden en que se lee, y no en
+ *   el del DOM: la cabecera de un grupo, su contenido, el grupo siguiente y,
+ *   al final, los sashes. Dentro del contenido de un panel, el tabulador es
+ *   del navegador hasta su última parada.
+ *
  * Con el foco en una pestaña, o en el contenido de un panel (en el envoltorio,
  * no en lo que haya dentro, que tiene sus propias teclas):
  *
- * - `Tab` pasa de la pestaña al contenido de su grupo, y `Mayús+Tab` vuelve.
  * - `Mayús+flecha` mueve el panel hacia ese lado: dentro de su tira de
  *   pestañas, al grupo vecino o, si no hay vecino, a un hueco nuevo. Con un
  *   grupo que intercambia en lugar de apilar, cambia de sitio con él.
  * - `Ctrl+Mayús+flecha` lo saca a un hueco nuevo a ese lado de su grupo.
+ * - `Ctrl+Alt+flecha` mueve su grupo entero: al otro lado del vecino o, si no
+ *   lo tiene, al borde del layout o de su ventana.
  * - `Mayús+Enter` maximiza su grupo o lo devuelve a su sitio, y `Escape` lo
  *   devuelve.
  * - `Alt+Enter` lo saca a una ventana o, si ya está en una, lo devuelve al
- *   layout. `Alt+flecha` mueve esa ventana y `Alt+Mayús+flecha` le cambia el
- *   tamaño.
+ *   layout. `Alt+flecha` mueve esa ventana, `Alt+Mayús+flecha` le cambia el
+ *   tamaño y `Alt+Supr` la cierra.
  *
  * Mover respeta lo mismo que arrastrar: la opción `canDrop` del dock, y nada
  * se mueve con `dragAndDrop` en `false`. Con `locked` no cambia el tamaño de
- * las ventanas. Después de cada atajo, el foco sigue al panel.
+ * las ventanas. Después de cada atajo, el foco sigue al panel, y lo que ha
+ * pasado se le dice a un lector de pantalla (`labels`).
+ *
+ * Con el foco en uno de esos sitios, el plugin se queda esos atajos aunque no
+ * tengan nada que hacer: `Alt+←` no hace una cosa en un panel que está en una
+ * ventana y otra, la del navegador, en uno que no.
+ *
+ * Las teclas de dentro de un iframe no llegan al dock. Su contenido puede
+ * reenviarlas por el bus (`KEY_TOPIC`), y valen como si el foco estuviera en
+ * el envoltorio de su panel.
  *
  * Los atajos valen también en las ventanas que se pintan fuera del dock, como
  * las popout, y `F6` pasa por sus grupos. Esas ventanas no se mueven ni
@@ -154,11 +257,24 @@ export function keyboard(options = {}) {
     }
   }
 
+  const labels = { ...LABELS, ...options.labels };
+  /** Si recorre el dock con el tabulador. */
+  const tabs = [...bindings.values()].some(([name]) => name === 'content' || name === 'header');
+
   return (context) => {
     const { dock } = context;
 
-    /** Raíces en las que pinta el dock: la suya y las de las ventanas que se pintan fuera. @type {Set<HTMLElement>} */
-    const roots = new Set();
+    /**
+     * Raíces en las que pinta el dock, la suya y las de las ventanas que se
+     * pintan fuera, con lo que el plugin pone en cada una: la región que lee
+     * un lector de pantalla y los dos guardas del tabulador, al principio y
+     * al final.
+     *
+     * @type {Map<HTMLElement, { live: HTMLElement, guards: HTMLElement[] }>}
+     */
+    const roots = new Map();
+    /** El foco pasa por un guarda de camino afuera: no lo devuelve al dock. */
+    let leaving = false;
 
     /** Id de ventana → su marco. @type {Map<string, WindowFrame>} */
     const frames = new Map();
@@ -175,7 +291,7 @@ export function keyboard(options = {}) {
      * @param {string} panelId
      */
     const query = (selector, panelId) => {
-      for (const root of roots) {
+      for (const root of roots.keys()) {
         const found = /** @type {HTMLElement[]} */ ([...root.querySelectorAll(selector)]).find(
           // Solo de este dock: un panel puede tener otro dock dentro.
           (item) => item.dataset.panelId === panelId && item.closest('.dock-root') === root,
@@ -222,6 +338,129 @@ export function keyboard(options = {}) {
      * @param {string} panelId
      */
     const focusPanel = (panelId) => focus(tabOf(panelId)) || focus(contentOf(panelId));
+
+    /**
+     * Le dice a un lector de pantalla lo que acaba de pasar con un panel.
+     *
+     * @param {keyof KeyboardLabels} what
+     * @param {string} [panelId]
+     */
+    const say = (what, panelId) => {
+      const at = dock.findPanel(panelId ?? '');
+      const { groups } = dock;
+      /** @type {Record<string, string | number>} */
+      const values = at
+        ? {
+            panel: at.panel.title ?? at.panel.id,
+            tab: at.index + 1,
+            tabs: at.group.panels.length,
+            group: groups.findIndex((group) => group.id === at.group.id) + 1,
+            groups: groups.length,
+          }
+        : {};
+      const text = labels[what].replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? ''));
+      // En todas: el lector lee la de la ventana que tiene delante.
+      for (const { live } of roots.values()) live.textContent = text;
+    };
+
+    /**
+     * Elementos de una raíz que encajan con `selector` y están a la vista.
+     * Solo de este dock: un panel puede tener otro dock dentro.
+     *
+     * @param {HTMLElement} root
+     * @param {string} selector
+     */
+    const own = (root, selector) =>
+      /** @type {HTMLElement[]} */ ([...root.querySelectorAll(selector)]).filter(
+        (item) => item.closest('.dock-root') === root && !item.closest(HIDDEN),
+      );
+
+    /**
+     * Recorrido del tabulador por una raíz, en el orden en que se lee: de
+     * cada grupo, su cabecera y su contenido, y después los sashes. El orden
+     * del DOM es otro: el de creación de los grupos, y el contenido de todos
+     * va en una capa aparte.
+     *
+     * @param {HTMLElement} root
+     * @returns {Zone[]}
+     */
+    const zonesOf = (root) => {
+      /** @type {Zone[]} */
+      const zones = [];
+      const cells = own(root, '.dock-grid-cell');
+      for (const group of dock.groups) {
+        const cell = cells.find((item) => item.dataset.groupId === group.id);
+        if (!cell) continue;
+
+        const header = /** @type {HTMLElement | null} */ (cell.querySelector('.dock-group-header'));
+        const items = header ? tabbables(header) : [];
+        if (header && items.length > 0) zones.push({ element: header, items });
+        const content = contentOf(group.activePanelId ?? '');
+        if (content?.parentElement?.parentElement === root) {
+          zones.push({ element: content, items: tabbables(content), content: true });
+        }
+      }
+
+      const sashes = own(root, '.dock-sash').filter((sash) => sash.tabIndex >= 0);
+      if (sashes.length > 0) zones.push({ element: null, items: sashes });
+      return zones;
+    };
+
+    /**
+     * Lleva el foco a un tramo, por el extremo por el que se llega.
+     *
+     * @param {Zone} zone
+     * @param {boolean} forward
+     */
+    const enter = ({ element, items, content }, forward) =>
+      // Al contenido se entra por su envoltorio: desde él valen los atajos.
+      focus(content && forward ? (element ?? undefined) : ((forward ? items[0] : items.at(-1)) ?? element ?? undefined));
+
+    /**
+     * Lleva el foco a la parada siguiente o a la anterior de `target`.
+     *
+     * @param {HTMLElement} target Elemento que tiene el foco.
+     * @param {HTMLElement} root Raíz en la que está.
+     * @param {boolean} forward
+     * @param {boolean} edge El foco está en el borde de su tramo, lo sepa o
+     *   no el dock: es lo que dice una tecla que llega de dentro de un iframe.
+     * @returns {boolean} `false` si la tecla sigue siendo del navegador.
+     */
+    const step = (target, root, forward, edge) => {
+      const zones = zonesOf(root);
+      const index = zones.findIndex(({ element, items }) => (element ? element.contains(target) : items.includes(target)));
+      if (index < 0) return false;
+
+      const { element, items, content } = zones[index];
+      let at = items.indexOf(target);
+      if (edge) {
+        // Sale de su tramo sin más.
+      } else if (content) {
+        // Dentro del contenido manda el navegador, hasta su última parada.
+        const last = target === element ? items.length === 0 || !forward : at === (forward ? items.length - 1 : 0);
+        if (!last) return false;
+      } else {
+        // Una pestaña que no es la parada de su tira cuenta como la que lo es.
+        if (at < 0) at = items.findIndex((item) => item.parentElement === target.parentElement);
+        const next = at < 0 && !forward ? undefined : items[at + (forward ? 1 : -1)];
+        if (next) return focus(next);
+      }
+
+      const next = zones[index + (forward ? 1 : -1)];
+      if (next) return enter(next, forward);
+
+      // No queda nada: el foco sale del dock. Desde el guarda de ese extremo,
+      // el navegador sigue con lo que haya fuera.
+      const guard = roots.get(root)?.guards[forward ? 1 : 0];
+      if (guard) {
+        if (forward) root.append(guard);
+        else root.prepend(guard);
+        leaving = true;
+        guard.focus();
+        leaving = false;
+      }
+      return false;
+    };
 
     /**
      * Panel sobre el que actúa una tecla, según dónde esté el foco: el de la
@@ -320,21 +559,24 @@ export function keyboard(options = {}) {
        * con él.
        *
        * @param {LayoutTarget} destination
+       * @param {keyof KeyboardLabels} [what] Lo que se anuncia.
+       * @param {import('../index.js').DragSource} [source] Lo que se mueve,
+       *   si no es el panel.
        */
-      const drop = (destination) => {
-        const command = context.resolveDrop({ panelId: panel.id }, destination);
+      const drop = (destination, what = 'moved', source = { panelId: panel.id }) => {
+        const command = context.resolveDrop(source, destination);
         if (!command) return false;
 
         dock.model.dispatch(command);
         focusPanel(panel.id);
+        say(what, panel.id);
         return true;
       };
 
-      if (name === 'content') return target === tab && focus(contentOf(group.activePanelId));
-      if (name === 'header') return target !== tab && focus(tab);
       if (name === 'restore') {
         if (!dock.maximizedGroup) return false;
         dock.restoreGroup();
+        say('restored', panel.id);
         return true;
       }
       if (name === 'maximize') {
@@ -345,13 +587,29 @@ export function keyboard(options = {}) {
           dock.setActivePanel(panel.id);
           dock.maximizeGroup(group.id);
         }
+        say(dock.maximizedGroup ? 'maximized' : 'restored', panel.id);
         return true;
       }
-      if (name === 'float') return drop(owner ? { position: 'right' } : { position: 'window' });
+      if (name === 'float') {
+        return owner ? drop({ position: 'right' }, 'docked') : drop({ position: 'window' }, 'floating');
+      }
+      if (name === 'closeWindow') {
+        if (!owner) return false;
+        dock.removeWindow(owner.id);
+        focusPanel(dock.activePanel?.id ?? '');
+        say('closed');
+        return true;
+      }
       if (!side) return false;
 
       const horizontal = side === 'left' || side === 'right';
       if (name === 'split') return group.panels.length > 1 && drop({ groupId: group.id, position: side });
+      if (name === 'moveGroup') {
+        const neighbor = neighborOf(group, side);
+        // Sin vecino, al borde de su árbol: el layout o su ventana.
+        const destination = neighbor ? { groupId: neighbor.id, position: side } : { windowId: owner?.id, position: side };
+        return drop(destination, 'moved', { groupId: group.id });
+      }
       if (name === 'move') {
         // Donde se escribe de derecha a izquierda, las tiras se ven al revés.
         const rtl = target.ownerDocument.defaultView?.getComputedStyle(target).direction === 'rtl';
@@ -396,13 +654,12 @@ export function keyboard(options = {}) {
     };
 
     /**
-     * @param {KeyboardEvent} event
-     * @param {HTMLElement} root Raíz en la que se ha oído.
+     * Atajo de una tecla, si lo tiene.
+     *
+     * @param {Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey'> | ForwardedKey} event
      */
-    const onKeyDown = (event, root) => {
-      if (event.defaultPrevented) return;
-
-      const binding = bindings.get(
+    const bindingOf = (event) =>
+      bindings.get(
         comboOf([
           event.ctrlKey ? 'Ctrl' : '',
           event.altKey ? 'Alt' : '',
@@ -411,35 +668,103 @@ export function keyboard(options = {}) {
           event.key,
         ]),
       );
+
+    /**
+     * @param {[name: string, side?: Side]} binding
+     * @param {PanelLocation | undefined} at Panel sobre el que actúa, si lo hay.
+     * @param {HTMLElement} target Elemento que tiene el foco.
+     * @param {HTMLElement} root Raíz en la que está.
+     * @param {boolean} [edge] La tecla llega de dentro de un contenido que el
+     *   dock no ve.
+     * @returns {boolean} `false` si el atajo no ha hecho nada.
+     */
+    const act = ([name, side], at, target, root, edge = false) => {
+      if (name === 'focusNext' || name === 'focusPrevious') return cycle(name === 'focusNext' ? 1 : -1);
+      if (name === 'content' || name === 'header') return step(target, root, name === 'content', edge);
+      return at !== undefined && run(name, side, at, target);
+    };
+
+    /**
+     * @param {KeyboardEvent} event
+     * @param {HTMLElement} root Raíz en la que se ha oído.
+     */
+    const onKeyDown = (event, root) => {
+      if (event.defaultPrevented) return;
+
+      const binding = bindingOf(event);
       // No usa `instanceof`: el evento puede venir de otra ventana.
       const target = /** @type {HTMLElement | null} */ (event.target);
       // Las teclas de un dock que está dentro de un panel son de ese dock.
       if (!binding || target?.closest?.('.dock-root') !== root) return;
 
-      const [name, side] = binding;
       const at = anchorOf(target, root);
-      const handled =
-        name === 'focusNext' || name === 'focusPrevious'
-          ? cycle(name === 'focusNext' ? 1 : -1)
-          : at !== undefined && run(name, side, at, target);
-      if (handled) event.preventDefault();
+      const handled = act(binding, at, target, root);
+      // Sobre un panel, sus atajos son suyos aunque esta vez no hagan nada:
+      // si no, la misma tecla sería a ratos del navegador.
+      if (handled || (at && !PASSED.includes(binding[0]))) event.preventDefault();
     };
+
+    // Las teclas que el dock no oye, como las de dentro de un iframe, valen
+    // como si el foco estuviera en el envoltorio de su panel.
+    const forwarded = dock.bus.on(KEY_TOPIC, (/** @type {ForwardedKey | undefined} */ message) => {
+      const at = dock.findPanel(message?.panelId ?? '');
+      const target = at && contentOf(at.panel.id);
+      const root = /** @type {HTMLElement | null | undefined} */ (target?.closest('.dock-root'));
+      const binding = message && bindingOf(message);
+      if (target && root && binding) act(binding, at, target, root, true);
+    });
+
     // En cada raíz: las teclas de una ventana que está en otro documento no
     // llegan a la del dock.
     const listening = context.decorateRoots((root) => {
+      const { ownerDocument } = root;
       const listener = (/** @type {KeyboardEvent} */ event) => onKeyDown(event, root);
-      roots.add(root);
+
+      const live = ownerDocument.createElement('div');
+      live.className = 'dock-live';
+      live.setAttribute('role', 'status');
+
+      // Un guarda en cada extremo: el foco que entra en el dock desde fuera
+      // cae en uno, y pasa al primer tramo del recorrido o al último.
+      const guards = (tabs ? [true, false] : []).map((first) => {
+        const guard = ownerDocument.createElement('div');
+        guard.className = 'dock-focus-guard';
+        guard.tabIndex = 0;
+        guard.setAttribute('aria-hidden', 'true');
+        guard.addEventListener('focus', () => {
+          const zone = leaving ? undefined : zonesOf(root).at(first ? 0 : -1);
+          if (zone) enter(zone, first);
+        });
+        return guard;
+      });
+      if (guards.length > 0) root.prepend(guards[0]);
+      root.append(live, ...guards.slice(1));
+
+      roots.set(root, { live, guards });
       root.addEventListener('keydown', listener);
       return {
         dispose: () => {
           roots.delete(root);
           root.removeEventListener('keydown', listener);
+          live.remove();
+          for (const guard of guards) guard.remove();
         },
       };
     });
 
+    // Lo que el dock añade a una raíz va al final: los guardas vuelven a sus
+    // extremos.
+    const placing = dock.onDidLayoutChange(() => {
+      for (const [root, { guards }] of roots) {
+        if (guards.length > 0 && root.firstChild !== guards[0]) root.prepend(guards[0]);
+        if (guards.length > 0 && root.lastChild !== guards[1]) root.append(guards[1]);
+      }
+    });
+
     return {
       dispose: () => {
+        placing.dispose();
+        forwarded.dispose();
         listening.dispose();
         decoration.dispose();
       },

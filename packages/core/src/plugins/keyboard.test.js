@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDock, getWindowOf } from '../index.js';
 import { sketch } from '../model/testing.js';
-import { keyboard } from './keyboard.js';
+import { KEY_TOPIC, keyboard } from './keyboard.js';
+import { maximize } from './maximize.js';
 
 /** @typedef {import('../index.js').Dock} Dock */
 /** @typedef {import('../index.js').DockOptions} DockOptions */
@@ -95,6 +96,12 @@ function setup({ keyboard: pluginOptions, ...options } = {}) {
       campo: () => {
         const element = document.createElement('div');
         element.appendChild(document.createElement('input'));
+        return { element };
+      },
+      // Con dos.
+      campos: () => {
+        const element = document.createElement('div');
+        element.append(document.createElement('input'), document.createElement('input'));
         return { element };
       },
       ...options.components,
@@ -332,28 +339,162 @@ describe('keyboard: de la pestaña al contenido', () => {
     expect(event.defaultPrevented).toBe(true);
   });
 
-  it('dentro del contenido, Tab y Mayús+Tab son del navegador', () => {
+  it('dentro del contenido, Tab y Mayús+Tab son del navegador hasta su última parada', () => {
     const { dock } = setup();
-    dock.updatePanel('mapa', { component: 'campo' });
-    const input = find(dock, '.dock-panel[data-panel-id="mapa"] input');
-
-    expect(press(input, 'Tab').defaultPrevented).toBe(false);
-    expect(press(input, 'Shift+Tab').defaultPrevented).toBe(false);
-    expect(document.activeElement).toBe(input);
-  });
-
-  it('desde el contenido, Tab es del navegador', () => {
-    const { dock } = setup();
+    dock.updatePanel('mapa', { component: 'campos' });
+    const [first, last] = dock.element.querySelectorAll('.dock-panel[data-panel-id="mapa"] input');
+    if (!(first instanceof HTMLElement) || !(last instanceof HTMLElement)) throw new Error('Faltan los campos');
 
     expect(press(content(dock, 'mapa'), 'Tab').defaultPrevented).toBe(false);
+    expect(press(first, 'Tab').defaultPrevented).toBe(false);
+    expect(press(last, 'Shift+Tab').defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(last);
+  });
+});
+
+describe('keyboard: el recorrido del tabulador', () => {
+  it('desde el contenido de un grupo, Tab va a la pestaña del siguiente, en el orden en que se leen', () => {
+    const { dock } = setup();
+
+    const event = press(content(dock, 'mapa'), 'Tab');
+
+    expect(document.activeElement).toBe(tab(dock, 'camara'));
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it('desde la última parada de dentro del contenido, también', () => {
+    const { dock } = setup();
+    dock.updatePanel('camara', { component: 'campo' });
+
+    press(find(dock, '.dock-panel[data-panel-id="camara"] input'), 'Tab');
+
+    expect(document.activeElement).toBe(tab(dock, 'plano'));
+  });
+
+  it('Mayús+Tab vuelve de la primera parada del contenido a la cabecera, y de ahí al grupo anterior', () => {
+    const { dock } = setup();
+    dock.updatePanel('camara', { component: 'campo' });
+    const input = find(dock, '.dock-panel[data-panel-id="camara"] input');
+
+    press(input, 'Shift+Tab');
+    expect(document.activeElement).toBe(tab(dock, 'camara'));
+
+    press(tab(dock, 'camara'), 'Shift+Tab');
     expect(document.activeElement).toBe(content(dock, 'mapa'));
   });
 
-  it('sin pestaña a la que volver, Mayús+Tab es del navegador', () => {
+  it('entra hacia atrás en un contenido por su última parada', () => {
+    const { dock } = setup();
+    dock.updatePanel('mapa', { component: 'campos' });
+    const inputs = dock.element.querySelectorAll('.dock-panel[data-panel-id="mapa"] input');
+
+    press(tab(dock, 'camara'), 'Shift+Tab');
+
+    expect(document.activeElement).toBe(inputs[1]);
+  });
+
+  it('pasa por los botones de la cabecera antes de ir al contenido', () => {
+    const { dock } = setup({ plugins: [keyboard(), maximize({ button: true })] });
+    const button = find(dock, '.dock-grid-cell[data-group-id="izq"] .dock-maximize-button');
+
+    press(tab(dock, 'mapa'), 'Tab');
+    expect(document.activeElement).toBe(button);
+
+    press(button, 'Tab');
+    expect(document.activeElement).toBe(content(dock, 'mapa'));
+
+    press(content(dock, 'mapa'), 'Shift+Tab');
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('una pestaña que no es la parada de su tira cuenta como la que lo es', () => {
+    const { dock } = setup({ plugins: [keyboard(), maximize({ button: true })] });
+
+    press(tab(dock, 'eventos'), 'Tab');
+
+    expect(document.activeElement).toBe(find(dock, '.dock-grid-cell[data-group-id="izq"] .dock-maximize-button'));
+  });
+
+  it('después del último grupo van los sashes, que son una sola parada', () => {
+    const { dock } = setup();
+    const stops = [...dock.element.querySelectorAll('.dock-sash')].filter(
+      (sash) => sash instanceof HTMLElement && sash.tabIndex === 0,
+    );
+
+    press(content(dock, 'plano'), 'Tab');
+
+    expect(stops).toHaveLength(1);
+    expect(document.activeElement).toBe(stops[0]);
+  });
+
+  it('desde lo último, Tab sale del dock por el guarda del final, y lo que sigue es del navegador', () => {
+    const { dock } = setup();
+    const sash = find(dock, '.dock-sash[tabindex="0"]');
+
+    const event = press(sash, 'Tab');
+
+    expect(document.activeElement).toBe(dock.element.lastElementChild);
+    expect(document.activeElement?.className).toBe('dock-focus-guard');
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it('desde lo primero, Mayús+Tab sale por el guarda del principio', () => {
+    const { dock } = setup();
+
+    const event = press(tab(dock, 'mapa'), 'Shift+Tab');
+
+    expect(document.activeElement).toBe(dock.element.firstElementChild);
+    expect(document.activeElement?.className).toBe('dock-focus-guard');
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it('el foco que entra en el dock por un guarda pasa a lo primero o a lo último del recorrido', () => {
+    const { dock } = setup();
+    const [first, last] = dock.element.querySelectorAll(':scope > .dock-focus-guard');
+    if (!(first instanceof HTMLElement) || !(last instanceof HTMLElement)) throw new Error('Faltan los guardas');
+
+    first.focus();
+    expect(document.activeElement).toBe(tab(dock, 'mapa'));
+
+    last.focus();
+    expect(document.activeElement).toBe(find(dock, '.dock-sash[tabindex="0"]'));
+  });
+
+  it('los guardas siguen en los extremos cuando el dock añade algo a su raíz', () => {
+    const { dock } = setup();
+
+    dock.movePanel('lista', { position: 'window' });
+
+    expect(dock.element.firstElementChild?.className).toBe('dock-focus-guard');
+    expect(dock.element.lastElementChild?.className).toBe('dock-focus-guard');
+  });
+
+  it('un grupo sin cabecera solo tiene su contenido', () => {
     const { dock } = setup({ layout: mosaic() });
 
-    expect(press(content(dock, 'a'), 'Shift+Tab').defaultPrevented).toBe(false);
+    press(content(dock, 'a'), 'Tab');
+    expect(document.activeElement).toBe(content(dock, 'b'));
+
+    press(content(dock, 'b'), 'Shift+Tab');
     expect(document.activeElement).toBe(content(dock, 'a'));
+  });
+
+  it('lo que tapa el grupo maximizado no cuenta', () => {
+    const { dock } = setup();
+    dock.maximizeGroup('izq');
+
+    const event = press(content(dock, 'mapa'), 'Tab');
+
+    // No hay más grupos a la vista ni sashes: sale del dock.
+    expect(document.activeElement?.className).toBe('dock-focus-guard');
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it('sin los atajos del tabulador no hay guardas', () => {
+    const { dock } = setup({ keyboard: { keys: { content: null, header: null } } });
+
+    expect(dock.element.querySelector('.dock-focus-guard')).toBeNull();
+    expect(press(tab(dock, 'mapa'), 'Tab').defaultPrevented).toBe(false);
   });
 });
 
@@ -425,7 +566,7 @@ describe('keyboard: mover un panel', () => {
     const event = press(tab(dock, 'camara'), 'Shift+ArrowUp');
 
     expect(draw(dock)).toBe('H[(mapa* lista eventos) V[>(camara*) (plano*)]]');
-    expect(event.defaultPrevented).toBe(false);
+    expect(event.defaultPrevented).toBe(true);
   });
 
   it('con un grupo que intercambia en lugar de apilar, cambia de sitio con él', () => {
@@ -448,7 +589,7 @@ describe('keyboard: mover un panel', () => {
     const event = press(tab(dock, 'nota'), 'Shift+ArrowRight');
 
     expect(draw(dock)).toBe('H[(mapa* lista eventos) V[(camara*) (plano*)]] w1{>(nota*)}');
-    expect(event.defaultPrevented).toBe(false);
+    expect(event.defaultPrevented).toBe(true);
   });
 
   it('donde se escribe de derecha a izquierda, la tira se recorre al revés', () => {
@@ -471,7 +612,7 @@ describe('keyboard: mover un panel', () => {
       command: { type: 'movePanel', panelId: 'eventos', target: { groupId: 'arriba', index: 0 } },
     });
     expect(draw(dock)).toBe('H[>(mapa* lista eventos) V[(camara*) (plano*)]]');
-    expect(event.defaultPrevented).toBe(false);
+    expect(event.defaultPrevented).toBe(true);
   });
 
   it('con `dragAndDrop` en false no mueve nada', () => {
@@ -480,7 +621,7 @@ describe('keyboard: mover un panel', () => {
     const event = press(tab(dock, 'mapa'), 'Shift+ArrowRight');
 
     expect(draw(dock)).toBe('H[>(mapa* lista eventos) V[(camara*) (plano*)]]');
-    expect(event.defaultPrevented).toBe(false);
+    expect(event.defaultPrevented).toBe(true);
   });
 
   it('dentro del contenido de un panel, esas teclas son del contenido', () => {
@@ -567,7 +708,7 @@ describe('keyboard: sacar un panel a un hueco nuevo', () => {
     const event = press(tab(dock, 'camara'), 'Ctrl+Shift+ArrowLeft');
 
     expect(draw(dock)).toBe('H[(mapa* lista eventos) V[>(camara*) (plano*)]]');
-    expect(event.defaultPrevented).toBe(false);
+    expect(event.defaultPrevented).toBe(true);
   });
 });
 
@@ -695,15 +836,15 @@ describe('keyboard: ventanas', () => {
   it('un panel que no está en una ventana no tiene ventana que mover', () => {
     const { dock } = setup({ layout: layout(true) });
 
-    expect(press(tab(dock, 'mapa'), 'Alt+ArrowRight').defaultPrevented).toBe(false);
-    expect(press(tab(dock, 'mapa'), 'Alt+Shift+ArrowRight').defaultPrevented).toBe(false);
+    expect(press(tab(dock, 'mapa'), 'Alt+ArrowRight').defaultPrevented).toBe(true);
+    expect(press(tab(dock, 'mapa'), 'Alt+Shift+ArrowRight').defaultPrevented).toBe(true);
     expect(dock.windows[0]).toMatchObject({ x: 100, y: 50, width: 400, height: 300 });
   });
 
   it('con el dock bloqueado no cambia de tamaño, pero se mueve', () => {
     const { dock } = setup({ layout: layout(true), locked: true });
 
-    expect(press(tab(dock, 'nota'), 'Alt+Shift+ArrowRight').defaultPrevented).toBe(false);
+    expect(press(tab(dock, 'nota'), 'Alt+Shift+ArrowRight').defaultPrevented).toBe(true);
     expect(dock.windows[0].width).toBe(400);
 
     press(tab(dock, 'nota'), 'Alt+ArrowRight');
@@ -713,7 +854,7 @@ describe('keyboard: ventanas', () => {
   it('con `dragAndDrop` en false no se mueve, pero cambia de tamaño', () => {
     const { dock } = setup({ layout: layout(true), dragAndDrop: false });
 
-    expect(press(tab(dock, 'nota'), 'Alt+ArrowRight').defaultPrevented).toBe(false);
+    expect(press(tab(dock, 'nota'), 'Alt+ArrowRight').defaultPrevented).toBe(true);
     expect(dock.windows[0].x).toBe(100);
 
     press(tab(dock, 'nota'), 'Alt+Shift+ArrowRight');
@@ -724,8 +865,8 @@ describe('keyboard: ventanas', () => {
     const { dock } = setup({ layout: layout(true) });
     dock.maximizeGroup('flota');
 
-    expect(press(tab(dock, 'nota'), 'Alt+ArrowRight').defaultPrevented).toBe(false);
-    expect(press(tab(dock, 'nota'), 'Alt+Shift+ArrowRight').defaultPrevented).toBe(false);
+    expect(press(tab(dock, 'nota'), 'Alt+ArrowRight').defaultPrevented).toBe(true);
+    expect(press(tab(dock, 'nota'), 'Alt+Shift+ArrowRight').defaultPrevented).toBe(true);
     expect(dock.windows[0]).toMatchObject({ x: 100, y: 50, width: 400, height: 300 });
   });
 });
@@ -830,8 +971,8 @@ describe('keyboard: en una ventana que se pinta fuera del dock', () => {
     const resized = press(inside(NOTE_TAB), 'Alt+Shift+ArrowRight');
 
     expect(dock.findWindow('w1')).toMatchObject({ x: 100, y: 50, width: 400, height: 300 });
-    expect(moved.defaultPrevented).toBe(false);
-    expect(resized.defaultPrevented).toBe(false);
+    expect(moved.defaultPrevented).toBe(true);
+    expect(resized.defaultPrevented).toBe(true);
   });
 
   it('Alt+Enter devuelve el panel al layout, y el foco va con él', () => {
@@ -898,6 +1039,234 @@ describe('keyboard: en una ventana que se pinta fuera del dock', () => {
   });
 });
 
+describe('keyboard: mover un grupo entero', () => {
+  it('Ctrl+Alt+flecha lo lleva al otro lado de su vecino', () => {
+    const { dock } = setup();
+
+    const event = press(tab(dock, 'camara'), 'Ctrl+Alt+ArrowLeft');
+
+    expect(draw(dock)).toBe('H[>(camara*) (mapa* lista eventos) (plano*)]');
+    expect(document.activeElement).toBe(tab(dock, 'camara'));
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it('se lleva todos sus paneles, esté el foco en la pestaña que esté', () => {
+    const { dock } = setup();
+
+    press(tab(dock, 'lista'), 'Ctrl+Alt+ArrowRight');
+
+    expect(groupOf(dock, 'mapa')).toBe('izq');
+    expect(draw(dock)).toBe('V[H[(camara*) >(mapa* lista eventos)] (plano*)]');
+  });
+
+  it('sin vecino por ese lado, va al borde del layout entero', () => {
+    const { dock } = setup();
+
+    press(tab(dock, 'camara'), 'Ctrl+Alt+ArrowUp');
+
+    expect(draw(dock)).toBe('V[>(camara*) H[(mapa* lista eventos) (plano*)]]');
+  });
+
+  it('el único grupo de su árbol no tiene adónde ir', () => {
+    const { dock } = setup({ layout: layout(true) });
+
+    press(tab(dock, 'nota'), 'Ctrl+Alt+ArrowRight');
+
+    expect(draw(dock)).toBe('H[(mapa* lista eventos) V[(camara*) (plano*)]] w1{>(nota*)}');
+  });
+
+  it('respeta `canDrop`', () => {
+    const canDrop = vi.fn(() => false);
+    const { dock } = setup({ canDrop });
+
+    press(tab(dock, 'camara'), 'Ctrl+Alt+ArrowLeft');
+
+    expect(canDrop).toHaveBeenCalledWith({
+      source: { groupId: 'arriba' },
+      command: { type: 'moveGroup', groupId: 'arriba', target: { groupId: 'izq', position: 'left' } },
+    });
+    expect(draw(dock)).toBe('H[(mapa* lista eventos) V[>(camara*) (plano*)]]');
+  });
+});
+
+describe('keyboard: cerrar una ventana', () => {
+  it('Alt+Supr cierra la ventana del panel, y el foco pasa al grupo que queda activo', () => {
+    const { dock } = setup({ layout: layout(true) });
+
+    const event = press(tab(dock, 'nota'), 'Alt+Delete');
+
+    expect(dock.windows).toHaveLength(0);
+    expect(dock.findPanel('nota')).toBeUndefined();
+    expect(document.activeElement).toBe(tab(dock, dock.activePanel?.id ?? ''));
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it('un panel que no está en una ventana no tiene ventana que cerrar', () => {
+    const { dock } = setup({ layout: layout(true) });
+
+    press(tab(dock, 'mapa'), 'Alt+Delete');
+
+    expect(dock.windows).toHaveLength(1);
+    expect(dock.findPanel('mapa')).toBeDefined();
+  });
+});
+
+describe('keyboard: lo que oye un lector de pantalla', () => {
+  /** @param {Dock} dock */
+  const said = (dock) => find(dock, ':scope > .dock-live').textContent;
+
+  it('la raíz tiene una región que se lee sola, vacía hasta que pasa algo', () => {
+    const { dock } = setup();
+
+    expect(find(dock, ':scope > .dock-live').getAttribute('role')).toBe('status');
+    expect(said(dock)).toBe('');
+  });
+
+  it('al mover un panel dice dónde ha quedado', () => {
+    const { dock } = setup();
+
+    press(tab(dock, 'mapa'), 'Shift+ArrowRight');
+    expect(said(dock)).toBe('mapa: pestaña 2 de 3, grupo 1 de 3');
+
+    press(tab(dock, 'eventos'), 'Shift+ArrowRight');
+    expect(said(dock)).toBe('eventos: pestaña 1 de 2, grupo 2 de 3');
+  });
+
+  it('dice que un grupo se maximiza y que vuelve a su sitio', () => {
+    const { dock } = setup();
+
+    press(tab(dock, 'camara'), 'Shift+Enter');
+    expect(said(dock)).toBe('camara: maximizado');
+
+    press(tab(dock, 'camara'), 'Escape');
+    expect(said(dock)).toBe('camara: restaurado');
+  });
+
+  it('dice que un panel sale a una ventana, que vuelve y que la ventana se cierra', () => {
+    const { dock } = setup();
+
+    press(tab(dock, 'lista'), 'Alt+Enter');
+    expect(said(dock)).toBe('lista: en una ventana');
+
+    press(tab(dock, 'lista'), 'Alt+Enter');
+    expect(said(dock)).toBe('lista: en el layout');
+
+    press(tab(dock, 'lista'), 'Alt+Enter');
+    press(tab(dock, 'lista'), 'Alt+Delete');
+    expect(said(dock)).toBe('Ventana cerrada');
+  });
+
+  it('lo que no se puede hacer no se anuncia', () => {
+    const { dock } = setup({ dragAndDrop: false });
+
+    press(tab(dock, 'mapa'), 'Shift+ArrowRight');
+
+    expect(said(dock)).toBe('');
+  });
+
+  it('`labels` cambia los textos', () => {
+    const { dock } = setup({ keyboard: { labels: { moved: '{panel} moved to tab {tab}/{tabs}', maximized: '' } } });
+
+    press(tab(dock, 'mapa'), 'Shift+ArrowRight');
+    expect(said(dock)).toBe('mapa moved to tab 2/3');
+
+    press(tab(dock, 'mapa'), 'Shift+Enter');
+    expect(said(dock)).toBe('');
+  });
+
+  it('al retirar el plugin, la región se va con él', () => {
+    /** @type {PluginContext | undefined} */
+    let context;
+    const { dock } = setup({ plugins: [(received) => void (context = received)] });
+    if (!context) throw new Error('El plugin no ha recibido su contexto');
+    const installed = keyboard()(context);
+    expect(dock.element.querySelector('.dock-live')).not.toBeNull();
+
+    installed?.dispose();
+
+    expect(dock.element.querySelector('.dock-live, .dock-focus-guard')).toBeNull();
+  });
+});
+
+describe('keyboard: las teclas son del panel aunque no hagan nada', () => {
+  it('sobre una pestaña, un atajo que no tiene nada que hacer no pasa al navegador', () => {
+    const { dock } = setup();
+
+    // Sin esto, `Alt+←` sobre un panel que no está en una ventana sería «atrás».
+    expect(press(tab(dock, 'mapa'), 'Alt+ArrowLeft').defaultPrevented).toBe(true);
+  });
+
+  it('Escape sin nada maximizado y el tabulador sí pasan', () => {
+    const { dock } = setup();
+
+    expect(press(tab(dock, 'mapa'), 'Escape').defaultPrevented).toBe(false);
+    expect(press(tab(dock, 'mapa'), 'Shift+Tab').defaultPrevented).toBe(false);
+  });
+
+  it('dentro del contenido de un panel, todas son del contenido', () => {
+    const { dock } = setup();
+    dock.updatePanel('mapa', { component: 'campo' });
+
+    const event = press(find(dock, '.dock-panel[data-panel-id="mapa"] input'), 'Alt+ArrowLeft');
+
+    expect(event.defaultPrevented).toBe(false);
+  });
+});
+
+describe('keyboard: teclas que reenvía el contenido de un panel', () => {
+  it('valen como si el foco estuviera en el envoltorio de su panel', () => {
+    const { dock } = setup();
+
+    dock.bus.emit(KEY_TOPIC, { panelId: 'mapa', key: 'ArrowRight', shiftKey: true });
+
+    expect(draw(dock)).toBe('H[>(lista mapa* eventos) V[(camara*) (plano*)]]');
+    expect(document.activeElement).toBe(tab(dock, 'mapa'));
+  });
+
+  it('F6 saca el foco de un iframe', () => {
+    const { dock } = setup();
+
+    dock.bus.emit(KEY_TOPIC, { panelId: 'mapa', key: 'F6' });
+
+    expect(document.activeElement).toBe(tab(dock, 'camara'));
+  });
+
+  it('Tab y Mayús+Tab salen del contenido aunque el dock no vea sus paradas', () => {
+    const { dock } = setup();
+    dock.updatePanel('camara', { component: 'campos' });
+
+    dock.bus.emit(KEY_TOPIC, { panelId: 'camara', key: 'Tab' });
+    expect(document.activeElement).toBe(tab(dock, 'plano'));
+
+    dock.bus.emit(KEY_TOPIC, { panelId: 'camara', key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(tab(dock, 'camara'));
+  });
+
+  it('una tecla sin atajo, o de un panel que no existe, no hace nada', () => {
+    const { dock } = setup();
+    tab(dock, 'mapa').focus();
+
+    dock.bus.emit(KEY_TOPIC, { panelId: 'mapa', key: 'x' });
+    dock.bus.emit(KEY_TOPIC, { panelId: 'nadie', key: 'F6' });
+    dock.bus.emit(KEY_TOPIC, undefined);
+
+    expect(document.activeElement).toBe(tab(dock, 'mapa'));
+  });
+
+  it('al retirar el plugin deja de escuchar el bus', () => {
+    /** @type {PluginContext | undefined} */
+    let context;
+    const { dock } = setup({ plugins: [(received) => void (context = received)] });
+    if (!context) throw new Error('El plugin no ha recibido su contexto');
+    const installed = keyboard()(context);
+    installed?.dispose();
+
+    dock.bus.emit(KEY_TOPIC, { panelId: 'mapa', key: 'ArrowRight', shiftKey: true });
+
+    expect(draw(dock)).toBe('H[>(mapa* lista eventos) V[(camara*) (plano*)]]');
+  });
+});
+
 describe('keyboard: opciones', () => {
   it('`keys` cambia un atajo y deja los demás como están', () => {
     const { dock } = setup({ keyboard: { keys: { focusNext: 'Ctrl+Alt+n' } } });
@@ -929,7 +1298,7 @@ describe('keyboard: opciones', () => {
   });
 
   it('los atajos con flecha cambian de modificadores', () => {
-    const { dock } = setup({ keyboard: { keys: { move: 'Ctrl+Alt' } } });
+    const { dock } = setup({ keyboard: { keys: { move: 'Ctrl+Alt', moveGroup: null } } });
 
     expect(press(tab(dock, 'mapa'), 'Shift+ArrowRight').defaultPrevented).toBe(false);
     press(tab(dock, 'mapa'), 'Ctrl+Alt+ArrowRight');

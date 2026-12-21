@@ -697,3 +697,22 @@
   border-radius: 4px;
   box-shadow: 0 2px 8px rgb(31 35 40 / 20%);
 }
+
+/*
+ * Lo que pone el plugin de teclado en cada raíz. Ninguno de los dos se ve.
+ *
+ * `dock-live` es lo que el plugin le dice a un lector de pantalla después de
+ * un atajo. `dock-focus-guard` son los guardas de los dos extremos del dock:
+ * por ellos entra y sale el foco del tabulador.
+ */
+.dock-live,
+.dock-focus-guard {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  outline: none;
+  pointer-events: none;
+}

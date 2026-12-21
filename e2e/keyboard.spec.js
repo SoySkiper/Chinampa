@@ -170,6 +170,31 @@ test.describe('sashes con el teclado', () => {
     expect(await cellBox(page, 'mapa')).toEqual(mapa);
   });
 
+  test('entre todos son una sola parada del tabulador, y AvPág y RePág pasan de uno a otro', async ({ page }) => {
+    const stops = page.locator('.dock-sash[tabindex="0"]');
+    await expect(stops).toHaveCount(1);
+    await expect(page.locator('.dock-sash[tabindex="-1"]')).toHaveCount(2);
+    const first = firstColumnSash(page);
+    // Va después en el orden en que se leen: está más abajo.
+    const second = page.locator('.dock-sash-vertical');
+
+    await first.focus();
+    await page.keyboard.press('PageDown');
+    await page.keyboard.press('PageDown');
+    await expect(second).toBeFocused();
+    await expect(stops).toHaveCount(1);
+    await expect(second).toHaveAttribute('tabindex', '0');
+
+    // El que tiene el foco se sigue moviendo con sus flechas.
+    const mapa = await cellBox(page, 'mapa');
+    await page.keyboard.press('ArrowDown');
+    expect((await cellBox(page, 'mapa')).height).toBe(mapa.height + 16);
+
+    await page.keyboard.press('PageUp');
+    await expect(second).not.toBeFocused();
+    await expect(page.locator('.dock-sash:focus')).toHaveAttribute('tabindex', '0');
+  });
+
   test('cada sash tiene nombre, y bloqueado sale del orden del tabulador', async ({ page }) => {
     const sashes = page.getByRole('separator', { name: 'Cambiar tamaño' });
     await expect(sashes).toHaveCount(3);
@@ -211,15 +236,121 @@ test.describe('plugin de teclado', () => {
     await expect(tab(page, 'p-detalle')).toBeFocused();
   });
 
-  test('Tab pasa de la pestaña al contenido de su grupo, y Mayús+Tab vuelve', async ({ page }) => {
-    await tab(page, 'p-detalle').focus();
+  test('Tab recorre cada grupo, su cabecera y su contenido, en el orden en que se leen', async ({ page }) => {
+    const maximizeOf = (/** @type {string} */ id) => cell(page, id).locator('.dock-maximize-button');
+    await tab(page, 'p-lista').focus();
 
     await page.keyboard.press('Tab');
-    await expect(panel(page, 'p-detalle')).toBeFocused();
-    expect(await outlineOf(panel(page, 'p-detalle'))).toBe('solid');
+    await expect(maximizeOf('lista')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(panel(page, 'p-lista')).toBeFocused();
+    expect(await outlineOf(panel(page, 'p-lista'))).toBe('solid');
+
+    // Del contenido de un grupo a la cabecera del siguiente, aunque en el
+    // DOM lo que sigue sea el contenido de otro panel.
+    await page.keyboard.press('Tab');
+    await expect(tab(page, 'p-mapa')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await expect(panel(page, 'p-mapa')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(tab(page, 'p-detalle')).toBeFocused();
 
     await page.keyboard.press('Shift+Tab');
-    await expect(tab(page, 'p-detalle')).toBeFocused();
+    await expect(panel(page, 'p-mapa')).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(maximizeOf('mapa')).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(tab(page, 'p-mapa')).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(panel(page, 'p-lista')).toBeFocused();
+  });
+
+  test('el tabulador entra en el dock por su primer grupo y sale por donde entró', async ({ page }) => {
+    // Lo último que hay antes del dock.
+    const before = page.getByRole('link', { name: 'React' });
+    await before.focus();
+
+    await page.keyboard.press('Tab');
+    await expect(tab(page, 'p-lista')).toBeFocused();
+
+    await page.keyboard.press('Shift+Tab');
+    await expect(before).toBeFocused();
+  });
+
+  test('lo último del recorrido son los sashes, y desde ellos Tab sale del dock', async ({ page }) => {
+    await panel(page, 'p-camara').focus();
+    // El contenido de la cámara es un iframe: desde su envoltorio, el
+    // tabulador entra en él, y eso es del navegador.
+    await page.keyboard.press('Shift+Tab');
+    await expect(cell(page, 'camaras').locator('.dock-maximize-button')).toBeFocused();
+
+    await page.locator('.dock-sash[tabindex="0"]').focus();
+    await page.keyboard.press('Shift+Tab');
+    // Hacia atrás entra en el contenido por su última parada: el iframe.
+    await expect(panel(page, 'p-camara').locator('iframe')).toBeFocused();
+
+    await page.locator('.dock-sash[tabindex="0"]').focus();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('.dock-root :focus')).toHaveCount(0);
+  });
+
+  test('las teclas que reenvía el iframe de una cámara valen como en su panel', async ({ page }) => {
+    const frame = await cameraFrame(page, 'p-camara');
+    await frame.locator('body').click();
+    await expect(page.locator('.dock-grid-cell-active')).toHaveAttribute('data-group-id', 'camaras');
+
+    // F6 no sale de un iframe: llega al dock por el bus.
+    await page.keyboard.press('F6');
+    await expect(tab(page, 'p-lista')).toBeFocused();
+
+    await frame.locator('body').click();
+    await page.keyboard.press('Shift+Tab');
+    await expect(cell(page, 'camaras').locator('.dock-maximize-button')).toBeFocused();
+  });
+
+  test('dice a un lector de pantalla dónde queda lo que se mueve', async ({ page }) => {
+    const live = page.locator('.dock-root > .dock-live');
+    await expect(live).toHaveAttribute('role', 'status');
+    await expect(live).toBeEmpty();
+    await tab(page, 'p-detalle').focus();
+
+    await page.keyboard.press('Shift+ArrowRight');
+    await expect(live).toHaveText('Detalle: pestaña 2 de 2, grupo 3 de 4');
+
+    await page.keyboard.press('Shift+Enter');
+    await expect(live).toHaveText('Detalle: maximizado');
+    await page.keyboard.press('Escape');
+    await expect(live).toHaveText('Detalle: restaurado');
+  });
+
+  test('Ctrl+Alt+flecha mueve el grupo entero, con todos sus paneles', async ({ page }) => {
+    await tab(page, 'p-eventos').focus();
+
+    // Sin vecino debajo: va al borde de abajo del layout entero.
+    await page.keyboard.press('Control+Alt+ArrowDown');
+
+    const detalle = await cellBox(page, 'detalle');
+    const lista = await cellBox(page, 'lista');
+    expect(detalle.x).toBe(lista.x);
+    expect(detalle.y).toBeGreaterThan(lista.y + lista.height - 1);
+    await expect(tabTitles(page, 'detalle')).toHaveText(['Detalle', 'Eventos']);
+    await expect(tab(page, 'p-eventos')).toBeFocused();
+    await expectPanelsAligned(page);
+  });
+
+  test('una ventana que flota tiene nombre, y Alt+Supr la cierra', async ({ page }) => {
+    await tab(page, 'p-eventos').focus();
+    await page.keyboard.press('Alt+Enter');
+    await expect(page.getByRole('group', { name: 'Ventana' })).toHaveCount(1);
+    await expect(tab(page, 'p-eventos')).toBeFocused();
+
+    await page.keyboard.press('Alt+Delete');
+
+    await expect(frames(page)).toHaveCount(0);
+    await expect(tab(page, 'p-eventos')).toHaveCount(0);
+    await expect(page.locator('.dock-root > .dock-live')).toHaveText('Ventana cerrada');
+    await expect(page.locator('.dock-tab:focus')).toHaveCount(1);
   });
 
   test('Mayús+flecha mueve la pestaña dentro de su tira', async ({ page }) => {

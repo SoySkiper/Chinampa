@@ -1,6 +1,6 @@
 import { createDock } from '@chinampa/core';
 import { floating } from '@chinampa/core/floating';
-import { keyboard } from '@chinampa/core/keyboard';
+import { KEY_TOPIC, keyboard } from '@chinampa/core/keyboard';
 import { maximize } from '@chinampa/core/maximize';
 import { popout } from '@chinampa/core/popout';
 import '@chinampa/core/styles.css';
@@ -116,6 +116,11 @@ const texto = ({ panel }) => {
  * arrastrarlo. En el mosaico, que no tiene cabeceras, es la forma de mover
  * una cámara.
  *
+ * Las teclas de dentro de un iframe no salen de él. El de la cámara reenvía a
+ * su página las que pueden ser un atajo, y el panel las pasa al plugin de
+ * teclado por el bus: así `F6` saca el foco de la cámara y `Mayús+flecha` la
+ * mueve.
+ *
  * @type {PanelFactory}
  */
 const camara = ({ panel, dock }) => {
@@ -139,11 +144,36 @@ const camara = ({ panel, dock }) => {
         setInterval(() => {
           document.getElementById('alive').textContent = Math.round((Date.now() - start) / 1000);
         }, 1000);
+        addEventListener('keydown', ({ key, ctrlKey, altKey, shiftKey, metaKey }) => {
+          if (key === 'F6' || key === 'Tab' || key === 'Escape' || ctrlKey || altKey || shiftKey) {
+            parent.postMessage({ type: 'key', key, ctrlKey, altKey, shiftKey, metaKey }, '*');
+          }
+        });
       </script>
     </body>`;
 
+  /** @param {MessageEvent} event */
+  const onMessage = (event) => {
+    if (event.source === frame.contentWindow && event.data?.type === 'key') {
+      dock.bus.emit(KEY_TOPIC, { ...event.data, panelId: panel.id });
+    }
+  };
+  // El mensaje llega a la ventana en la que está el iframe, que cambia si el
+  // panel sale a una popout.
+  /** @type {Window} */
+  let view = window;
+  view.addEventListener('message', onMessage);
+
   element.append(frame, grip);
-  return { element };
+  return {
+    element,
+    setDocument: (next) => {
+      view.removeEventListener('message', onMessage);
+      view = next.defaultView ?? window;
+      view.addEventListener('message', onMessage);
+    },
+    dispose: () => view.removeEventListener('message', onMessage),
+  };
 };
 
 /**
