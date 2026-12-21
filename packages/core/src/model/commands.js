@@ -69,6 +69,15 @@ import { deserializeLayout } from './serialize.js';
  *   popout y sus medidas son de pantalla; si no, flota sobre el layout. Vale
  *   también para lo que ya es todo lo que hay en su ventana, que se queda en
  *   ella: es la forma de sacarla del dock o de traerla de vuelta.
+ * @property {GroupOptions} [group] Opciones del grupo que se estrena con el
+ *   comando: su cabecera y sus límites de tamaño. Solo cuentan si el comando
+ *   crea un grupo, como un panel que va a un lado, a una ventana o a un
+ *   layout vacío. Un grupo que se mueve conserva las suyas.
+ * @property {number} [size] Solo con un borde: parte del destino que se
+ *   queda el hueco nuevo, mayor que 0 y menor que 1. El destino es el grupo
+ *   de `groupId` o, sin él, el layout entero o la ventana. Por defecto, la
+ *   mitad de un grupo, y de un layout que ya reparte en ese eje, lo mismo
+ *   que la media de sus huecos.
  */
 
 /**
@@ -257,6 +266,9 @@ import { deserializeLayout } from './serialize.js';
  * @property {number | undefined} index
  * @property {unknown} bounds Medidas de la ventana nueva, sin validar.
  * @property {boolean} popout Si la ventana nueva es popout.
+ * @property {GroupOptions | undefined} options Opciones del grupo que se
+ *   cree, ya validadas.
+ * @property {number | undefined} size Parte del destino para el hueco nuevo.
  */
 
 /**
@@ -373,6 +385,23 @@ function requireWindow(state, windowId) {
 }
 
 /**
+ * Valida unas opciones de grupo que vienen en un comando.
+ *
+ * @param {unknown} data
+ * @param {GroupOptions} [base] Opciones sobre las que se aplican.
+ * @returns {GroupOptions}
+ */
+function readOptions(data, base) {
+  if (!isRecord(data)) throw invalid('Las opciones de un grupo tienen que ser un objeto');
+  for (const key of Object.keys(data)) {
+    if (!GROUP_OPTION_KEYS.some((option) => option === key)) {
+      throw invalid(`Un grupo no admite la opción "${key}"`);
+    }
+  }
+  return readGroupOptions({ ...base, ...data }, 'invalid-command');
+}
+
+/**
  * @param {LayoutState} state
  * @param {LayoutTarget} [target]
  * @returns {ResolvedTarget}
@@ -380,9 +409,13 @@ function requireWindow(state, windowId) {
 function resolveTarget(state, target = {}) {
   if (!isRecord(target)) throw invalid('`target` tiene que ser un objeto');
 
-  const { groupId, windowId, position = 'center', index, bounds, popout } = target;
+  const { groupId, windowId, position = 'center', index, bounds, popout, size } = target;
   if (!POSITIONS.includes(position)) throw invalid(`Posición desconocida: "${position}"`);
   if (popout !== undefined && typeof popout !== 'boolean') throw invalid(POPOUT_MESSAGE);
+  if (size !== undefined && !(isSize(size) && size > 0 && size < 1)) {
+    throw invalid('`size` tiene que ser un número mayor que 0 y menor que 1');
+  }
+  const options = target.group === undefined ? undefined : readOptions(target.group);
 
   let group;
   let owner;
@@ -396,7 +429,7 @@ function resolveTarget(state, target = {}) {
   } else if (position === 'center' && state.activeGroupId !== null) {
     group = requireGroup(state, state.activeGroupId);
   }
-  return { group, window: owner, position, index, bounds, popout: popout === true };
+  return { group, window: owner, position, index, bounds, popout: popout === true, options, size };
 }
 
 /**
@@ -496,22 +529,31 @@ function openWindow(forest, node, bounds, popout, ids) {
  * @param {LayoutNode} node
  * @param {LayoutPosition} position Un borde.
  * @param {IdSource} ids
+ * @param {number} [share] Parte del destino que se queda `node`, entre 0 y 1.
  * @returns {LayoutNode | null}
  */
-function insertNode(root, targetId, node, position, ids) {
+function insertNode(root, targetId, node, position, ids, share) {
   if (!root) return node;
 
   const orientation = orientationOf(position);
   const before = isBefore(position);
+  const part = share ?? 0.5;
   /** @param {LayoutNode} other */
   const pairWith = (other) =>
-    createBranch(ids.node('b'), orientation, before ? [node, other] : [other, node], [1, 1]);
+    createBranch(
+      ids.node('b'),
+      orientation,
+      before ? [node, other] : [other, node],
+      share === undefined ? [1, 1] : before ? [part, 1 - part] : [1 - part, part],
+    );
 
   if (targetId === undefined) {
     if (root.type !== 'branch' || root.orientation !== orientation) return pairWith(root);
 
-    // La raíz ya reparte en ese eje: el hueco nuevo recibe la media de los demás.
-    const size = root.sizes.reduce((sum, value) => sum + value, 0) / root.sizes.length;
+    // La raíz ya reparte en ese eje: el hueco nuevo recibe la media de los
+    // demás o, si se pide una parte, la que deja a los demás con el resto.
+    const total = root.sizes.reduce((sum, value) => sum + value, 0);
+    const size = share === undefined ? total / root.sizes.length : (total * share) / (1 - share);
     const at = before ? 0 : root.children.length;
     return createBranch(root.id, orientation, insertAt(root.children, at, node), insertAt(root.sizes, at, size));
   }
@@ -519,11 +561,12 @@ function insertNode(root, targetId, node, position, ids) {
   const parent = indexLayout(root).parents.get(targetId);
   if (!parent || parent.orientation !== orientation) return replaceInTree(root, targetId, pairWith);
 
-  // La rama del destino ya reparte en ese eje: el destino cede la mitad de su hueco.
+  // La rama del destino ya reparte en ese eje: el destino cede parte de su
+  // hueco, la mitad si no se pide otra.
   const targetIndex = parent.children.findIndex((child) => child.id === targetId);
-  const half = parent.sizes[targetIndex] / 2;
-  const sizes = insertAt(parent.sizes, targetIndex, half);
-  sizes[targetIndex + 1] = half;
+  const whole = parent.sizes[targetIndex];
+  const sizes = insertAt(parent.sizes, targetIndex, whole * (before ? part : 1 - part));
+  sizes[targetIndex + 1] = whole * (before ? 1 - part : part);
   const children = insertAt(parent.children, before ? targetIndex : targetIndex + 1, node);
   return replaceInTree(root, parent.id, () => createBranch(parent.id, orientation, children, sizes));
 }
@@ -538,14 +581,14 @@ function insertNode(root, targetId, node, position, ids) {
  * @param {IdSource} ids
  * @returns {Forest}
  */
-function place(forest, node, { group, window: target, position }, ids) {
+function place(forest, node, { group, window: target, position, size }, ids) {
   // Por id: quitar `node` de su sitio puede haber cambiado el objeto de la ventana.
   const owner = forest.windows.find((item) =>
     group ? indexLayout(item.root).nodes.has(group.id) : item.id === target?.id,
   );
-  if (!owner) return { root: insertNode(forest.root, group?.id, node, position, ids), windows: forest.windows };
+  if (!owner) return { root: insertNode(forest.root, group?.id, node, position, ids, size), windows: forest.windows };
 
-  const root = /** @type {LayoutNode} */ (insertNode(owner.root, group?.id, node, position, ids));
+  const root = /** @type {LayoutNode} */ (insertNode(owner.root, group?.id, node, position, ids, size));
   return withWindow(forest, createWindow(owner.id, root, owner));
 }
 
@@ -676,7 +719,7 @@ function addPanel(state, command) {
     return finish(state, forest, activate ? group.id : state.activeGroupId, ids.next());
   }
 
-  const created = createGroup(ids.node('g'), [panel], panel.id);
+  const created = createGroup(ids.node('g'), [panel], panel.id, target.options);
   const forest =
     position === 'window'
       ? openWindow(state, created, target.bounds, target.popout, ids)
@@ -730,7 +773,7 @@ function movePanel(state, command) {
   }
 
   const ids = idsFor(state);
-  const created = createGroup(ids.node('g'), [panel], panel.id);
+  const created = createGroup(ids.node('g'), [panel], panel.id, target.options);
   const forest = replaceNode(state, source.id, () => rest);
   const placed =
     position === 'window'
@@ -764,15 +807,7 @@ function updatePanel(state, command) {
  */
 function updateGroup(state, command) {
   const group = requireGroup(state, command.groupId);
-  const { changes } = command;
-  if (!isRecord(changes)) throw invalid('`changes` tiene que ser un objeto');
-  for (const key of Object.keys(changes)) {
-    if (!GROUP_OPTION_KEYS.some((option) => option === key)) {
-      throw invalid(`Un grupo no admite la opción "${key}"`);
-    }
-  }
-
-  const options = readGroupOptions({ ...group, ...changes }, 'invalid-command');
+  const options = readOptions(command.changes, group);
   if (GROUP_OPTION_KEYS.every((key) => options[key] === group[key])) return state;
 
   const updated = createGroup(group.id, group.panels, group.activePanelId, options);

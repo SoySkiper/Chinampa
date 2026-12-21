@@ -172,6 +172,143 @@ describe('addPanel', () => {
     expect(rootBranch(state).children[0]).toBe(start.root);
   });
 
+  describe('con `size`', () => {
+    it.each([
+      ['left', [0.25, 0.75]],
+      ['right', [0.75, 0.25]],
+    ])('a un lado (%s) de un grupo que pasa a ser una rama, se queda esa parte', (position, sizes) => {
+      const start = build(add('a'));
+
+      const state = applyCommand(
+        start,
+        add('b', { position: /** @type {LayoutPosition} */ (position), groupId: groupOf(start, 'a'), size: 0.25 }),
+      );
+
+      expect(rootBranch(state).sizes).toEqual(sizes);
+    });
+
+    it.each([
+      ['left', 'H[>(c*) (a*) (b*)]', [100, 300, 100]],
+      ['right', 'H[(a*) >(c*) (b*)]', [300, 100, 100]],
+    ])('a un lado (%s) de un grupo cuya rama ya reparte en ese eje, se queda esa parte de su hueco', (position, expected, sizes) => {
+      let state = place(build(add('a')), 'b', 'right', 'a');
+      state = applyCommand(state, { type: 'setSizes', branchId: rootBranch(state).id, sizes: [400, 100] });
+
+      state = applyCommand(
+        state,
+        add('c', { position: /** @type {LayoutPosition} */ (position), groupId: groupOf(state, 'a'), size: 0.25 }),
+      );
+
+      expect(sketch(state)).toBe(expected);
+      expect(rootBranch(state).sizes).toEqual(sizes);
+    });
+
+    it('en un borde del layout que ya reparte en ese eje, se queda esa parte del layout', () => {
+      let state = place(build(add('a')), 'b', 'right', 'a');
+      state = applyCommand(state, { type: 'setSizes', branchId: rootBranch(state).id, sizes: [200, 100] });
+
+      state = applyCommand(state, add('c', { position: 'left', size: 0.25 }));
+
+      // 100 de 400: la cuarta parte.
+      expect(rootBranch(state).sizes).toEqual([100, 200, 100]);
+    });
+
+    it('en un borde del layout que reparte en el otro eje, se queda esa parte', () => {
+      const start = place(build(add('a')), 'b', 'right', 'a');
+
+      const state = applyCommand(start, add('c', { position: 'bottom', size: 0.2 }));
+
+      expect(sketch(state)).toBe('V[H[(a*) (b*)] >(c*)]');
+      expect(rootBranch(state).sizes).toEqual([0.8, 0.2]);
+    });
+
+    it('vale también para un panel o un grupo que se mueven', () => {
+      const start = columns();
+
+      const moved = applyCommand(start, {
+        type: 'moveGroup',
+        groupId: groupOf(start, 'c'),
+        target: { position: 'bottom', groupId: groupOf(start, 'a'), size: 0.25 },
+      });
+
+      expect(sketch(moved)).toBe('H[V[(a*) >(c*)] (b*)]');
+      const column = /** @type {import('./layout.js').BranchNode} */ (rootBranch(moved).children[0]);
+      expect(column.sizes).toEqual([0.75, 0.25]);
+    });
+
+    it.each([0, 1, -0.5, 2, Number.NaN, '0.5'])('rechaza %s', (size) => {
+      const start = build(add('a'));
+
+      expectError(
+        () => applyCommand(start, add('b', /** @type {any} */ ({ position: 'right', size }))),
+        'invalid-command',
+      );
+    });
+  });
+
+  describe('con `group`', () => {
+    it('el grupo que se crea a un lado nace con esas opciones', () => {
+      const start = build(add('a'));
+
+      const state = applyCommand(start, add('b', { position: 'right', group: { header: 'none', minimumWidth: 200 } }));
+
+      expect(findPanel(state, 'b')?.group).toMatchObject({ header: 'none', minimumWidth: 200 });
+      expect(findPanel(state, 'a')?.group.header).toBeUndefined();
+    });
+
+    it('vale en un layout vacío y en una ventana', () => {
+      const first = applyCommand(EMPTY_LAYOUT, add('a', { group: { header: 'none' } }));
+      const second = applyCommand(first, add('b', { position: 'window', group: { maximumWidth: 300 } }));
+
+      expect(findPanel(first, 'a')?.group.header).toBe('none');
+      expect(findPanel(second, 'b')?.group.maximumWidth).toBe(300);
+    });
+
+    it('si el panel va a un grupo que ya existe, no las cambia', () => {
+      const start = build(add('a'));
+
+      const state = applyCommand(start, add('b', { group: { header: 'none' } }));
+
+      expect(findPanel(state, 'b')?.group.header).toBeUndefined();
+    });
+
+    it('un panel que se mueve a un hueco nuevo estrena grupo con ellas', () => {
+      const start = build(add('a'), add('b'));
+
+      const state = applyCommand(start, {
+        type: 'movePanel',
+        panelId: 'b',
+        target: { position: 'right', group: { header: 'none' } },
+      });
+
+      expect(findPanel(state, 'b')?.group.header).toBe('none');
+    });
+
+    it('un grupo que se mueve conserva las suyas', () => {
+      const start = columns();
+
+      const state = applyCommand(start, {
+        type: 'movePanel',
+        panelId: 'c',
+        target: { position: 'left', group: { header: 'none' } },
+      });
+
+      expect(findPanel(state, 'c')?.group.header).toBeUndefined();
+    });
+
+    it('rechaza opciones desconocidas o mal formadas', () => {
+      const start = build(add('a'));
+      /** @param {unknown} group */
+      const run = (group) => () =>
+        applyCommand(start, add('b', /** @type {any} */ ({ position: 'right', group })));
+
+      expectError(run({ cabecera: 'none' }), 'invalid-command');
+      expectError(run({ minimumWidth: -1 }), 'invalid-command');
+      expectError(run({ minimumWidth: 300, maximumWidth: 200 }), 'invalid-command');
+      expectError(run('none'), 'invalid-command');
+    });
+  });
+
   it('genera el id del panel si no viene', () => {
     const state = build({ type: 'addPanel', panel: { title: 'Mapa' } });
 

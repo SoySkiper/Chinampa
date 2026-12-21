@@ -179,7 +179,9 @@ import { WindowLayer } from './window-layer.js';
  * Dónde va un panel nuevo: un destino como el de los demás comandos (un
  * grupo, un lado o, con `position: 'window'`, una ventana que flota sobre el
  * layout) y, con `activate: false`, sin ponerlo a la vista ni darle el foco
- * a su grupo.
+ * a su grupo. Si estrena grupo, `group` le da sus opciones y, a un lado,
+ * `size` dice qué parte del destino se queda: una cámara más en un mosaico
+ * sin cabeceras es `{ position: 'right', group: { header: 'none' } }`.
  *
  * @typedef {LayoutTarget & { activate?: boolean }} AddPanelOptions
  */
