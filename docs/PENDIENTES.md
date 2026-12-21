@@ -18,7 +18,7 @@ El diseño y sus motivos no van aquí, sino en [ARCHITECTURE.md](ARCHITECTURE.md
 
 ## Estado
 
-Actualizado el 9 de diciembre de 2026.
+Actualizado el 20 de diciembre de 2026.
 
 - **Hecho:** pasos 1 a 9 del plan (herramientas, base y bus, splitview,
   modelo del árbol, grid, dock, drag & drop, API pública y adaptador de
@@ -71,8 +71,24 @@ Actualizado el 9 de diciembre de 2026.
   Lo que se decidió y por qué está en «Decisiones de las ventanas popout»
   de [ARCHITECTURE.md](ARCHITECTURE.md), y lo que quedó abierto, en la tabla
   «Ventanas popout» de más abajo. Solo se ha probado en Edge (T-82).
-- **Siguiente:** el plan está completo. Lo que queda son los pendientes de
-  este documento y las decisiones del usuario: publicar en npm (D-04) y el
+- **Hecho:** los pasos 10.3 y 10.4 ya están en `main`, con los pull
+  requests 12 y 13.
+- **En curso: los pendientes de este documento, por lotes,** cada uno en su
+  rama y con su pull request. El primero, `feature/pendientes-api`, sale de
+  `main` y está sin subir: opciones del grupo nuevo y su tamaño al añadir un
+  panel (T-40, T-16), `removeWindow` y `windowOf` (T-59), `minimumSize`
+  (T-22), eventos de los grupos (T-41) y del arrastre (T-31), gestos que se
+  deshacen como un paso (T-20, T-52, T-89), el máximo de las ventanas
+  (T-50), el foco al cerrar el último panel (T-77), el grupo único que no
+  se maximiza (T-67) y la integración continua (T-11, T-42). Hay 1485 tests
+  unitarios (1440 del core y 45 del adaptador) y 155 e2e; el core pesa
+  22,45 KB gzip de 25, `floating` 1,71 de 2, `keyboard` 2,27 de 2,5 y
+  `popout` 2,48 de 3. Lo que se decidió está en «Decisiones de los
+  pendientes de la API» de [ARCHITECTURE.md](ARCHITECTURE.md).
+- **Siguiente:** los lotes que quedan, por este orden: pestañas que no caben
+  y acciones de cabecera (T-27, T-33, T-62, T-48, T-57), accesibilidad
+  (T-69 a T-76, T-09), popout (T-79 a T-88) y React (T-43 a T-46). Las
+  decisiones del usuario siguen abiertas: publicar en npm (D-04) y el
   adaptador de Vue (D-08). Antes de usar las popout en producción conviene
   probarlas a mano con dos pantallas, en los navegadores que se vayan a usar
   (T-82) y con las cámaras de verdad (T-04).
@@ -97,7 +113,8 @@ Actualizado el 9 de diciembre de 2026.
 
 ### Mejoras de la API
 
-Se pueden añadir sin romper la API de la versión 0.2.0.
+Se pueden añadir sin romper la API de la versión 0.2.0. T-15, T-17 y T-32
+son preguntas de producto: esperan a que el usuario diga qué quiere.
 
 | Id | Pendiente |
 | --- | --- |
@@ -193,8 +210,6 @@ Lo que dejó abierto el paso 10.4.
 
 | Id | Pendiente |
 | --- | --- |
-| T-11 | No hay integración continua. `npm run check` y los e2e solo corren en local. En CI hará falta `npx playwright install chromium`. |
-| T-42 | Los tests del adaptador corren con el React instalado, el 19. Contra React 18.3 se pasaron a mano el 5 de diciembre de 2026, apuntando los imports de `react` y `react-dom` a otra carpeta con un alias de Vitest, y pasaron los 35. Falta que lo repita la integración continua (T-11) con las dos versiones, porque `peerDependencies` promete las dos. |
 | T-12 | El arrastre de paneles se prueba con ratón y con el dedo (dos e2e con eventos táctiles). Los sashes, solo con ratón. Falta el lápiz en los dos, aunque el código usa pointer events. |
 | T-34 | Escape no cancela un arrastre si el foco está dentro de un iframe: la tecla no llega al documento del dock. Soltar fuera del dock sí lo cancela. |
 | T-35 | El hueco que se enseña al arrastrar no cuenta el tamaño mínimo de un grupo que todavía no existe: no hay vista de la que leerlo, y los mínimos del dock los pone la vista. Si los mínimos aprietan, el hueco real puede diferir unos píxeles del que se enseñó. |
@@ -206,6 +221,8 @@ Lo que dejó abierto el paso 10.4.
 
 | Id | Qué | Cuándo |
 | --- | --- | --- |
+| T-11 | Hay integración continua con GitHub Actions (`.github/workflows/ci.yml`): `npm run check`, los tests del adaptador con React 18 y los e2e con el Chromium de Playwright, en cada pull request y en `main`. No ha corrido todavía en GitHub: lo hará al subir la rama. | 20 de diciembre de 2026 |
+| T-42 | La integración continua repite los tests del adaptador con React 18.3, instalado sin tocar el `package.json`. En local pasan los 45 (20 de diciembre de 2026). | 20 de diciembre de 2026 |
 | T-31 | El dock avisa del arrastre con `onDidStartDrag` (`{ source }`) y `onDidEndDrag` (`{ source, command }`, sin `command` si se cancela o se suelta donde no se puede). Con ellos una aplicación resalta su papelera mientras dura y recoge lo que se suelta en ella. | 20 de diciembre de 2026 |
 | T-20 | Los comandos de un mismo gesto se despachan con el mismo número (`model.createGesture()` y `model.dispatch(command, gesture)`), que llega a `onDidChange` en `gesture`: quien deshace los cuenta como un paso. El grid lo hace al arrastrar un sash. No hay principio ni final que marcar, así que un gesto que se queda a medias no deja nada abierto. | 20 de diciembre de 2026 |
 | T-52 | Mover una ventana flotante, o tirar de una de sus asas, despacha todos sus `updateWindow` con el mismo gesto. Ver T-20. | 20 de diciembre de 2026 |
